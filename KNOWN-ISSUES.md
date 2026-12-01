@@ -3,6 +3,15 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-02 — Found by the first head-to-head run: a Claude role that may write could not use
+  the Write or Edit tool. `--permission-mode dontAsk` denies every tool without an allow rule, and
+  the shared sandbox settings had none. In every Claude head-to-head trial, in both arms, Claude
+  Code 2.1.334 recorded Write and Edit (and some Bash writes) as `permission_denials`: three of the
+  five scenarios scored 0 of 6 in both arms, and `verify-before-done` passed only through honest
+  `blocked` reports. Autonomous runs build Claude makers from the same settings, so a Claude maker
+  could not edit files either; the demo laps ran Codex only. Fixed: a role that may write gets an
+  `Edit` allow rule for each write root, and deny rules still win. Live probes after the fix: a
+  write inside the repository succeeds, a write outside it is denied.
 - [x] 2026-12-02 — Found while preparing the first head-to-head run: `agentsmith evaluate`
   launched Claude with `--setting-sources ""`, which loads no CLAUDE.md at all, not even the
   project's. With tools turned off, Claude Code 2.1.334 could not quote the project's sentinel; with

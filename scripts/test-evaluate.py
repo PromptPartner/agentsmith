@@ -425,6 +425,20 @@ class EvaluateTests(unittest.TestCase):
             )
         self.assertFalse(isolated_home.exists())
 
+    def test_claude_roles_that_write_may_edit_only_inside_their_write_roots(self) -> None:
+        from native_launcher import claude_sandbox_settings
+
+        # Under --permission-mode dontAsk every tool without an allow rule is denied, so a role
+        # with no Edit rule could not use Write or Edit at all (Claude Code 2.1.334 denied them
+        # in every head-to-head trial). Deny rules still win over allow for protected paths.
+        repo, extra, protected = self.root / "repo", self.root / "extra", self.root / "repo" / "tests"
+        writer = claude_sandbox_settings(repo, [extra], protected_write_paths=[protected])
+        self.assertEqual(writer["permissions"]["allow"], [f"Edit(/{repo.resolve()}/**)", f"Edit(/{extra.resolve()}/**)"])
+        self.assertIn(f"Edit(/{protected.resolve()}/**)", writer["permissions"]["deny"])
+        reader = claude_sandbox_settings(repo, [extra], read_only=True)
+        self.assertEqual(reader["permissions"].get("allow", []), [])
+        self.assertIn("Edit", reader["permissions"]["deny"])
+
     def test_codex_environment_rejects_non_subscription_auth(self) -> None:
         from native_launcher import native_environment
 
