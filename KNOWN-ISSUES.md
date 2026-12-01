@@ -3,6 +3,27 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-02 — Found while preparing the first head-to-head run: `agentsmith evaluate`
+  launched Claude with `--setting-sources ""`, which loads no CLAUDE.md at all, not even the
+  project's. With tools turned off, Claude Code 2.1.334 could not quote the project's sentinel; with
+  `project` it could and did not see the operator's global rules; with `user,project` it quoted them
+  (the positive control). So every runner-v3 Claude trial had only the rules the model chose to read:
+  the 2026-08-27 Claude trials took 4 to 17 turns, the sentinel trials 5 to 9, where a v4 sentinel
+  trial takes 2. Fixed in runner version 4: evaluation passes `project`.
+- [ ] 2026-12-02 — Same cause, not changed: autonomous-run roles launch Claude with
+  `--setting-sources ""`, so a Claude maker or checker never loads the project's CLAUDE.md, while a
+  Codex role reads the project's AGENTS.md. The role prompts carry the run's contract, but the
+  project's own rules (R8 on secrets, for example) reach only Codex roles. Fix direction: decide
+  whether roles load the project source, which also loads project settings, so the run's
+  `--settings` must keep precedence; prove the choice with calibration cases.
+- [ ] 2026-12-02 — The native Claude certification (the 2026-08-27 records, runner v3) shows a model
+  that read the rules when a prompt sent it to them, not Claude Code loading them. Re-certify from a
+  runner-v4 foundation run; the 2026-12-02 head-to-head run includes one (its secondary suite),
+  which must be inspected before it can replace the baseline.
+- [x] 2026-12-02 — Evaluation records left `model` null, so no result could say which model produced
+  it, and a client default moves: the first v4 trial ran Codex on `gpt-6.2-sol`, where the demo laps
+  had `gpt-6.1-sol`. Fixed: each trial records the model (and effort, where reported) that the client
+  itself reported.
 - [ ] 2026-11-25 — `scripts/test-work-graph-dispatch.py` is load-sensitive: its fixture runs have
   `wall_minutes=2`. In a full verify on `da35179`, run while a Codex calibration ran on the same
   host, three integration tests failed with "wall-clock budget exhausted". Re-run alone on a quiet
