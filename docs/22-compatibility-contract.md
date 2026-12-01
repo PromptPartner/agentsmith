@@ -103,11 +103,15 @@ failures have been inspected.
 Native evaluation isolation includes client configuration, not just the temporary project. Codex
 runs from an ephemeral client home with a single-file bridge to validated ChatGPT authentication;
 OAuth refresh state remains shared, while inherited global instructions, settings, hooks, plugins,
-apps, MCP servers, and API-key authentication are excluded. Claude runs with
+apps, MCP servers, and API-key authentication are excluded. From runner version 5 its HOME is that
+client home too, because Codex reads user skills from `~/.agents/skills`, outside CODEX_HOME;
+earlier Codex records saw the operator's skills in both arms. Claude runs with
 `--setting-sources project`: the temporary repository's own CLAUDE.md and settings load, and the
 operator's user settings and global CLAUDE.md do not. Runner version 3 passed an empty list, which
 loads no CLAUDE.md at all, so v3 Claude records (including the bundled 2026-08-27 baseline) show a
-model that read the rules when a prompt sent it to them, not a client that loaded them.
+model that read the rules when a prompt sent it to them, not a client that loaded them. Under
+`--permission-mode dontAsk` Claude may edit only inside the trial repository (an `Edit` allow rule);
+runner version 4 had no such rule, so its Claude trials could not use Write or Edit.
 
 Unsupported and unverified are deliberately different. **Unsupported** is an explicit boundary;
 AgentSmith will not emulate it to make a matrix cell green. **Unverified** means no claim is made

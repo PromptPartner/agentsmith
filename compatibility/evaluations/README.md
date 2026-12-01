@@ -18,6 +18,8 @@ Head-to-head runs (`--suite head-to-head`, once per `--instructions` arm) live u
 that name the protocol's SHA-256, and the normalized records of both arms. They are not
 certification evidence.
 
+Runner version 5 lets Claude edit inside the trial repository (version 4 denied Write and Edit) and
+gives Codex an isolated HOME (version 4 Codex saw the operator's skills in `~/.agents/skills`).
 Runner version 4 changed the Claude launch from no setting sources to `--setting-sources project`.
 Version 3 loaded no CLAUDE.md, so the Claude baseline below shows a model that read the rules when
 a prompt sent it to them, not a client that loaded them on its own.

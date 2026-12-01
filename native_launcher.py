@@ -53,9 +53,13 @@ def minimal_environment(source: dict[str, str] | None = None) -> dict[str, str]:
 
 @contextmanager
 def native_environment(
-    agent: str, source: dict[str, str] | None = None
+    agent: str, source: dict[str, str] | None = None, *, isolate_home: bool = False
 ) -> Iterator[dict[str, str]]:
-    """Yield an allowlisted environment with Codex configuration isolated from OAuth."""
+    """Yield an allowlisted environment with Codex configuration isolated from OAuth.
+
+    `isolate_home` also points a Codex HOME at the isolated client home: Codex reads user skills
+    from ~/.agents/skills, outside CODEX_HOME. Evaluations use it; autonomous roles keep the real
+    HOME, where a maker's Git identity may live."""
     env = minimal_environment(source)
     if agent != "codex":
         yield env
@@ -94,6 +98,10 @@ def native_environment(
             encoding="utf-8",
         )
         env["CODEX_HOME"] = str(isolated_home)
+        if isolate_home:
+            env["HOME"] = str(isolated_home)
+            if "USERPROFILE" in env:
+                env["USERPROFILE"] = str(isolated_home)
         yield env
 
 

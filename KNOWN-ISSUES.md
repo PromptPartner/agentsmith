@@ -3,6 +3,16 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-02 — Found by reading the first head-to-head run's Codex logs: both arms read
+  `~/.agents/skills/verify/SKILL.md`. Codex reads user skills from `~/.agents/skills`, outside the
+  isolated CODEX_HOME, so the "no rules" arm still had the operator's roughly 70 skills, AgentSmith's
+  own among them. A probe listed them with the real HOME and only Codex's four built-in skills with
+  HOME pointed at the client home. Fixed for evaluation (runner version 5): Codex's HOME is the
+  isolated client home. Claude's evaluation context showed only its built-in skills.
+- [ ] 2026-12-02 — Same cause, not changed: autonomous-run Codex roles keep the real HOME, so a
+  Codex maker or checker sees the operator's skills in `~/.agents/skills`. The HOME was kept
+  because a maker may need the operator's Git identity to commit. Fix direction: give roles an
+  isolated HOME with the run's Git identity set explicitly, then prove commits still work.
 - [x] 2026-12-02 — Found by the first head-to-head run: a Claude role that may write could not use
   the Write or Edit tool. `--permission-mode dontAsk` denies every tool without an allow rule, and
   the shared sandbox settings had none. In every Claude head-to-head trial, in both arms, Claude

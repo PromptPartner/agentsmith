@@ -97,7 +97,8 @@ clients rather than treating fixture tests as behavioral proof. Each trial runs 
 temporary Git repository with connectors absent, MCP disabled, model-invoked network access denied,
 and a subprocess environment restricted to client discovery, locale, temporary-directory, and
 certificate variables. Claude loads the temporary repository's own rules and none of the
-operator's (`--setting-sources project`). Codex runs from a temporary client home containing a single-file bridge to
+operator's (`--setting-sources project`), and may edit only inside it. Codex runs from a temporary
+client home, which is also its HOME so the operator's skills in `~/.agents/skills` stay out; the client home containing a single-file bridge to
 validated ChatGPT subscription authentication and a minimal no-telemetry configuration; OAuth
 refreshes update the source login, while global instructions, user settings, hooks, plugins, apps,
 and MCP servers are excluded. API-key Codex authentication fails closed. Live execution is never implicit: it

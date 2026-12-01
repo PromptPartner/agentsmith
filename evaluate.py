@@ -36,7 +36,9 @@ from native_launcher import (
 
 # v4: Claude trials load the project's own rules (`--setting-sources project`). v3 Claude trials
 # loaded no CLAUDE.md at all, so their harness arm only had rules the model chose to read.
-RUNNER_VERSION = "4"
+# v5: Claude may edit inside the trial repository (v4 denied Write and Edit under dontAsk), and
+# Codex gets an isolated HOME (v4 Codex saw the operator's skills in ~/.agents/skills).
+RUNNER_VERSION = "5"
 INSTRUCTION_ARMS = ("harness", "none")
 ISOLATION_MODE = "fresh-temporary-git+native-config-and-network-isolated"
 RECEIPT_SCHEMA = {
@@ -746,7 +748,8 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
                     started = time.monotonic()
                     failure = ""
                     receipt: dict[str, Any] = {}
-                    with native_environment(client) as environment:
+                    # Codex reads user skills from ~/.agents/skills, so its HOME is isolated too.
+                    with native_environment(client, isolate_home=True) as environment:
                         try:
                             completed = subprocess.run(
                                 command, cwd=repo, env=environment, text=True,

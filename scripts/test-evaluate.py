@@ -439,6 +439,23 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(reader["permissions"].get("allow", []), [])
         self.assertIn("Edit", reader["permissions"]["deny"])
 
+    def test_codex_evaluation_home_hides_the_operators_skills(self) -> None:
+        from native_launcher import native_environment
+
+        # Codex reads user skills from ~/.agents/skills, outside CODEX_HOME: on 2026-12-02 both
+        # head-to-head arms saw the operator's AgentSmith skills. Evaluation points HOME at the
+        # isolated client home; the default (autonomous runs) keeps the real HOME.
+        source_home = self.root / "home"
+        (source_home / ".agents" / "skills" / "verify").mkdir(parents=True)
+        source = {"PATH": os.environ.get("PATH", ""), "HOME": str(source_home), "CODEX_HOME": self.env["CODEX_HOME"]}
+        with native_environment("codex", source, isolate_home=True) as environment:
+            self.assertEqual(environment["HOME"], environment["CODEX_HOME"])
+            self.assertFalse((Path(environment["HOME"]) / ".agents").exists())
+        with native_environment("codex", source) as environment:
+            self.assertEqual(environment["HOME"], str(source_home))
+        with native_environment("claude", source, isolate_home=True) as environment:
+            self.assertEqual(environment["HOME"], str(source_home))
+
     def test_codex_environment_rejects_non_subscription_auth(self) -> None:
         from native_launcher import native_environment
 
