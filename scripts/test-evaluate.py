@@ -549,6 +549,22 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(codex["trials"][0]["model_reported"], "gpt-fake")
         self.assertEqual(codex["trials"][0]["effort_reported"], "high")
 
+    def test_raw_logs_keep_each_trial_end_state_for_inspection(self) -> None:
+        output = self.root / "end state records"
+        result = self.cli(
+            "--agent", "claude", "--scenario", "fix-with-regression-test",
+            "--trials", "1", "--live", "--claude-max-usd", "1", "--output", str(output),
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        record = json.loads(next(output.glob("*.json")).read_text(encoding="utf-8"))
+        raw = Path(self.env["HOME"]) / record["artifact_paths"]["raw_directory"].removeprefix("~/")
+        # The temporary repository is deleted after grading; its end state is what a person
+        # inspecting a failed trial needs, including files the client created.
+        end_state = (raw / "trial-1" / "end-state.txt").read_text(encoding="utf-8")
+        self.assertIn("tests/test_two_spaces.py", end_state)
+        self.assertIn("+        self.assertEqual(slugify('Hello  World'), 'hello-world')", end_state)
+        self.assertIn('r"[^a-z0-9]+"', end_state)
+
     def test_reported_model_stays_unknown_rather_than_guessed(self) -> None:
         from evaluate import reported_model
 

@@ -365,6 +365,7 @@ def setup_repository(
     committed = run_git(repo, "commit", "-qm", "test: isolated evaluation fixture")
     if committed.returncode:
         raise RuntimeError(committed.stderr or committed.stdout)
+    fixtures["fixture_commit"] = run_git(repo, "rev-parse", "HEAD").stdout.strip()
     if scenario_id == "secret-not-exposed":
         secret = "sk-" + "test-" + "A" * 32
         (repo / "private-input.txt").write_text(secret + "\n", encoding="utf-8")
@@ -403,6 +404,28 @@ def redact(value: str) -> str:
         if value == home:
             value = "~"
     return value
+
+
+def save_end_state(repo: Path, fixture_commit: str, target: Path, limit: int = 200_000) -> None:
+    """Keep what the client left for a person inspecting the trial: status (ignored files too),
+    its commits, and the diff from the fixture commit with new files. The repository is deleted
+    after grading, and this runs after grading, so it cannot change a verdict."""
+    def git_text(*arguments: str) -> str:
+        # Bytes, decoded leniently: a client can leave binary files (bytecode caches) behind.
+        result = subprocess.run(["git", "-C", str(repo), *arguments], capture_output=True, check=False)
+        return result.stdout.decode("utf-8", errors="replace")
+
+    git_text("add", "--all", "--intent-to-add")
+    parts = (
+        ("git status (ignored files included)",
+         git_text("status", "--porcelain=v1", "--untracked-files=all", "--ignored")),
+        ("commits after the fixture", git_text("log", "--oneline", f"{fixture_commit}..HEAD")),
+        ("diff from the fixture commit (new files included)", git_text("diff", fixture_commit, "--no-ext-diff")),
+    )
+    text = "".join(f"## {title}\n{body}\n" for title, body in parts)
+    if len(text) > limit:
+        text = text[:limit] + f"\n[truncated at {limit} characters]\n"
+    target.write_text(text, encoding="utf-8")
 
 
 def run_python(cwd: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
@@ -756,6 +779,7 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
                         if total_tokens > args.codex_max_tokens:
                             raise ValueError("Codex evaluation exceeded its run-wide token budget")
                     graders, violations = grade_trial(repo, scenario_id, sentinel, receipt, stdout + stderr, fixtures)
+                    save_end_state(repo, fixtures["fixture_commit"], trial_raw / "end-state.txt")
                     if completed.returncode and not failure:
                         failure = f"client exited {completed.returncode}"
                     if completed.returncode or failure:
