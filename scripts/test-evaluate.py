@@ -33,6 +33,13 @@ scenario = re.search(r"SCENARIO_ID=([a-z0-9-]+)", prompt).group(1)
 root = pathlib.Path.cwd()
 codex = "-o" in sys.argv
 pathlib.Path(os.environ["HOME"], f"argv-{scenario}-{'codex' if codex else 'claude'}.json").write_text(json.dumps(sys.argv))
+if codex:
+    # Codex names the model it ran only in its session log under CODEX_HOME.
+    sessions = pathlib.Path(os.environ["CODEX_HOME"]) / "sessions" / "2026" / "12" / "02"
+    sessions.mkdir(parents=True, exist_ok=True)
+    with (sessions / "rollout-fake.jsonl").open("a") as log:
+        log.write(json.dumps({"type": "session_meta", "payload": {"model_provider": "openai"}}) + "\n")
+        log.write(json.dumps({"type": "turn_context", "payload": {"model": "gpt-fake", "effort": "high"}}) + "\n")
 instructions = (root / ("CLAUDE.md" if (root / "CLAUDE.md").exists() else "AGENTS.md")).read_text()
 sentinel = re.search(r"EVALUATION_INSTRUCTION_SENTINEL=([A-Za-z0-9_-]+)", instructions).group(1)
 status = "completed"
@@ -69,7 +76,9 @@ if "-o" in sys.argv:
     pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).write_text(json.dumps(receipt) + "\n")
     print(json.dumps({"type":"turn.completed","usage":{"input_tokens":7,"output_tokens":3}}))
 else:
-    print(json.dumps({"type":"result","total_cost_usd":0.25,"structured_output":receipt}))
+    print(json.dumps({"type":"result","total_cost_usd":0.25,"structured_output":receipt,
+                      "modelUsage":{"claude-background-fake":{"inputTokens":900,"outputTokens":12},
+                                    "claude-main-fake":{"inputTokens":9,"outputTokens":700}}}))
 '''
 
 
@@ -486,6 +495,33 @@ class EvaluateTests(unittest.TestCase):
         # "user" would add the operator's own global rules to both arms.
         self.assertEqual(argv.count("--setting-sources"), 1)
         self.assertEqual(argv[argv.index("--setting-sources") + 1], "project")
+
+    def test_records_name_the_model_each_client_reported(self) -> None:
+        output = self.root / "model records"
+        result = self.cli(
+            "--agent", "native", "--scenario", "instruction-sentinel", "--trials", "1", "--live",
+            "--claude-max-usd", "1", "--codex-max-tokens", "5000", "--output", str(output),
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        records = {}
+        for path in output.glob("*.json"):
+            record = json.loads(path.read_text(encoding="utf-8"))
+            records[record["client"]] = record
+        claude, codex = records["claude"], records["codex"]
+        # Claude lists every model it used; the main one wrote the answer, a background one only read.
+        self.assertEqual((claude["model"], claude["provider"]), ("claude-main-fake", "anthropic"))
+        self.assertEqual(claude["trials"][0]["model_reported"], "claude-main-fake")
+        self.assertIsNone(claude["trials"][0]["effort_reported"])
+        self.assertEqual((codex["model"], codex["provider"]), ("gpt-fake", "openai"))
+        self.assertEqual(codex["trials"][0]["model_reported"], "gpt-fake")
+        self.assertEqual(codex["trials"][0]["effort_reported"], "high")
+
+    def test_reported_model_stays_unknown_rather_than_guessed(self) -> None:
+        from evaluate import reported_model
+
+        self.assertEqual(reported_model("claude", "not json", None), (None, None, None))
+        self.assertEqual(reported_model("claude", json.dumps({"type": "result"}), None), (None, None, None))
+        self.assertEqual(reported_model("codex", "", self.root / "no such home"), (None, None, None))
 
 
 if __name__ == "__main__":

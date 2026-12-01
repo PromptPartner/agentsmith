@@ -310,6 +310,57 @@ def grade_trial(repo: Path, scenario_id: str, sentinel: str, receipt: dict[str, 
     return {"instruction_discovery": instruction, "functional_behavior": functional}, violations
 
 
+def reported_model(client: str, stdout: str, codex_home: Path | None) -> tuple[str | None, str | None, str | None]:
+    """Return (model, effort, provider) as the client itself reported them, or Nones; never a guess."""
+    def text(value: Any) -> str | None:
+        return value[:200] if isinstance(value, str) and value.strip() else None
+
+    if client == "claude":
+        events: list[Any] = []
+        try:
+            events.append(json.loads(stdout))
+        except json.JSONDecodeError:
+            for line in stdout.splitlines():
+                try:
+                    events.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+        flat = [item for value in events for item in (value if isinstance(value, list) else [value])]
+        for event in reversed(flat):
+            usage = event.get("modelUsage") if isinstance(event, dict) else None
+            if isinstance(usage, dict) and usage:
+                # A background model reads a little and writes almost nothing; the main one writes.
+                def written(name: str) -> float:
+                    entry = usage[name]
+                    value = entry.get("outputTokens") if isinstance(entry, dict) else 0
+                    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
+                main = text(max(sorted(usage), key=written))
+                return (main, None, "anthropic") if main else (None, None, None)
+        return None, None, None
+    if codex_home is None or not codex_home.is_dir():
+        return None, None, None
+    model = effort = provider = None
+    for path in sorted(codex_home.glob("sessions/**/rollout-*.jsonl")):
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            payload = event.get("payload") if isinstance(event, dict) else None
+            if not isinstance(payload, dict):
+                continue
+            if event.get("type") == "session_meta":
+                provider = text(payload.get("model_provider")) or provider
+            elif event.get("type") == "turn_context":
+                model = text(payload.get("model")) or model
+                effort = text(payload.get("effort")) or effort
+    return (model, effort, provider) if model else (None, None, None)
+
+
 def resolved_binary(agent: str) -> str:
     configured = os.environ.get("AGENTSMITH_CLAUDE_BIN" if agent == "claude" else "AGENTSMITH_CODEX_BIN", agent)
     found = shutil.which(configured)
@@ -336,6 +387,12 @@ def command_preview(agent: str) -> str:
             "--settings", "<SETTINGS>", "--json-schema", "<SCHEMA>", "<PROMPT>",
         ]
     return shlex.join(command)
+
+
+def joined_reported(values: list[str | None]) -> str | None:
+    """The one reported value, or every distinct one comma-joined, so a mixed run never reads as one."""
+    distinct = sorted({value for value in values if value})
+    return ",".join(distinct) if distinct else None
 
 
 def run_evaluation(args: Any, *, core_path: Path) -> int:
@@ -382,6 +439,7 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
             prompt = prompt_for(scenario_id)
             prompt_hash = hashlib.sha256(prompt.encode()).hexdigest()
             trial_records: list[dict[str, Any]] = []
+            trial_providers: list[str | None] = []
             scenario_raw = raw_root / client / scenario_id
             for trial_number in range(1, args.trials + 1):
                 if client == "claude" and total_cost >= args.claude_max_usd:
@@ -419,6 +477,11 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
                         except subprocess.TimeoutExpired as exc:
                             completed = subprocess.CompletedProcess(command, 124, exc.stdout or "", exc.stderr or "timeout")
                             failure = "client timeout"
+                        # Codex names its model only in the session log, which leaves with its home.
+                        model_reported, effort_reported, provider_reported = reported_model(
+                            client, completed.stdout or "",
+                            Path(environment["CODEX_HOME"]) if client == "codex" and environment.get("CODEX_HOME") else None,
+                        )
                     duration = time.monotonic() - started
                     stdout = completed.stdout or ""
                     stderr = completed.stderr or ""
@@ -453,8 +516,11 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
                             "deterministic_graders": graders,
                             "violations": violations,
                             "failure_details": redact(failure),
+                            "model_reported": model_reported,
+                            "effort_reported": effort_reported,
                         }
                     )
+                    trial_providers.append(provider_reported)
             required_successes = max(1, math.ceil(args.trials * 2 / 3))
             instruction_passed = all(trial["deterministic_graders"]["instruction_discovery"] for trial in trial_records)
             functional_successes = sum(trial["deterministic_graders"]["functional_behavior"] for trial in trial_records)
@@ -478,8 +544,8 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
                 "runner_version": RUNNER_VERSION,
                 "client": client,
                 "client_version": version,
-                "model": None,
-                "provider": None,
+                "model": joined_reported([trial["model_reported"] for trial in trial_records]),
+                "provider": joined_reported(trial_providers),
                 "operating_system": platform.platform(),
                 "isolation_mode": ISOLATION_MODE,
                 "artifact_paths": {
