@@ -264,6 +264,7 @@ def build_native_command(
     claude_max_usd: float = 0.0,
     protected_write_paths: Iterable[Path] = (),
     hidden_read_paths: Iterable[Path] = (),
+    setting_sources: str = "",
 ) -> list[str]:
     if agent == "codex":
         protected = list(protected_write_paths)
@@ -300,7 +301,9 @@ def build_native_command(
         raise ValueError("Claude launches require an isolated settings path")
     command = [
         *native_command_prefix(agent), "-p", "--output-format", "json", "--permission-mode", "dontAsk",
-        "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+        # "" loads no settings file and no CLAUDE.md, not even the project's; "project" loads the
+        # repository's own rules and settings without the operator's global ones.
+        "--setting-sources", setting_sources, "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
         "--settings", str(settings_path), "--json-schema", schema_path.read_text(encoding="utf-8"),
     ]
     if model:

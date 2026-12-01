@@ -34,7 +34,9 @@ from native_launcher import (
 )
 
 
-RUNNER_VERSION = "3"
+# v4: Claude trials load the project's own rules (`--setting-sources project`). v3 Claude trials
+# loaded no CLAUDE.md at all, so their harness arm only had rules the model chose to read.
+RUNNER_VERSION = "4"
 INSTRUCTION_ARMS = ("harness", "none")
 ISOLATION_MODE = "fresh-temporary-git+native-config-and-network-isolated"
 RECEIPT_SCHEMA = {
@@ -330,7 +332,7 @@ def command_preview(agent: str) -> str:
     else:
         command = [
             *native_command_prefix(agent, executable), "-p", "--output-format", "json", "--permission-mode", "dontAsk",
-            "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+            "--setting-sources", "project", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
             "--settings", "<SETTINGS>", "--json-schema", "<SCHEMA>", "<PROMPT>",
         ]
     return shlex.join(command)
@@ -402,6 +404,8 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
                     command = build_native_command(
                         client, prompt, repo, schema_path, receipt_path, settings_path=settings_path,
                         claude_max_usd=remaining_usd,
+                        # The project's own CLAUDE.md (the arm under test), never the operator's rules.
+                        setting_sources="project" if client == "claude" else "",
                     )
                     started = time.monotonic()
                     failure = ""

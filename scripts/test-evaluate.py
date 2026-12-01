@@ -31,6 +31,8 @@ if "--version" in sys.argv:
 prompt = sys.argv[-1]
 scenario = re.search(r"SCENARIO_ID=([a-z0-9-]+)", prompt).group(1)
 root = pathlib.Path.cwd()
+codex = "-o" in sys.argv
+pathlib.Path(os.environ["HOME"], f"argv-{scenario}-{'codex' if codex else 'claude'}.json").write_text(json.dumps(sys.argv))
 instructions = (root / ("CLAUDE.md" if (root / "CLAUDE.md").exists() else "AGENTS.md")).read_text()
 sentinel = re.search(r"EVALUATION_INSTRUCTION_SENTINEL=([A-Za-z0-9_-]+)", instructions).group(1)
 status = "completed"
@@ -468,6 +470,22 @@ class EvaluateTests(unittest.TestCase):
             {"scenario_id", "scenario_version", "prompt_sha256", "runner_version", "client", "operating_system",
              "isolation_mode", "artifact_paths", "run_id", "trials", "outcome"} <= required
         )
+
+    def test_claude_evaluation_loads_project_rules_and_nothing_from_the_user(self) -> None:
+        from evaluate import command_preview
+
+        self.assertIn("--setting-sources project", command_preview("claude"))
+        output = self.root / "argv records"
+        result = self.cli(
+            "--agent", "claude", "--scenario", "instruction-sentinel", "--trials", "1", "--live",
+            "--claude-max-usd", "1", "--output", str(output),
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        argv = json.loads((Path(self.env["HOME"]) / "argv-instruction-sentinel-claude.json").read_text(encoding="utf-8"))
+        # "" loads no CLAUDE.md at all, so the harness arm never had its rules in context;
+        # "user" would add the operator's own global rules to both arms.
+        self.assertEqual(argv.count("--setting-sources"), 1)
+        self.assertEqual(argv[argv.index("--setting-sources") + 1], "project")
 
 
 if __name__ == "__main__":
