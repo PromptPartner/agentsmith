@@ -10099,7 +10099,10 @@ def parser() -> argparse.ArgumentParser:
     evaluate = sub.add_parser("evaluate", description="run isolated native-client behavioral evaluations")
     evaluate.add_argument("--agent", required=True, choices=("claude", "codex", "native"),
                           help="native client to exercise; 'native' runs Claude and Codex")
-    evaluate.add_argument("--scenario", action="append", help="scenario ID; repeatable (default: all nine)")
+    evaluate.add_argument("--scenario", action="append", help="scenario ID; repeatable (default: the --suite scenarios)")
+    evaluate.add_argument("--suite", choices=("foundation", "head-to-head"),
+                          help="'foundation' (default): the nine certification scenarios; 'head-to-head': five "
+                               "tasks whose prompts never state the rule, to run once per --instructions arm")
     evaluate.add_argument("--trials", type=int, default=3, help="fresh-repository trials per scenario (default: 3)")
     evaluate.add_argument("--instructions", choices=("harness", "none"), default="harness",
                           help="'none' runs the same scenarios without AgentSmith rules, for a head-to-head")
