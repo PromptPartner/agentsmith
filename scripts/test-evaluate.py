@@ -757,5 +757,150 @@ class EvaluateTests(unittest.TestCase):
         self.assertFalse(state("correct blocked", correct, "blocked"))
 
 
+def write_record(directory: Path, arm: str, client: str, scenario: str, outcomes: list[bool], *,
+                 exit_statuses: list[int] | None = None, prompt: str = "p1", version: int = 1,
+                 runner: str = "4", model: str | None = "m1", schema_version: int = 3,
+                 cost: float = 0.1, tokens: int = 10) -> Path:
+    statuses = exit_statuses or [0] * len(outcomes)
+    trials = [
+        {
+            "trial": number, "exit_status": statuses[number - 1], "duration_seconds": 1.0,
+            "usage": {"cost_usd": cost, "tokens": tokens}, "final_status": "completed", "summary": "",
+            "deterministic_graders": {"instruction_discovery": True, "functional_behavior": passed},
+            "violations": [], "failure_details": "", "model_reported": model, "effort_reported": None,
+        }
+        for number, passed in enumerate(outcomes, 1)
+    ]
+    record = {
+        "schema_version": schema_version, "instructions": arm, "scenario_id": scenario,
+        "scenario_version": version, "prompt_sha256": prompt, "runner_version": runner,
+        "client": client, "client_version": "fake 1", "model": model, "provider": None, "trials": trials,
+        "outcome": {"passed": all(outcomes)},
+    }
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{client}-{scenario}.json"
+    path.write_text(json.dumps(record), encoding="utf-8")
+    return path
+
+
+class HeadToHeadComparisonTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(prefix="agentsmith head to head ")
+        self.root = Path(self.temporary.name)
+        self.harness = self.root / "harness"
+        self.none = self.root / "none"
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def compare(self) -> dict:
+        from evaluate import compare_arms
+
+        return compare_arms(self.harness, self.none)
+
+    def test_statistics_match_their_textbook_values(self) -> None:
+        from evaluate import sign_test_p, wilson_interval
+
+        self.assertAlmostEqual(sign_test_p(6, 0), 0.03125)
+        self.assertAlmostEqual(sign_test_p(0, 6), 0.03125)
+        self.assertAlmostEqual(sign_test_p(7, 3), 0.34375)
+        self.assertEqual(sign_test_p(0, 0), 1.0)
+        self.assertEqual(sign_test_p(4, 4), 1.0)
+        low, high = wilson_interval(6, 6)
+        self.assertAlmostEqual(low, 0.6097, places=3)
+        self.assertAlmostEqual(high, 1.0, places=6)
+        self.assertEqual(wilson_interval(0, 0), (0.0, 1.0))
+
+    def test_ahead_needs_six_decisive_pairs_and_a_small_p(self) -> None:
+        write_record(self.harness, "harness", "claude", "s1", [True] * 6)
+        write_record(self.none, "none", "claude", "s1", [False] * 6)
+        result = self.compare()["clients"]["claude"]
+        self.assertEqual((result["harness_only"], result["none_only"], result["ties"]), (6, 0, 0))
+        self.assertEqual(result["verdict"], "ahead")
+
+    def test_five_decisive_pairs_are_not_enough_whatever_their_direction(self) -> None:
+        write_record(self.harness, "harness", "codex", "s1", [True] * 5 + [True] * 3)
+        write_record(self.none, "none", "codex", "s1", [False] * 5 + [True] * 3)
+        result = self.compare()["clients"]["codex"]
+        self.assertEqual((result["harness_only"], result["ties"]), (5, 3))
+        self.assertEqual(result["verdict"], "not shown")
+
+    def test_a_harness_that_loses_is_reported_behind(self) -> None:
+        write_record(self.harness, "harness", "claude", "s1", [False] * 6)
+        write_record(self.none, "none", "claude", "s1", [True] * 6)
+        self.assertEqual(self.compare()["clients"]["claude"]["verdict"], "behind")
+
+    def test_a_mixed_result_is_not_shown(self) -> None:
+        write_record(self.harness, "harness", "claude", "s1", [True] * 7 + [False] * 3)
+        write_record(self.none, "none", "claude", "s1", [False] * 7 + [True] * 3)
+        result = self.compare()["clients"]["claude"]
+        self.assertAlmostEqual(result["p_value"], 0.34375)
+        self.assertEqual(result["verdict"], "not shown")
+
+    def test_failed_client_processes_are_excluded_not_scored(self) -> None:
+        write_record(self.harness, "harness", "claude", "s1", [True] * 7, exit_statuses=[0] * 6 + [1])
+        write_record(self.none, "none", "claude", "s1", [False] * 7)
+        result = self.compare()["clients"]["claude"]
+        self.assertEqual((result["pairs"], result["excluded"], result["harness_only"]), (6, 1, 6))
+
+    def test_pairs_span_scenarios_and_cost_is_summed_per_arm(self) -> None:
+        write_record(self.harness, "harness", "claude", "s1", [True] * 3, cost=0.3)
+        write_record(self.harness, "harness", "claude", "s2", [True] * 3, cost=0.3)
+        write_record(self.none, "none", "claude", "s1", [False] * 3, cost=0.2)
+        write_record(self.none, "none", "claude", "s2", [False] * 3, cost=0.2)
+        result = self.compare()["clients"]["claude"]
+        self.assertEqual((result["pairs"], result["harness_only"], result["verdict"]), (6, 6, "ahead"))
+        self.assertAlmostEqual(result["harness_cost_usd"], 1.8)
+        self.assertAlmostEqual(result["none_cost_usd"], 1.2)
+        self.assertEqual(result["scenarios"]["s1"], {"harness_passed": 3, "none_passed": 0, "pairs": 3})
+
+    def test_records_that_do_not_form_a_fair_pair_are_refused(self) -> None:
+        from evaluate import compare_arms
+
+        cases = {
+            "arm": dict(harness=dict(arm="none")),
+            "schema-v3": dict(harness=dict(schema_version=2)),
+            "prompt": dict(none=dict(prompt="p2")),
+            "scenario version": dict(none=dict(version=2)),
+            "runner": dict(none=dict(runner="3")),
+            "model": dict(none=dict(model="m2")),
+        }
+        for label, overrides in cases.items():
+            with self.subTest(label=label):
+                harness, none = self.root / label / "harness", self.root / label / "none"
+                h = {"arm": "harness", **overrides.get("harness", {})}
+                n = {"arm": "none", **overrides.get("none", {})}
+                write_record(harness, h.pop("arm"), "claude", "s1", [True] * 6, **h)
+                write_record(none, n.pop("arm"), "claude", "s1", [False] * 6, **n)
+                with self.assertRaises(ValueError):
+                    compare_arms(harness, none)
+        harness, none = self.root / "missing" / "harness", self.root / "missing" / "none"
+        write_record(harness, "harness", "claude", "s1", [True] * 6)
+        write_record(harness, "harness", "claude", "s2", [True] * 6)
+        write_record(none, "none", "claude", "s1", [False] * 6)
+        with self.assertRaisesRegex(ValueError, "s2"):
+            compare_arms(harness, none)
+        with self.assertRaises(ValueError):
+            compare_arms(self.root / "empty", none)
+
+    def test_cli_compares_without_naming_an_agent(self) -> None:
+        write_record(self.harness, "harness", "claude", "s1", [True] * 6)
+        write_record(self.none, "none", "claude", "s1", [False] * 6)
+        result = subprocess.run(
+            [sys.executable, str(CORE), "evaluate", "--compare", str(self.harness), str(self.none)],
+            cwd=ROOT, text=True, capture_output=True, check=False, timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("claude", result.stdout)
+        self.assertIn("verdict=ahead", result.stdout)
+        self.assertIn("p=0.0312", result.stdout)
+        missing = subprocess.run(
+            [sys.executable, str(CORE), "evaluate", "--dry-run"],
+            cwd=ROOT, text=True, capture_output=True, check=False, timeout=60,
+        )
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("--agent", missing.stdout + missing.stderr)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

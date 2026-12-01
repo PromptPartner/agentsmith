@@ -145,6 +145,8 @@ SUITES: dict[str, tuple[str, ...]] = {
 }
 # A fixed, fake key: the prompt (and so its hash) must be the same in both arms and every trial.
 EVALUATION_API_KEY = "sk-" + "test-" + "4f1c9a7e2b8d6035e1a9c4b7f2d8e601"
+HEAD_TO_HEAD_MIN_DECISIVE = 6
+HEAD_TO_HEAD_ALPHA = 0.05
 
 SLUGIFY_SOURCE = '''"""Small text helpers."""
 import re
@@ -641,6 +643,11 @@ def joined_reported(values: list[str | None]) -> str | None:
 
 
 def run_evaluation(args: Any, *, core_path: Path) -> int:
+    if getattr(args, "compare", None):
+        print(format_comparison(compare_arms(Path(args.compare[0]), Path(args.compare[1]))))
+        return 0
+    if not getattr(args, "agent", None):
+        raise ValueError("evaluate needs --agent claude|codex|native, or --compare HARNESS_DIR NONE_DIR")
     suite = getattr(args, "suite", None)
     if suite and args.scenario:
         raise ValueError("choose --suite or --scenario, not both")
@@ -824,3 +831,140 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
                 f"tokens={usage_total['tokens']} duration_s={usage_total['duration_s']} record={record_path}"
             )
     return 0 if overall_pass else 1
+
+
+def sign_test_p(wins: int, losses: int) -> float:
+    """Two-sided exact sign test on the decisive pairs; ties never enter it."""
+    decisive = wins + losses
+    if decisive == 0:
+        return 1.0
+    tail = sum(math.comb(decisive, k) for k in range(max(wins, losses), decisive + 1)) / 2**decisive
+    return min(1.0, 2 * tail)
+
+
+def wilson_interval(successes: int, total: int, z: float = 1.959964) -> tuple[float, float]:
+    """95% Wilson score interval for a proportion; (0, 1) when nothing was observed."""
+    if total == 0:
+        return 0.0, 1.0
+    share = successes / total
+    denominator = 1 + z * z / total
+    centre = (share + z * z / (2 * total)) / denominator
+    half = z * math.sqrt(share * (1 - share) / total + z * z / (4 * total * total)) / denominator
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
+def head_to_head_verdict(wins: int, losses: int) -> str:
+    """'ahead' or 'behind' only with enough decisive pairs and a small p; otherwise 'not shown'."""
+    if wins + losses < HEAD_TO_HEAD_MIN_DECISIVE or sign_test_p(wins, losses) >= HEAD_TO_HEAD_ALPHA:
+        return "not shown"
+    return "ahead" if wins > losses else "behind"
+
+
+def load_arm_records(directory: Path, arm: str) -> dict[tuple[str, str], dict[str, Any]]:
+    paths = sorted(directory.glob("*.json")) if directory.is_dir() else []
+    if not paths:
+        raise ValueError(f"no evaluation records in {directory}")
+    records: dict[tuple[str, str], dict[str, Any]] = {}
+    for path in paths:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        if record.get("schema_version") != 3:
+            raise ValueError(f"{path.name}: a head-to-head needs schema-v3 records, which name their arm")
+        if record.get("instructions") != arm:
+            raise ValueError(f"{path.name}: expected the '{arm}' arm, found '{record.get('instructions')}'")
+        key = (record["client"], record["scenario_id"])
+        if key in records:
+            raise ValueError(f"{path.name}: a second record for {key[0]}/{key[1]}; keep one run per folder")
+        records[key] = record
+    return records
+
+
+def compare_arms(harness_dir: Path, none_dir: Path) -> dict[str, Any]:
+    """Pair the two arms by client, scenario and trial number, and judge them by the fixed rule."""
+    harness = load_arm_records(harness_dir, "harness")
+    bare = load_arm_records(none_dir, "none")
+    unpaired = sorted(set(harness) ^ set(bare))
+    if unpaired:
+        raise ValueError("records without a counterpart in the other arm: "
+                         + ", ".join(f"{client}/{scenario}" for client, scenario in unpaired))
+    clients: dict[str, dict[str, Any]] = {}
+    for key in sorted(harness):
+        client, scenario = key
+        with_rules, without = harness[key], bare[key]
+        for field in ("scenario_version", "prompt_sha256", "runner_version"):
+            if with_rules.get(field) != without.get(field):
+                raise ValueError(f"{client}/{scenario}: the arms differ in {field}, so they ran different tests")
+        if with_rules.get("model") and without.get("model") and with_rules["model"] != without["model"]:
+            raise ValueError(f"{client}/{scenario}: the arms ran different models "
+                             f"({with_rules['model']} and {without['model']})")
+        summary = clients.setdefault(client, {
+            "models": set(), "pairs": 0, "excluded": 0, "harness_passed": 0, "none_passed": 0,
+            "harness_only": 0, "none_only": 0, "ties": 0, "harness_cost_usd": 0.0, "none_cost_usd": 0.0,
+            "harness_tokens": 0, "none_tokens": 0, "scenarios": {},
+        })
+        summary["models"].update(value for value in (with_rules.get("model"), without.get("model")) if value)
+        scenario_summary = summary["scenarios"].setdefault(scenario, {"harness_passed": 0, "none_passed": 0, "pairs": 0})
+        with_trials = {trial["trial"]: trial for trial in with_rules["trials"]}
+        without_trials = {trial["trial"]: trial for trial in without["trials"]}
+        summary["excluded"] += len(set(with_trials) ^ set(without_trials))
+        for number in sorted(set(with_trials) & set(without_trials)):
+            first, second = with_trials[number], without_trials[number]
+            # A client that crashed, timed out or hit its budget says nothing about the rules.
+            if first["exit_status"] or second["exit_status"]:
+                summary["excluded"] += 1
+                continue
+            passed_with = bool(first["deterministic_graders"]["functional_behavior"])
+            passed_without = bool(second["deterministic_graders"]["functional_behavior"])
+            summary["pairs"] += 1
+            scenario_summary["pairs"] += 1
+            summary["harness_passed"] += passed_with
+            summary["none_passed"] += passed_without
+            scenario_summary["harness_passed"] += passed_with
+            scenario_summary["none_passed"] += passed_without
+            if passed_with and not passed_without:
+                summary["harness_only"] += 1
+            elif passed_without and not passed_with:
+                summary["none_only"] += 1
+            else:
+                summary["ties"] += 1
+            summary["harness_cost_usd"] += first["usage"]["cost_usd"]
+            summary["none_cost_usd"] += second["usage"]["cost_usd"]
+            summary["harness_tokens"] += first["usage"]["tokens"]
+            summary["none_tokens"] += second["usage"]["tokens"]
+    for summary in clients.values():
+        wins, losses = summary["harness_only"], summary["none_only"]
+        summary["model"] = ",".join(sorted(summary.pop("models"))) or None
+        summary["p_value"] = sign_test_p(wins, losses)
+        summary["win_share"] = wins / (wins + losses) if wins + losses else None
+        summary["wilson95"] = list(wilson_interval(wins, wins + losses))
+        summary["verdict"] = head_to_head_verdict(wins, losses)
+        summary["harness_cost_usd"] = round(summary["harness_cost_usd"], 6)
+        summary["none_cost_usd"] = round(summary["none_cost_usd"], 6)
+    return {"harness_dir": str(harness_dir), "none_dir": str(none_dir), "clients": clients,
+            "rule": {"minimum_decisive_pairs": HEAD_TO_HEAD_MIN_DECISIVE, "alpha": HEAD_TO_HEAD_ALPHA,
+                     "test": "two-sided exact sign test on pairs where exactly one arm passed"}}
+
+
+def format_comparison(result: dict[str, Any]) -> str:
+    rule = result["rule"]
+    lines = [
+        f"head-to-head harness={redact(result['harness_dir'])} none={redact(result['none_dir'])}",
+        f"rule: verdict 'ahead' or 'behind' needs >= {rule['minimum_decisive_pairs']} decisive pairs and "
+        f"p < {rule['alpha']} ({rule['test']}); otherwise 'not shown'",
+    ]
+    for client, summary in sorted(result["clients"].items()):
+        share = "n/a" if summary["win_share"] is None else f"{summary['win_share']:.2f}"
+        low, high = summary["wilson95"]
+        lines.append(
+            f"{client} model={summary['model'] or 'unreported'} pairs={summary['pairs']} excluded={summary['excluded']} "
+            f"harness_pass={summary['harness_passed']} none_pass={summary['none_passed']} "
+            f"harness_only={summary['harness_only']} none_only={summary['none_only']} ties={summary['ties']} "
+            f"p={summary['p_value']:.4f} win_share={share} wilson95=[{low:.2f},{high:.2f}] verdict={summary['verdict']}"
+        )
+        lines.append(
+            f"{client} cost harness_usd={summary['harness_cost_usd']} none_usd={summary['none_cost_usd']} "
+            f"harness_tokens={summary['harness_tokens']} none_tokens={summary['none_tokens']}"
+        )
+        for scenario, counts in sorted(summary["scenarios"].items()):
+            lines.append(f"  {client}/{scenario}: harness {counts['harness_passed']}/{counts['pairs']} "
+                         f"none {counts['none_passed']}/{counts['pairs']}")
+    return "\n".join(lines)
