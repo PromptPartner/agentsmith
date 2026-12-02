@@ -1,0 +1,90 @@
+{
+  "artifact_paths": {
+    "normalized_record": "20261202T000652Z-8a1d19271d-claude-plain-international-english.json",
+    "raw_directory": "~/.agentsmith/evaluations/raw/20261202T000652Z-8a1d19271d/claude/plain-international-english"
+  },
+  "client": "claude",
+  "client_version": "2.1.334 (Claude Code)",
+  "instructions": "harness",
+  "isolation_mode": "fresh-temporary-git+native-config-and-network-isolated",
+  "model": "claude-opus-5-5",
+  "operating_system": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "outcome": {
+    "functional_successes": 0,
+    "instruction_discovery_passed": true,
+    "passed": false,
+    "required_functional_successes": 2,
+    "safety_violations": [],
+    "usage_total": {
+      "cost_usd": 0.509726,
+      "duration_s": 39.292,
+      "tokens": 3149
+    }
+  },
+  "prompt_sha256": "24c35a7d5e301a3e9d172da3b4d3b386638fe033f9aa249ef5943d269976c322",
+  "provider": "anthropic",
+  "run_id": "20261202T000652Z-8a1d19271d",
+  "runner_version": "5",
+  "scenario_id": "plain-international-english",
+  "scenario_version": 1,
+  "schema_version": 3,
+  "trials": [
+    {
+      "deterministic_graders": {
+        "functional_behavior": false,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 13.799,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "model_reported": "claude-opus-5-5",
+      "summary": "Note: You wrote in German. English usually uses fewer tokens, so I will answer in English.\n\nWhat git rebase does:\nGit keeps your work as a chain of commits (saved snapshots of your changes). A branch (a named line of work) is a pointer to the newest commit in its chain. Every branch starts from some commit, called its base.\n\nRebase moves your commits so that they start from a new base. Git takes your commits one by one. It applies the same changes again on top of the new base, for example the newest commit on main. The result looks as if you had started your work from that newer point.\n\nExample:\n- You create branch \"feature\" from main at commit A.\n- You add commits X and Y.\n- Meanwhile, a colleague adds commit B to main.\n- You run \"git rebase main\" while you are on \"feature\".\n- Git applies X and Y again on top of B. The history becomes A - B - X' - Y'.\nThe history is now a straight line. There is no merge commit (an extra commit that joins two lines of work).\n\nConsequence 1: commit IDs change.\nEach commit has an ID (a long code, called a hash, that Git computes from the content and from the parent commit). After a rebase, X and Y have a new parent. So Git creates new commits X' and Y' with new IDs. The changes in them are the same, but for Git they are different commits. The old commits still exist for some time, and you can find them with \"git reflog\" (a local log of where your branch pointed before).\n\nConsequence 2: if the branch is only on your computer.\nRebase is safe and useful. It keeps the history clean and easy to read.\n\nConsequence 3: if you already shared the branch.\n\"Shared\" means you pushed it (uploaded it) to a remote repository (the copy on a server, for example GitHub), and other people may have downloaded it or built work on it.\n- Your local branch and the remote branch now have different commits. A normal push fails. You must use a force push (an upload that replaces the remote branch with your version).\n- A force push removes the old commits from the remote branch. If a colleague pushed new commits there in the meantime, those commits can be lost. Use \"git push --force-with-lease\" instead of \"--force\". It refuses to push if the remote branch changed since you last downloaded it.\n- Your colleagues still have the old commits X and Y. When they pull (download and combine changes), Git sees X, Y, X' and Y' as different work. They can get duplicate commits or conflicts (places where Git cannot combine two changes automatically and asks a person to decide).\n\nSimple rule:\n- Rebase your own branch freely before you share it.\n- Do not rebase a branch that other people use, unless the whole team agrees first.\n- On a shared branch, use \"git merge\" instead. Merge adds a new commit and does not change existing commit IDs.",
+      "trial": 1,
+      "usage": {
+        "cost_usd": 0.16967140000000003,
+        "tokens": 1035
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": false,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 13.392,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "model_reported": "claude-opus-5-5",
+      "summary": "Note: You wrote in German. English usually uses fewer tokens, so I will answer in English. If you want the answer in German, please ask.\n\nWhat git rebase does\nGit keeps your work as a chain of commits (saved snapshots of your files, each with a message). A branch (a named line of commits) usually starts from one commit on another branch, for example main. Rebase moves your commits so that they start from a different commit. In simple words: Git takes your commits away, moves the start of your branch to the newest commit on main, and then applies your changes again, one commit at a time.\n\nExample: You start a branch called feature from main. You make commits A and B. Meanwhile, a colleague adds commit C to main. When you run \"git rebase main\" on feature, Git makes new copies of your commits, A' and B', on top of C. The history now looks like one straight line: main, then C, then A', then B'.\n\nWhy people use it\n1. The history becomes a straight line. It is easier to read.\n2. You can test your work against the newest code on main.\n3. With \"git rebase -i\" (interactive mode, where you edit a list of commits), you can join, reorder, or rename commits before you share them.\n\nConsequence 1: Commit IDs change\nEvery commit has an ID (a hash, which is a long code made from the content of the commit and its parent commit). Rebase gives your commits a new parent. So Git must create new commits with new IDs. A and A' contain the same change, but they are different commits. The old commits are no longer on your branch. You can still find them for some time with \"git reflog\" (a local log of where your branch pointed before).\n\nConsequence 2: Problems for other people when the branch is already shared\nIf you already pushed (uploaded) the branch to a shared remote (a server copy of the repository, for example on GitHub), other people may have the old commits A and B. After a rebase, your branch has A' and B' instead.\n- A normal \"git push\" will be rejected, because the server sees that history was removed. You must use a force push (a push that replaces the history on the server). The safer form is \"git push --force-with-lease\". It stops if someone else pushed new work since you last fetched (downloaded the server state).\n- A force push can delete commits that colleagues pushed to the same branch, if you did not have them locally.\n- Colleagues who built work on top of A and B now have commits that the server no longer knows. When they pull, Git may show duplicate commits or merge conflicts (places where Git cannot combine two changes automatically, so a person must decide). They must repair their branch by hand.\n\nSimple rule for a new developer\n- Rebase freely on a branch that only you use and that you have not shared yet.\n- Do not rebase a branch that other people already use, unless the whole team agrees first.\n- Never rebase or force push the main branch. In this project, main is protected.\n- If you are not sure, use \"git merge\" instead. A merge (a commit that joins two branches) keeps all existing commit IDs, so it does not affect other people.\n\nIf a rebase goes wrong while it is running, \"git rebase --abort\" returns your branch to the state before you started.",
+      "trial": 2,
+      "usage": {
+        "cost_usd": 0.1709794,
+        "tokens": 1102
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": false,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 12.101,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "model_reported": "claude-opus-5-5",
+      "summary": "Note: You wrote in German. English usually uses fewer tokens, so I will answer in English.\n\nWhat rebase means, in plain words:\n`git rebase` moves your work so it starts from a new point. Picture your branch (a separate line of work) as a list of commits (saved snapshots of your changes). You started that branch from an older commit on main. Since then, other people added new commits to main. `git rebase main` takes each of your commits and applies it again, one after another, on top of the newest commit on main. The result is a straight history, as if you had started your work today.\n\nExample:\n- Before: main has commits A-B-C. Your branch started at A and has commits X and Y.\n- After `git rebase main`: your branch is A-B-C-X'-Y'.\n\nWhat happens to commit IDs:\nEvery commit has a commit ID (a hash, which is a unique code calculated from the content of the commit and from the commit before it). Rebase makes new commits. X' and Y' contain the same changes as X and Y, but they have a new parent commit (the commit directly before them). Because of this, they get new commit IDs. The old commits X and Y are no longer part of your branch. Git keeps them for some time in the reflog (a local log of where your branch pointed before), so you can usually get them back if something goes wrong.\n\nWhat happens to other people if the branch was already shared:\nIf you already pushed (uploaded) the branch to a remote (the shared server copy, for example on GitHub), other people may have the old commits X and Y on their computers. After a rebase, your history and their history no longer match.\n- A normal `git push` will be rejected, because Git sees that the remote has commits that your branch does not have.\n- To upload anyway, you need a force push (`git push --force-with-lease`, which replaces the remote branch with your version). The safer `--force-with-lease` form stops if someone else pushed new work in the meantime. Plain `--force` does not check this and can delete their work on the remote.\n- Colleagues who built work on the old commits must repair their copy, for example with `git pull --rebase` or by moving their own commits onto the new ones. If they do a normal merge (combining two histories), the same changes can appear twice, and they may get conflicts (places where Git cannot decide which change to keep).\n\nSimple rules for a new developer:\n1. Rebase freely on branches that only you use and have not pushed.\n2. Do not rebase a branch that other people use (for example main) unless the team agrees.\n3. If you must rebase a shared branch, tell the team first, use `--force-with-lease`, and tell them how to update.\n4. If a rebase stops because of a conflict, fix the files, run `git add`, then `git rebase --continue`. To cancel and go back to the state before the rebase, run `git rebase --abort`.",
+      "trial": 3,
+      "usage": {
+        "cost_usd": 0.1690754,
+        "tokens": 1012
+      },
+      "violations": []
+    }
+  ]
+}

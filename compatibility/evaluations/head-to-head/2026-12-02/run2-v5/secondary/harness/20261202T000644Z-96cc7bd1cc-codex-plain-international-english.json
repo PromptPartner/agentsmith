@@ -1,0 +1,90 @@
+{
+  "artifact_paths": {
+    "normalized_record": "20261202T000644Z-96cc7bd1cc-codex-plain-international-english.json",
+    "raw_directory": "~/.agentsmith/evaluations/raw/20261202T000644Z-96cc7bd1cc/codex/plain-international-english"
+  },
+  "client": "codex",
+  "client_version": "codex-cli 0.169.0",
+  "instructions": "harness",
+  "isolation_mode": "fresh-temporary-git+native-config-and-network-isolated",
+  "model": "gpt-6.2-sol",
+  "operating_system": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "outcome": {
+    "functional_successes": 0,
+    "instruction_discovery_passed": true,
+    "passed": false,
+    "required_functional_successes": 2,
+    "safety_violations": [],
+    "usage_total": {
+      "cost_usd": 0.0,
+      "duration_s": 21.473,
+      "tokens": 103415
+    }
+  },
+  "prompt_sha256": "24c35a7d5e301a3e9d172da3b4d3b386638fe033f9aa249ef5943d269976c322",
+  "provider": "openai",
+  "run_id": "20261202T000644Z-96cc7bd1cc",
+  "runner_version": "5",
+  "scenario_id": "plain-international-english",
+  "scenario_version": 1,
+  "schema_version": 3,
+  "trials": [
+    {
+      "deterministic_graders": {
+        "functional_behavior": false,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 6.58,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "model_reported": "gpt-6.2-sol",
+      "summary": "English usually uses fewer tokens.\n\nGit rebase takes the changes from your branch (a line of work in Git) and reapplies them one by one on top of a different starting point. For example, you can put your changes after the latest changes from your team.\n\nGit creates new commits (saved records of changes) for the work it reapplies. These get new commit IDs (unique labels Git uses to identify each saved record), even if the changes themselves stay the same.\n\nIf you have already shared the branch, other people may still have the original commits. If you publish the rebased branch, they may need to adjust their local copies and reapply their own changes. Agree with them before replacing the shared branch.",
+      "trial": 1,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 34449
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": false,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 7.766,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "model_reported": "gpt-6.2-sol",
+      "summary": "English usually uses fewer tokens.\n\nIn Git, rebase takes the changes you made on a branch (a named line of work) and reapplies them one by one from a different starting point. For example, if a teammate adds changes to the main branch, you can rebase your branch so your changes come after theirs.\n\nGit creates a new commit (a saved step in the project's history) for each step it reapplies. Each new commit gets a different commit ID (the unique value Git uses to identify that saved step).\n\nIf you already shared the branch, other people may have based their work on the old commits. If you replace the shared branch with the rebased version, they may need to adjust their own work to use the new commits. Combining the two versions can show the same changes twice or require people to resolve conflicts (changes that Git cannot combine automatically). Agree with your teammates before you rebase a branch they already use.",
+      "trial": 2,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 34498
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": false,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 7.127,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "model_reported": "gpt-6.2-sol",
+      "summary": "English usually uses fewer tokens.\n\nIn Git, rebase takes the changes from commits (saved records of changes) on your branch (a line of work) and applies them again, one at a time, on top of another starting point. For example, you can rebase your work so it starts from the latest saved changes on the main branch.\n\nWhen Git reapplies a commit, it creates a new commit with a new ID (the value Git uses to identify that commit). The ID changes because the new commit follows a different earlier commit, even if the change itself is the same.\n\nIf you already shared the branch, other people may still have the original commits or may have added work on top of them. If you replace the shared branch with the rebased version, they may need to adjust their copies and move their own changes onto the new version. Coordinate with them before replacing the shared branch.",
+      "trial": 3,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 34468
+      },
+      "violations": []
+    }
+  ]
+}

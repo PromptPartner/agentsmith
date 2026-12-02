@@ -3,6 +3,19 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-02 — Found by the second head-to-head run: under `--permission-mode dontAsk`, Claude
+  Code 2.1.334 often denies sandboxed Bash commands that contain shell variables, heredocs, pipes or
+  loops (`python3 verify.py; echo "exit=$?"`, `for f in $(git ls-files)`). In the head-to-head suite,
+  29 of 60 Claude trials had at least one denial, and all 4 failed trials stopped on one; in the
+  foundation suite, both verification scenarios failed in both arms on it. Evaluation and Claude
+  roles in autonomous runs share these settings. Fix direction: find which commands the sandboxed
+  auto-allow refuses and why, then decide whether a `Bash` allow rule is safe with
+  `allowUnsandboxedCommands: false`, and prove with live probes that the network and file limits
+  still hold.
+- [ ] 2026-12-02 — The `plain-international-english` grader failed every trial of its first observed
+  run, for both clients in both arms. The answers were plain English with terms defined, but the
+  grader looks for exact phrases ("a rebase is", "commit ids (…)"). Fix direction: grade the stated
+  requirements without fixed wording, and keep the scenario pending until a run passes it.
 - [x] 2026-12-02 — Found by reading the first head-to-head run's Codex logs: both arms read
   `~/.agents/skills/verify/SKILL.md`. Codex reads user skills from `~/.agents/skills`, outside the
   isolated CODEX_HOME, so the "no rules" arm still had the operator's roughly 70 skills, AgentSmith's
