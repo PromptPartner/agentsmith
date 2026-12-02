@@ -63,6 +63,16 @@ class SecretScanTests(unittest.TestCase):
                 self.assertIn("[REDACTED]", combined)
                 self.assertNotIn(value, combined)
 
+    def test_every_private_key_label_is_caught_not_only_rsa(self) -> None:
+        # New SSH keys use the OPENSSH label; a scanner that knew only RSA keys would miss them.
+        for label in ("OPENSSH PRIV", "EC PRIV", "DSA PRIV", "ENCRYPTED PRIV", "PRIV"):
+            value = f"-----BEGIN {label}" + "ATE KEY-----"
+            with self.subTest(label=label):
+                result = run_scan("-", input_text=value + "\n")
+                combined = result.stdout + result.stderr
+                self.assertEqual(result.returncode, 1, combined)
+                self.assertIn("PEM private key", combined)
+
     def test_clean_prose_environment_reference_and_short_value_pass(self) -> None:
         clean = "\n".join(
             [

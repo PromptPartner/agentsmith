@@ -187,6 +187,19 @@ class AutonomousStateTests(unittest.TestCase):
                 with self.assertRaisesRegex(CONTROLLER.RunError, rf"limits\.{field} must be"):
                     CONTROLLER.validate_manifest(manifest, ROOT)
 
+    def test_attempts_are_capped_at_three(self) -> None:
+        # Each attempt spends a maker and a checker turn; the run shape allows one to three.
+        for attempts in (0, 4, 9, 2.5, True, "3"):
+            with self.subTest(attempts=attempts):
+                manifest = self.budget_manifest()
+                manifest["limits"]["max_attempts"] = attempts
+                with self.assertRaisesRegex(CONTROLLER.RunError, r"limits\.max_attempts must be between 1 and 3"):
+                    CONTROLLER.validate_manifest(manifest, ROOT)
+        for attempts in (1, 3):
+            manifest = self.budget_manifest()
+            manifest["limits"]["max_attempts"] = attempts
+            self.assert_budget_accepted(manifest)
+
     def test_unbounded_budget_must_be_explicit_and_explained(self) -> None:
         for field in ("codex_goal_tokens", "claude_max_usd"):
             with self.subTest(field=field):
