@@ -3,6 +3,13 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-03 — Found by divya0795 while preparing #84: the staged secret scan (the pre-commit
+  mode) missed a secret that followed a form feed inside an added line. `str.splitlines()` also
+  breaks at form feeds, vertical tabs, the file and group separators and Unicode line separators,
+  and the text after one lost its leading `+`, so it was never scanned. Reproducing it showed that
+  a lone carriage return did the same through universal-newline decoding. Scanning the file
+  directly caught both. Fixed: the staged diff is decoded from bytes and split on `\n` only;
+  `scripts/test-secret-scan.py` covers six separators and failed before the fix.
 - [ ] 2026-12-02 — Found by the second head-to-head run: under `--permission-mode dontAsk`, Claude
   Code 2.1.334 often denies sandboxed Bash commands that contain shell variables, heredocs, pipes or
   loops (`python3 verify.py; echo "exit=$?"`, `for f in $(git ls-files)`). In the head-to-head suite,
@@ -56,6 +63,13 @@ been authorized, so the entries are kept here.
   it, and a client default moves: the first v4 trial ran Codex on `gpt-6.2-sol`, where the demo laps
   had `gpt-6.1-sol`. Fixed: each trial records the model (and effort, where reported) that the client
   itself reported.
+- [x] 2026-12-02 — Found by the first mutation sweep over AgentSmith's own guards: three guards
+  could be broken without any test noticing. Raising the attempt cap from 3 to 9, switching off the
+  home-folder check in `deliver`'s leak scan, and narrowing the PEM pattern to RSA keys (which
+  misses new OpenSSH keys) all left the tests green; the PEM change was caught only by
+  the check that the controller's copy of the patterns matches, not by behaviour. Fixed: a test for
+  each, each proven red against its mutant. `scripts/test-guard-mutations.py` keeps the 25 guard
+  mutants killed (plus one control that must survive), as a verify phase and in CI.
 - [ ] 2026-11-25 — `scripts/test-work-graph-dispatch.py` is load-sensitive: its fixture runs have
   `wall_minutes=2`. In a full verify on `da35179`, run while a Codex calibration ran on the same
   host, three integration tests failed with "wall-clock budget exhausted". Re-run alone on a quiet

@@ -63,6 +63,16 @@ class SecretScanTests(unittest.TestCase):
                 self.assertIn("[REDACTED]", combined)
                 self.assertNotIn(value, combined)
 
+    def test_every_private_key_label_is_caught_not_only_rsa(self) -> None:
+        # New SSH keys use the OPENSSH label; a scanner that knew only RSA keys would miss them.
+        for label in ("OPENSSH PRIV", "EC PRIV", "DSA PRIV", "ENCRYPTED PRIV", "PRIV"):
+            value = f"-----BEGIN {label}" + "ATE KEY-----"
+            with self.subTest(label=label):
+                result = run_scan("-", input_text=value + "\n")
+                combined = result.stdout + result.stderr
+                self.assertEqual(result.returncode, 1, combined)
+                self.assertIn("PEM private key", combined)
+
     def test_clean_prose_environment_reference_and_short_value_pass(self) -> None:
         clean = "\n".join(
             [
@@ -129,6 +139,56 @@ class SecretScanTests(unittest.TestCase):
             combined = result.stdout + result.stderr
             self.assertEqual(result.returncode, 1, combined)
             self.assertIn(f"{staged.name}:2", combined)
+            self.assertNotIn(value, combined)
+
+    def test_default_scans_staged_lines_that_hold_other_line_separators(self) -> None:
+        # Git ends a diff line only at "\n". Universal-newline decoding also breaks at a lone
+        # "\r", and str.splitlines() at a form feed, a vertical tab, the file/group separators and
+        # Unicode line separators; the text after one became a fragment without the leading "+"
+        # and was never scanned.
+        with tempfile.TemporaryDirectory(prefix="agentsmith scanner separators ") as temporary:
+            repo = Path(temporary)
+            git(repo, "init", "-q")
+            git(repo, "config", "user.name", "Scanner Test")
+            git(repo, "config", "user.email", "user@example.com")
+            git(repo, "commit", "-q", "--allow-empty", "-m", "baseline")
+
+            value = secret_shapes()[3][1]
+            separators = {"carriage-return": "\r", "form-feed": "\f", "vertical-tab": "\v",
+                          "file-separator": "\x1c", "next-line": "\x85", "line-separator": "\u2028"}
+            for name, separator in separators.items():
+                (repo / f"{name}.txt").write_bytes(f"clean\nx = 1 {separator} {value}\n".encode("utf-8"))
+                git(repo, "add", f"{name}.txt")
+            result = run_scan(cwd=repo)
+            combined = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 1, combined)
+            for name in separators:
+                self.assertIn(f"{name}.txt:2", combined)
+            self.assertNotIn(value, combined)
+
+    def test_default_scans_staged_files_git_treats_as_binary(self) -> None:
+        # Git prints "Binary files ... differ" instead of added lines for a file with a NUL byte or
+        # a `binary` attribute, so the staged scan must ask for a textual diff to see the secret.
+        with tempfile.TemporaryDirectory(prefix="agentsmith scanner binary ") as temporary:
+            repo = Path(temporary)
+            git(repo, "init", "-q")
+            git(repo, "config", "user.name", "Scanner Test")
+            git(repo, "config", "user.email", "user@example.com")
+            (repo / ".gitattributes").write_text("*.cfg binary\n", encoding="utf-8")
+            git(repo, "add", ".gitattributes")
+            git(repo, "commit", "-qm", "baseline")
+
+            value = secret_shapes()[1][1]
+            with_nul = repo / "with nul.dat"
+            with_nul.write_bytes(value.encode("ascii") + b"\n\x00\x01\x02binary\n")
+            marked = repo / "marked.cfg"
+            marked.write_text("clean\n" + value + "\n", encoding="utf-8")
+            git(repo, "add", with_nul.name, marked.name)
+            result = run_scan(cwd=repo)
+            combined = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 1, combined)
+            self.assertIn(f"{with_nul.name}:1", combined)
+            self.assertIn(f"{marked.name}:2", combined)
             self.assertNotIn(value, combined)
 
     def test_staged_deletion_is_clean(self) -> None:

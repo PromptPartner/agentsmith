@@ -1009,6 +1009,17 @@ class LandingContractTests(unittest.TestCase):
         self.assertEqual([(name, pattern.pattern, pattern.flags) for name, pattern in CONTROLLER.SECRET_PATTERNS],
                          [(name, pattern.pattern, pattern.flags) for name, pattern in core.SECRET_PATTERNS])
 
+    def test_the_leak_check_refuses_a_home_folder_unless_an_allow_rule_covers_it(self) -> None:
+        # A home-folder path names the person who ran the factory; it must not reach a pull request.
+        # Built at run time so this file names no home folder itself (the leak gate checks it).
+        mac, linux, windows = "/Users/" + "alex", "/home/" + "alex", "C:\\Users\\" + "alex"
+        for path in (f"{mac}/project/notes.md", f"{linux}/run.log", f"{windows}\\run.log"):
+            with self.subTest(path=path):
+                self.assertEqual(CONTROLLER.leak_problems({"title": "IMP-1", "body": f"see {path}"}),
+                                 ["the pull-request body names a home folder"])
+        allow = (re.compile(re.escape(linux + "/")),)
+        self.assertEqual(CONTROLLER.leak_problems({"title": "IMP-1", "body": f"see {linux}/run.log"}, allow), [])
+
     def core(self):
         spec = importlib.util.spec_from_file_location("agentsmith_core_for_scan", ROOT / "agentsmith.py")
         assert spec and spec.loader

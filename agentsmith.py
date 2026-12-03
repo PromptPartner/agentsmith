@@ -9137,15 +9137,14 @@ def tracked_secret_records(root: Path) -> Iterable[tuple[str, int, str]]:
 
 
 def staged_secret_records(root: Path) -> Iterable[tuple[str, int, str]]:
+    # --text: for a file Git treats as binary (a NUL byte, or a `binary` attribute) the diff is only
+    # "Binary files ... differ", with no added lines, so a staged secret in it would pass unseen.
     result = subprocess.run(
         [
             "git", "-C", str(root), "-c", "core.quotepath=false", "diff", "--cached",
-            "--no-color", "--no-ext-diff", "--unified=0", "--diff-filter=ACMR",
+            "--no-color", "--no-ext-diff", "--text", "--unified=0", "--diff-filter=ACMR",
         ],
         capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
         check=False,
     )
     if result.returncode:
@@ -9153,7 +9152,10 @@ def staged_secret_records(root: Path) -> Iterable[tuple[str, int, str]]:
     display_path = ""
     line_number = 0
     in_hunk = False
-    for raw in result.stdout.splitlines():
+    # Git ends a diff line only at "\n". Decode the bytes ourselves and split on "\n" alone:
+    # universal-newline decoding would also break at a lone "\r", and str.splitlines() at a form
+    # feed or a Unicode line separator, leaving the rest of the line unscanned.
+    for raw in result.stdout.decode("utf-8", errors="replace").split("\n"):
         if raw.startswith("+++ "):
             # Git appends a tab separator to some new-file headers. It is metadata, not part of
             # the path (core.quotepath=false keeps Unicode readable).
