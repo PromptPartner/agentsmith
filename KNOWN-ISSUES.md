@@ -87,6 +87,8 @@ been authorized, so the entries are kept here.
   host, three integration tests failed with "wall-clock budget exhausted". Re-run alone on a quiet
   host, the 19 tests passed in 150 seconds. Fix direction: give the fixture a budget with headroom,
   or measure its time from the child's start, not the graph's.
+  Seen again on 2026-12-03: `test_parallel_roots_and_dependent_checkpoint` timed out on Windows CI in
+  #102's push run and passed on rerun; the pull-request run of the same commit passed.
 - [x] 2026-11-25 — Found by demo lap 4's second rework: the checker's red-test rule could not be
   met for a name the spec adds. At the base, a test of the new `from_env` can only fail because the
   name is missing, which the checker rejected as an earlier gate, and a stub was ruled out too. The
