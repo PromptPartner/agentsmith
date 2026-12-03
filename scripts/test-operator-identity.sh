@@ -71,7 +71,7 @@ if grep -q "\*\*$NAME\*\* is the lead\. Role: \*\*$ROLE\*\*" "$G"; then
 else
   bad "re-run with no operator flags BLANKED name/role — feedback 0003 has regressed"
 fi
-if grep -q "The team's record is \*\*$TRK\*\*" "$G"; then
+if grep -q -e "The team's record is \*\*$TRK\*\*" -e "File it in \*\*$TRK\*\*" "$G"; then  # guided or lean wording
   ok "re-run with no operator flags KEEPS the tracker"
 else
   bad "re-run with no operator flags BLANKED the tracker — feedback 0003 has regressed"
@@ -209,7 +209,7 @@ if command -v pwsh >/dev/null 2>&1; then
   else
     bad "setup.ps1: re-run with no operator flags BLANKED name/role — Windows still has 0003"
   fi
-  if [ -f "$PG" ] && grep -q "The team's record is \*\*$TRK\*\*" "$PG"; then
+  if [ -f "$PG" ] && grep -q -e "The team's record is \*\*$TRK\*\*" -e "File it in \*\*$TRK\*\*" "$PG"; then
     ok "setup.ps1: re-run with no operator flags KEEPS the tracker"
   else
     bad "setup.ps1: re-run with no operator flags BLANKED the tracker"
