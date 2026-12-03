@@ -6,7 +6,36 @@ the existing installation, and keep planning separate from applying.
 
 ## Current release and legacy blockers
 
-The current stable release is `v0.6.1`.
+The current stable release is `v0.7.0`.
+
+`v0.7.0` (State: December 2026) makes the **lean** rules the default, tuned for Claude Opus 5.5 and
+GPT-6.2. Lean keeps only what a frontier model cannot know or must not decide alone:
+- who the operator is;
+- when to stop and ask;
+- checks before done;
+- secrets;
+- research;
+- commit identity;
+- destructive Git and outward actions;
+- each profile's definition of done and its safety sections.
+
+The full process rules become the opt-in **guided** tier. A pre-registered head-to-head on
+2026-12-03 decided this: lean was not behind guided for either client and cost 19% (Claude) and 7%
+(Codex) less. See [rule tiers](33-rule-tiers.md).
+
+It adds:
+- `install --tier lean|guided`; the tier is kept through reinstall, `update` and `profiles switch`;
+- `--without-handoff-hooks` and `--without-ui-design-hook`, which remove the reminder hooks again;
+- `evaluate --instructions lean|guided|none` (runner version 6) and `--compare FIRST_DIR SECOND_DIR`
+  for any two arms.
+
+Behaviour changes:
+- An installation without a recorded tier is rendered as **lean** on its next update. Reinstall
+  with `--tier guided` to keep the full process rules.
+- Review lenses and parallel work graphs are frozen: they keep working, but get no new features
+  until a measurement shows they pay off.
+- `evaluate --instructions` defaults to `lean`; `harness` is accepted as the earlier name of
+  `guided`.
 
 `v0.6.1` is a patch release. It fixes:
 - **Claude roles that may write can edit their worktree.** In `v0.6.0`, `--permission-mode
@@ -161,7 +190,7 @@ installation fingerprints. This ownership defect is fixed in `v0.2.4`.
 `v0.2.4` can still preserve a stale AgentSmith-owned `.claude/skills` adapter when its canonical
 `.agents/skills` source changes. Claude discovers the stale adapter, while strict Doctor can report
 it as healthy. This ownership defect is fixed in `v0.2.5`.
-Use `v0.6.1` for the complete legacy global update chain: foreign skill contents are preserved and
+Use `v0.7.0` for the complete legacy global update chain: foreign skill contents are preserved and
 ignored, canonical customizations are retained and mirrored to Claude, and symlinks escaping an
 owned inventory root remain rejected.
 
@@ -195,7 +224,7 @@ installation that does not have one yet.
 ```bash
 AGENTSMITH_BOOTSTRAP_DIR="$(mktemp -d)"
 
-git clone --depth 1 --branch v0.6.1 \
+git clone --depth 1 --branch v0.7.0 \
   https://github.com/PromptPartner/agentsmith.git \
   "$AGENTSMITH_BOOTSTRAP_DIR"
 
@@ -203,7 +232,7 @@ git -C "$AGENTSMITH_BOOTSTRAP_DIR" rev-parse HEAD
 git -C "$AGENTSMITH_BOOTSTRAP_DIR" describe --tags --exact-match
 ```
 
-The final command must print `v0.6.1`. This proves the bootstrap is the immutable release tag rather
+The final command must print `v0.7.0`. This proves the bootstrap is the immutable release tag rather
 than an unreviewed branch checkout.
 
 ## Update one project installation
@@ -213,13 +242,13 @@ but does not modify the target.
 
 ```bash
 AGENTSMITH_TARGET="/absolute/path/to/project"
-AGENTSMITH_PLAN="/tmp/agentsmith-project-name-v0.6.1-plan.json"
+AGENTSMITH_PLAN="/tmp/agentsmith-project-name-v0.7.0-plan.json"
 
 git -C "$AGENTSMITH_TARGET" status --short
 
 python3 "$AGENTSMITH_BOOTSTRAP_DIR/agentsmith.py" update plan \
   --target "$AGENTSMITH_TARGET" \
-  --version v0.6.1 \
+  --version v0.7.0 \
   --save "$AGENTSMITH_PLAN"
 
 python3 -m json.tool "$AGENTSMITH_PLAN" | less
@@ -253,11 +282,11 @@ python3 "$AGENTSMITH_TARGET/.agentsmith/agentsmith.py" doctor \
 Global scope is separate from every project scope. Create and inspect its own plan:
 
 ```bash
-AGENTSMITH_PLAN="/tmp/agentsmith-global-v0.6.1-plan.json"
+AGENTSMITH_PLAN="/tmp/agentsmith-global-v0.7.0-plan.json"
 
 python3 "$AGENTSMITH_BOOTSTRAP_DIR/agentsmith.py" update plan \
   --global \
-  --version v0.6.1 \
+  --version v0.7.0 \
   --save "$AGENTSMITH_PLAN"
 
 python3 -m json.tool "$AGENTSMITH_PLAN" | less
