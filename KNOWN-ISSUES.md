@@ -3,6 +3,13 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-03 — Found by divya0795 while preparing #84: the staged secret scan (the pre-commit
+  mode) missed a secret that followed a form feed inside an added line. `str.splitlines()` also
+  breaks at form feeds, vertical tabs, the file and group separators and Unicode line separators,
+  and the text after one lost its leading `+`, so it was never scanned. Reproducing it showed that
+  a lone carriage return did the same through universal-newline decoding. Scanning the file
+  directly caught both. Fixed: the staged diff is decoded from bytes and split on `\n` only;
+  `scripts/test-secret-scan.py` covers six separators and failed before the fix.
 - [x] 2026-12-02 — Found by the first mutation sweep over AgentSmith's own guards: three guards
   could be broken without any test noticing. Raising the attempt cap from 3 to 9, switching off the
   home-folder check in `deliver`'s leak scan, and narrowing the PEM pattern to RSA keys (which

@@ -141,6 +141,31 @@ class SecretScanTests(unittest.TestCase):
             self.assertIn(f"{staged.name}:2", combined)
             self.assertNotIn(value, combined)
 
+    def test_default_scans_staged_lines_that_hold_other_line_separators(self) -> None:
+        # Git ends a diff line only at "\n". Universal-newline decoding also breaks at a lone
+        # "\r", and str.splitlines() at a form feed, a vertical tab, the file/group separators and
+        # Unicode line separators; the text after one became a fragment without the leading "+"
+        # and was never scanned.
+        with tempfile.TemporaryDirectory(prefix="agentsmith scanner separators ") as temporary:
+            repo = Path(temporary)
+            git(repo, "init", "-q")
+            git(repo, "config", "user.name", "Scanner Test")
+            git(repo, "config", "user.email", "user@example.com")
+            git(repo, "commit", "-q", "--allow-empty", "-m", "baseline")
+
+            value = secret_shapes()[3][1]
+            separators = {"carriage-return": "\r", "form-feed": "\f", "vertical-tab": "\v",
+                          "file-separator": "\x1c", "next-line": "\x85", "line-separator": " "}
+            for name, separator in separators.items():
+                (repo / f"{name}.txt").write_bytes(f"clean\nx = 1 {separator} {value}\n".encode("utf-8"))
+                git(repo, "add", f"{name}.txt")
+            result = run_scan(cwd=repo)
+            combined = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 1, combined)
+            for name in separators:
+                self.assertIn(f"{name}.txt:2", combined)
+            self.assertNotIn(value, combined)
+
     def test_staged_deletion_is_clean(self) -> None:
         with tempfile.TemporaryDirectory(prefix="agentsmith scanner deletion ") as temporary:
             repo = Path(temporary)

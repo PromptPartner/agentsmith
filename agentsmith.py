@@ -9143,9 +9143,6 @@ def staged_secret_records(root: Path) -> Iterable[tuple[str, int, str]]:
             "--no-color", "--no-ext-diff", "--unified=0", "--diff-filter=ACMR",
         ],
         capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
         check=False,
     )
     if result.returncode:
@@ -9153,7 +9150,10 @@ def staged_secret_records(root: Path) -> Iterable[tuple[str, int, str]]:
     display_path = ""
     line_number = 0
     in_hunk = False
-    for raw in result.stdout.splitlines():
+    # Git ends a diff line only at "\n". Decode the bytes ourselves and split on "\n" alone:
+    # universal-newline decoding would also break at a lone "\r", and str.splitlines() at a form
+    # feed or a Unicode line separator, leaving the rest of the line unscanned.
+    for raw in result.stdout.decode("utf-8", errors="replace").split("\n"):
         if raw.startswith("+++ "):
             # Git appends a tab separator to some new-file headers. It is metadata, not part of
             # the path (core.quotepath=false keeps Unicode readable).
