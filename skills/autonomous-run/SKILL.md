@@ -35,7 +35,14 @@ python3 .agentsmith/autonomous-run.py prepare --run-id <short-id> --spec docs/sp
 ```
 
 `prepare` refuses blank or placeholder models and efforts and names the fields to fill. Ask the
-operator which models to use; never invent one. Review the manifest's exact allowed/denied
+operator which models to use; never invent one. `prepare` and `start` also refuse a schema-2 spec
+with no list item under `## Acceptance and evidence`, `## Edge cases` or `## Non-goals`, and a
+"stale assumption": an `## Assumptions` item `` `path` `` or `` `path::symbol` `` that no longer
+holds at `base_ref`. Fix the spec and have the operator re-accept it; do not weaken the item.
+`prepare` and `start` also refuse a new run while as many runs wait on the operator as
+`attention_limit` in the risk policy allows (default 5). Show the operator `agentsmith inbox` and let them
+land a waiting run (`deliver`), rework it (`prepare --rework-of <run-id>`), or delete its run
+branch; never raise the limit yourself. Review the manifest's exact allowed/denied
 paths, verifier, models, attempt cap, wall-clock limit, budgets, and optional `scope.resources` keys such as `port:3000` or
 `db:local/test`. Resource keys coordinate cooperating local runs; they do not replace operating-
 system port binding or database isolation. Commit the manifest before execution; the controller
@@ -53,7 +60,19 @@ about 800, L up to about 2,500; split anything larger), cap at the highest usage
 accepted run of that class plus at least 20% headroom, and write the class, the measurement and
 who set it in `limits.budget_rationale`. A run stops at the first report over a cap, even by 1%; a
 finished maker's candidate is checkpointed first, so `resume` can verify and check it.
-Keep `max_attempts` at 3.
+Keep `max_attempts` at 3. Every runtime a role uses needs its cap (`codex_goal_tokens`,
+`claude_max_usd`); zero or a missing cap refuses at `prepare` and `start`. Only the operator may
+choose `"unbounded"` instead, and only with `budget_rationale` saying who chose it and why.
+When the maker and the checker run the same runtime, `limits.checker_reserve` (default 0.25, from
+0.05 to 0.5) of that cap is held for checking; a maker with nothing above it does not start, and the
+run escalates with "budget reserved for checking". A run also escalates early, with a reason
+starting `run-shape guard:`, after 2 identical rejections in a row or 1 maker turn that changed
+nothing (`limits.max_identical_rejections`, `limits.max_silent_turns`): read the last rejection
+before you prepare another run, because resuming repeats the stop.
+
+To rework a finished run, prepare a new run with `--rework-of <run-id> --note <file>`; the note is
+pinned by hash and goes to the maker, the new run keeps it as `operator-feedback.md` in its own
+folder, and it starts with a fresh attempt budget. Never reopen an accepted run.
 
 ## Start and supervise
 
@@ -65,21 +84,45 @@ python3 .agentsmith/autonomous-run.py start .harness/runs/<short-id>.json
 
 The controller creates an isolated local branch/worktree, launches a fresh maker, validates its
 receipt, scope and Git transition, then creates a disposable detached worktree for the sandboxed
-deterministic verifier and a fresh checker. A rejection becomes the next maker's input. Three
+deterministic verifier and a fresh checker. Before the first attempt is judged, the verifier runs
+once on the base commit; each attempt lists the checks that passed there and fail now as regressions. An
+empty or timed-out suite rejects the attempt as incomplete, never as a pass, without a checker.
+A rejection becomes the next maker's input. Three
 failed attempts, invalid state, denied scope, immutable-deadline or reported-budget exhaustion,
-Git metadata drift, protected verification edits, or checker mutation escalates instead of widening authority. Verification
+Git metadata drift, protected verification edits, or checker mutation escalates instead of widening authority.
+A known infrastructure failure (network, sign-in, overload, sandbox start, client crash) relaunches
+the role without spending an attempt; the same failure twice in a row stops the run, and a work
+graph then starts no new child. A Claude checker that accepts after a denied tool call is not
+trusted and is relaunched the same way. Report the named failure; the operator fixes it and resumes. Verification
 fails closed unless macOS `sandbox-exec` or Linux `bubblewrap` is available. Before creating
 anything, `start` runs one trivial sandboxed command per role and one through the verifier
 sandbox; if the host cannot run them, it refuses and names the role and reason.
 
 Existing baseline tests, the accepted spec, runtime launchers, and verification policy are protected
-even with broad maker scope, and moving or renaming one of them counts as changing it. A moved
+even with broad maker scope, and moving or renaming one of them counts as changing it. So are agent
+instructions at any depth (`AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`,
+`GEMINI.md`, and `.claude/`, `.codex/`, `.agents/`, `.cursor/` folders), because the checker loads
+them from the candidate; if a task needs one changed, the operator commits that change first. A moved
 file counts as two changed paths, the old one and the new one; both must be inside the allowed
-scope. Add custom acceptance inputs via `verify.protected_paths`; changing
+scope. Every commit in the candidate's history counts, not only the end-to-end diff:
+a path added and later removed still refuses the run. Add custom acceptance inputs via `verify.protected_paths`; changing
 protected inputs requires separate operator review outside this run. New regression tests remain
 allowed. Both roles receive trusted-path write restrictions through their native policies; Codex uses a
 strict named filesystem profile, and Claude combines Bash denyWrite with file-tool Edit denials.
-Native clients and the host remain trusted. Checkers inspect the controller verifier evidence.
+Native clients and the host remain trusted. Checkers inspect the controller verifier evidence,
+and an accepting checker cites it per criterion as `criterion :: file[:line] :: excerpt`; an
+acceptance whose citations do not check out is a checker defect and the attempt is reworked.
+Each role's receipt `summary` is its report: a first line `VERDICT: <STATUS>`, then `## Summary`
+with 3 to 5 bullets; a maker report adds `## Assumptions without authority` (or `- none`). A maker
+report without it fails the attempt before verification; a checker acceptance without it is a
+checker defect.
+At acceptance the run records the risk tier from the policy committed at the base (`status <id>`
+shows `risk_tier`); a declared `risk_tier` only raises it, and the tier decides nothing yet.
+Before relying on a checker client and model, run `calibrate <manifest>`: it judges a clean and a
+defective built-in candidate and records the result, which later runs show as `checker_calibration`.
+Until that record reads `passed` for this model version, the checker is advisory: a run it accepts
+ends `awaiting-human` (exit 3), and `deliver` refuses it. A human reviews the held commit and
+re-runs with an explicit approval: calibrate until it passes, then prepare a rework.
 
 Before `start` creates local Git or state artifacts, and before `resume` restarts work, the
 controller serializes a repository-local collision scan. Ancestor/descendant fixed prefixes from
@@ -94,8 +137,33 @@ Resume revalidates a checkpointed candidate and reruns verification/checking in 
 Dirty or unreceipted maker commits require operator review. Raw logs survive controller crashes;
 earlier invocations are archived. Report `usage_accounting_incomplete` when a crash leaves
 unreported spend unknown. A surviving role process group must be stopped before recovery.
-An accepted run ends at a local commit for human review: never push, open a PR, merge, deploy,
-rewrite history, or write to Linear from this workflow.
+An accepted run ends at a local commit for human review. Do not push, open a pull request, merge,
+deploy, rewrite history, or write to Linear from the run itself; landing is the separate attended
+step below, and only with the operator's yes.
+
+## Land an accepted run (attended)
+
+Roles have no network and no credentials, and the controller never pushes. Landing happens here,
+in an attended session, with one yes from the operator:
+
+1. Run `python3 .agentsmith/autonomous-run.py deliver <run-id> --dry-run`. If it refuses, report
+   the reasons and stop.
+2. Show the operator the push command, the pull-request title and body, the tier, the base
+   staleness and the `Auto-merge eligible` line. When the body has a demo transcript the operator
+   has not opened, ask them to run `python3 .agentsmith/autonomous-run.py evidence <run-id>`
+   themselves and watch it, then run step 1 again. Do not run `evidence` for them: it records that
+   the operator opened the transcript.
+3. Ask once: "Push <accepted-sha> to agentsmith/<run-id> and open a pull request with this body?"
+   Anything but a clear yes ends the step. The yes covers only this push and this pull request.
+4. Push the exact accepted commit, never a moving branch name:
+   `git push origin <accepted-sha>:refs/heads/agentsmith/<run-id>`.
+5. Save the body to a file and open the pull request:
+   `gh pr create --base <base-branch> --head agentsmith/<run-id> --title "<title>" --body-file <file>`.
+6. Run `agentsmith ci watch --pr <number>` and report its one end state and next step. Do not fix,
+   rerun or comment on CI from this step.
+7. After a green watch, run `deliver <run-id> --eligibility --sha <accepted-sha> --pr <number>`
+   and report the eligibility line. It is information only. A human merges; never merge, approve
+   or enable auto-merge from this step.
 
 ## Report
 
