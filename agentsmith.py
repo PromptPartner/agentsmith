@@ -1221,7 +1221,7 @@ def review_capability_effects(prior: dict[str, Any], args: argparse.Namespace) -
     recorded = prior.get("effects", {})
     for name, effect in capability_effects(capabilities).items():
         explicit = bool(getattr(args, "with_" + name, False))
-        if name == "memory_startup" and getattr(args, "without_memory_startup", False):
+        if getattr(args, "without_" + name, False):
             continue
         legacy = name in {"hooks", "handoff_hooks", "ui_design_hook", "skills", "mcp"}
         if ("effects" in prior or not legacy) and recorded.get(name) != effect and not explicit:
@@ -1370,11 +1370,13 @@ def record_installation_manifest(
             "writes": args.tracker_writes or recovery.get("tracker_writes") or "ask",
         },
         "capabilities": {
-            "handoff_hooks": bool(args.with_handoff_hooks or prior_capabilities.get("handoff_hooks")),
+            "handoff_hooks": bool(args.with_handoff_hooks or prior_capabilities.get("handoff_hooks"))
+            and not getattr(args, "without_handoff_hooks", False),
             "hooks": bool(args.with_hooks or prior_capabilities.get("hooks")),
             "mcp": mcp_names,
             "skills": bool(args.with_skills or prior_capabilities.get("skills")),
-            "ui_design_hook": bool(args.with_ui_design_hook or prior_capabilities.get("ui_design_hook")),
+            "ui_design_hook": bool(args.with_ui_design_hook or prior_capabilities.get("ui_design_hook"))
+            and not getattr(args, "without_ui_design_hook", False),
         },
         "managed_files": managed_files,
         "runtime_files": runtime_files,
@@ -4353,6 +4355,16 @@ def install_hooks(target: Path, agents: list[str], args: argparse.Namespace) -> 
             if agent_id in agents:
                 remove_owned_hooks(path, dry_run=args.dry_run, hook_name="memory-startup",
                                    state_root=home_dir() if args.global_mode else target)
+    reminder_paths = (("claude", home_dir() / ".claude" / "settings.json"), ("codex", codex_home() / "hooks.json"))
+    removed_reminders = []
+    if getattr(args, "without_handoff_hooks", False):
+        removed_reminders += ["handoff-on-keyword", "context-budget-nudge"]
+    if getattr(args, "without_ui_design_hook", False):
+        removed_reminders.append("ui-design-reminder")
+    for agent_id, path in reminder_paths:
+        if agent_id in agents:
+            for hook_name in removed_reminders:
+                remove_owned_hooks(path, dry_run=args.dry_run, hook_name=hook_name, state_root=home_dir())
     if not (args.with_handoff_hooks or args.with_ui_design_hook or args.with_hooks or args.with_memory_startup):
         return
     runtime = copy_runtime(home_dir() if args.global_mode else target, dry_run=args.dry_run)
@@ -4822,8 +4834,9 @@ def cmd_install(args: argparse.Namespace) -> int:
     for name in CAPABILITY_EFFECTS:
         if getattr(args, "with_" + name, False):
             requested[name] = True
-    if args.without_memory_startup:
-        requested["memory_startup"] = False
+    for name in ("memory_startup", "handoff_hooks", "ui_design_hook"):
+        if getattr(args, "without_" + name, False):
+            requested[name] = False
     show_capability_effects(requested)
     canonical, generated = instruction_paths(target, agents, args.global_mode)
     written_agents = agents
@@ -9788,8 +9801,14 @@ def add_common_install_flags(parser: argparse.ArgumentParser) -> None:
     memory_selection = parser.add_mutually_exclusive_group()
     memory_selection.add_argument("--with-memory-startup", action="store_true", help="select bounded local references on native startup/resume")
     memory_selection.add_argument("--without-memory-startup", action="store_true", help="disable startup recall and remove its managed registration")
-    parser.add_argument("--with-handoff-hooks", action="store_true")
-    parser.add_argument("--with-ui-design-hook", action="store_true")
+    handoff_selection = parser.add_mutually_exclusive_group()
+    handoff_selection.add_argument("--with-handoff-hooks", action="store_true")
+    handoff_selection.add_argument("--without-handoff-hooks", action="store_true",
+                                   help="remove the handoff and context-budget reminder hooks (not needed with lean rules)")
+    ui_selection = parser.add_mutually_exclusive_group()
+    ui_selection.add_argument("--with-ui-design-hook", action="store_true")
+    ui_selection.add_argument("--without-ui-design-hook", action="store_true",
+                              help="remove the DESIGN.md reminder hook")
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--uninstall", action="store_true")

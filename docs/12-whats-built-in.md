@@ -40,6 +40,7 @@ helpers and managed hooks native on macOS, Linux, and Windows without Git Bash o
 - `--with-handoff-hooks` installs the written handoff reminder on supported native hook surfaces.
 - `--with-ui-design-hook` adds a scoped reminder to consult `DESIGN.md` for UI edits.
   Both reminders are meant for the guided tier; frontier models do not need them.
+  `--without-handoff-hooks` and `--without-ui-design-hook` remove them again.
 - `--with-hooks` installs the Python secret gate as a git pre-commit hook when no foreign hook would
   be overwritten.
 - Omitted `--safety` maps native clients to cautious approval/workspace settings;

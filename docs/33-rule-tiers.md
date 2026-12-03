@@ -119,7 +119,8 @@ Lean relies on mechanisms, not reminders:
   and a person who merges.
 
 None of these changed. The optional nudge hooks (`--with-handoff-hooks`, `--with-ui-design-hook`)
-are reminders written for weaker models; they stay opt-in.
+are reminders written for weaker models; they stay opt-in, and `--without-handoff-hooks` and
+`--without-ui-design-hook` remove them from an existing installation.
 
 ## Effort (December 2026)
 

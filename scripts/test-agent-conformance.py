@@ -62,6 +62,11 @@ class Results:
         print(f"  FAIL  {message}")
 
 
+
+def names_tracker(text: str, tracker: str) -> bool:
+    """Both rule tiers name the tracker: guided says "The team's record is", lean "File it in"."""
+    return f"The team's record is **{tracker}**" in text or f"File it in **{tracker}**" in text
+
 def load_json(path: Path) -> Any:
     with path.open(encoding="utf-8") as handle:
         return json.load(handle)
@@ -496,7 +501,7 @@ def validate_runtime(results: Results, contract: dict[str, Any], agents: list[di
             results.check("@RTK.md" not in canonical_text, "canonical instructions contain no proprietary import")
             results.check("**Ada Lovelace** is the lead" in canonical_text, "operator identity reaches canonical instructions")
             results.check(
-                "writes are NOT authorized" in canonical_text and "The team's record is **Linear**" in canonical_text,
+                "writes are NOT authorized" in canonical_text and names_tracker(canonical_text, "Linear"),
                 "tracker naming defaults to ask-first consent",
             )
 
@@ -1081,13 +1086,13 @@ def validate_runtime(results: Results, contract: dict[str, Any], agents: list[di
         results.check(
             first_identity.returncode == 0 and second_identity.returncode == 0
             and "**Ada Lovelace** is the lead. Role: **Chief Engineer**" in identity_text
-            and "The team's record is **Jira**" in identity_text,
+            and names_tracker(identity_text, "Jira"),
             "global re-run preserves operator identity and tracker on every Python platform",
         )
         results.check(
             changed_identity.returncode == 0
             and "**Grace Hopper** is the lead. Role: **Chief Engineer**" in changed_text
-            and "The team's record is **Jira**" in changed_text,
+            and names_tracker(changed_text, "Jira"),
             "explicit identity fields override recovered values without resetting siblings",
         )
 

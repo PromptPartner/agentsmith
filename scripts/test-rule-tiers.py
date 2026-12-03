@@ -9,6 +9,7 @@ _fixture_git.isolate()
 import argparse
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -125,6 +126,48 @@ class InstalledTierTests(unittest.TestCase):
         self.assertEqual(self.recorded(), ("guided", "guided"), "a reinstall without --tier keeps the tier")
         self.install("--tier", "lean")
         self.assertEqual(self.recorded(), ("lean", "lean"))
+
+
+class ReminderHookOptOutTests(unittest.TestCase):
+    """The reminder hooks were written for weaker models; lean users can switch them off again."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory(prefix="agentsmith reminders ")
+        self.home = Path(self.tmp.name) / "home"
+        self.home.mkdir()
+        self.env = {**os.environ, "HOME": str(self.home), "USERPROFILE": str(self.home),
+                    "CODEX_HOME": str(self.home / ".codex")}
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def install(self, *arguments: str) -> None:
+        result = subprocess.run(
+            [sys.executable, str(CORE), "install", "--global", "--agent", "claude", "--safety", "cautious",
+             *arguments],
+            text=True, encoding="utf-8", errors="replace", capture_output=True, check=False, env=self.env,
+            cwd=str(self.home),
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def hooks(self) -> set[str]:
+        settings = self.home / ".claude" / "settings.json"
+        text = settings.read_text(encoding="utf-8") if settings.exists() else ""
+        return {name for name in ("handoff-on-keyword", "context-budget-nudge", "ui-design-reminder") if name in text}
+
+    def capabilities(self) -> dict:
+        state = json.loads((self.home / ".agentsmith" / "state.json").read_text(encoding="utf-8"))
+        return state["installation"]["capabilities"]
+
+    def test_without_flags_remove_the_reminder_hooks_and_keep_them_off(self) -> None:
+        self.install("--with-handoff-hooks", "--with-ui-design-hook")
+        self.assertEqual(self.hooks(), {"handoff-on-keyword", "context-budget-nudge", "ui-design-reminder"})
+        self.install("--without-handoff-hooks", "--without-ui-design-hook")
+        self.assertEqual(self.hooks(), set())
+        self.assertFalse(self.capabilities()["handoff_hooks"])
+        self.assertFalse(self.capabilities()["ui_design_hook"])
+        self.install()
+        self.assertEqual(self.hooks(), set(), "a later reinstall does not bring the reminders back")
 
 
 if __name__ == "__main__":
