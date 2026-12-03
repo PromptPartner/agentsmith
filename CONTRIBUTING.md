@@ -33,6 +33,14 @@ documentation, tests, and code.
 If the `agentsmith` command is not available yet, use the repository's documented development entry point
 for the same verification phases.
 
+## Guard changes
+
+AgentSmith's own guards (the secret scanner, risk tiers, run budgets and run shape, checker citations,
+the hidden-test tripwire, and the landing checks in `deliver`) have a mutation sweep,
+`scripts/test-guard-mutations.py`. It plants one bug at a time in a throwaway copy and requires the tests
+named for that bug to fail. If you move or reword a guard, update its mutant. If you add a guard, add a
+mutant and the test that catches it.
+
 ## Profile changes
 
 Profiles define what good work and sufficient proof mean for a work type. A profile contribution should:
