@@ -3,6 +3,13 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-03 — Found while updating a real Mac to v0.7.0: `agentsmith install` run from the
+  installed runtime (`~/.agentsmith/agentsmith.py`, behind `~/.local/bin/agentsmith`) crashes with
+  `FileNotFoundError: .../.agentsmith/config/statusline.py`, because the runtime copy ships without
+  `config/`. Profile changes from that runtime already fail for the same reason (no `profiles/`).
+  `update plan` and `update apply` work. Workaround: run `install` and `profiles switch` from a
+  release checkout, as `docs/23` does. Fix direction: ship `config/` with the runtime, or refuse
+  `install` from an installed runtime with a message that names the checkout route.
 - [ ] 2026-12-03 — Found by the rule-tier head-to-head: a fresh install's `.harness/verify.conf` holds
   only commented presets and an unwired placeholder phase that exits 1, and the lean rules tell the
   agent to run `agentsmith verify` before calling work done. In several trials the agent ran it,
