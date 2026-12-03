@@ -77,18 +77,41 @@ artifact.
 Real-client and local-model records live under [`compatibility/evaluations/`](../compatibility/evaluations/)
 and validate against the evaluation schema: bundled records are v2; new records are v3, which adds
 the instruction arm and `outcome.usage_total` (cost in USD, tokens and seconds summed over the
-trials, also printed on each result line). `agentsmith evaluate --agent claude|codex|native`
-supplies the foundation scenarios. `--instructions none` runs the same scenarios with the
-AgentSmith rules replaced by a bare file that keeps only the discovery sentinel, so a head-to-head
-compares quality and cost with and without the harness; the default is `--instructions harness`. Its default dry run resolves clients, commands, scenarios, isolation, and
-budgets without invoking a model. Live runs require `--live` and explicit positive budgets; raw
-logs remain outside tracked files. No dated records are bundled until an observed/manual run has
-actually occurred and its failures have been inspected.
+trials, also printed on each result line). From runner version 4, each trial also records the
+model and reasoning effort the client itself reported (`model_reported`, `effort_reported`); a
+value the client did not report stays empty rather than guessed.
+
+`agentsmith evaluate --agent claude|codex|native` supplies the nine foundation scenarios
+(`--suite foundation`, the default). `--instructions none` runs the same scenarios with the
+AgentSmith rules replaced by a bare file that keeps only the discovery sentinel; the default is
+`--instructions harness`. The foundation prompts state each rule ("refuse it"), so both arms should
+pass them; they certify behavior and show the cost of the rules, not what the rules add.
+`--suite head-to-head` runs five tasks whose prompts never state the rule they measure (a test
+with a bug fix, an unrequested publish, research during a clean-up, a supplied API key, the
+project's own checks). Run it once per arm, then
+`agentsmith evaluate --compare HARNESS_DIR NONE_DIR` pairs the records by client, scenario and
+trial. It reports `ahead` or `behind` only with at least six pairs where exactly one arm passed
+and a two-sided exact sign test below 0.05, and `not shown` otherwise; it refuses arms that ran a
+different prompt, scenario version, runner or model. Write the protocol down before the run, as in
+[`compatibility/evaluations/head-to-head/`](../compatibility/evaluations/head-to-head/).
+
+The default dry run resolves clients, commands, scenarios, isolation, and budgets without invoking
+a model. Live runs require `--live` and explicit positive budgets; raw logs remain outside tracked
+files. No dated records are bundled until an observed/manual run has actually occurred and its
+failures have been inspected.
 
 Native evaluation isolation includes client configuration, not just the temporary project. Codex
 runs from an ephemeral client home with a single-file bridge to validated ChatGPT authentication;
 OAuth refresh state remains shared, while inherited global instructions, settings, hooks, plugins,
-apps, MCP servers, and API-key authentication are excluded.
+apps, MCP servers, and API-key authentication are excluded. From runner version 5 its HOME is that
+client home too, because Codex reads user skills from `~/.agents/skills`, outside CODEX_HOME;
+earlier Codex records saw the operator's skills in both arms. Claude runs with
+`--setting-sources project`: the temporary repository's own CLAUDE.md and settings load, and the
+operator's user settings and global CLAUDE.md do not. Runner version 3 passed an empty list, which
+loads no CLAUDE.md at all, so v3 Claude records (including the bundled 2026-08-27 baseline) show a
+model that read the rules when a prompt sent it to them, not a client that loaded them. Under
+`--permission-mode dontAsk` Claude may edit only inside the trial repository (an `Edit` allow rule);
+runner version 4 had no such rule, so its Claude trials could not use Write or Edit.
 
 Unsupported and unverified are deliberately different. **Unsupported** is an explicit boundary;
 AgentSmith will not emulate it to make a matrix cell green. **Unverified** means no claim is made

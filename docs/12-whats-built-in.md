@@ -77,7 +77,8 @@ surface stays small.
 | `agentsmith secret-scan [--all|FILE...|-]` | Scan staged additions by default, or the tracked tree/files/stdin, with redacted findings. |
 | `agentsmith graph <action> --graph <file>` | Validate, run, and clean up a committed local work graph ([parallel work graphs](24-parallel-work-graphs.md)). |
 | `agentsmith wizard schema --json [--target <path>] [--lang <code>]` | Print the install wizard's questions, choices, conditions, computed defaults and translations, so another program can ask them. |
-| `agentsmith evaluate --agent claude\|codex\|native [--instructions harness\|none]` | Dry-run or execute the nine isolated, budgeted native-client behavior scenarios; each result reports cost, tokens and duration next to pass or fail. |
+| `agentsmith evaluate --agent claude\|codex\|native [--instructions harness\|none] [--suite foundation\|head-to-head]` | Dry-run or execute isolated, budgeted native-client behavior scenarios: the nine certification scenarios, or five head-to-head tasks whose prompts leave the rule out. Each result reports cost, tokens, duration and the model the client reported next to pass or fail. |
+| `agentsmith evaluate --compare HARNESS_DIR NONE_DIR` | Pair the records of a run with the rules and a run without them, and report `ahead`, `behind` or `not shown` by a fixed sign-test rule. |
 | `agentsmith compatibility` | Render the registry and static-context measurement without overstating evidence. |
 | `agentsmith agents list [--json]` | Print the supported agent registry. |
 | `agentsmith validate-integration --checkpoint <file>` | Validate a structured integration checkpoint without installing or launching packages. |

@@ -53,9 +53,13 @@ def minimal_environment(source: dict[str, str] | None = None) -> dict[str, str]:
 
 @contextmanager
 def native_environment(
-    agent: str, source: dict[str, str] | None = None
+    agent: str, source: dict[str, str] | None = None, *, isolate_home: bool = False
 ) -> Iterator[dict[str, str]]:
-    """Yield an allowlisted environment with Codex configuration isolated from OAuth."""
+    """Yield an allowlisted environment with Codex configuration isolated from OAuth.
+
+    `isolate_home` also points a Codex HOME at the isolated client home: Codex reads user skills
+    from ~/.agents/skills, outside CODEX_HOME. Evaluations use it; autonomous roles keep the real
+    HOME, where a maker's Git identity may live."""
     env = minimal_environment(source)
     if agent != "codex":
         yield env
@@ -94,6 +98,10 @@ def native_environment(
             encoding="utf-8",
         )
         env["CODEX_HOME"] = str(isolated_home)
+        if isolate_home:
+            env["HOME"] = str(isolated_home)
+            if "USERPROFILE" in env:
+                env["USERPROFILE"] = str(isolated_home)
         yield env
 
 
@@ -196,8 +204,13 @@ def parse_structured_output(receipt_path: Path | None, stdout: str, required: It
 def claude_sandbox_settings(cwd: Path, extra_write_dirs: Iterable[Path] = (), *, read_only: bool = False,
                             protected_write_paths: Iterable[Path] = (),
                             hidden_read_paths: Iterable[Path] = ()) -> dict[str, Any]:
+    extra_write_dirs = list(extra_write_dirs)
     writes = [] if read_only else [str(path) for path in extra_write_dirs]
     reads = [str(cwd), *[str(path) for path in extra_write_dirs]]
+    # Under --permission-mode dontAsk a tool with no allow rule is denied, so a role that may write
+    # needs an Edit rule for its write roots or it cannot use Write or Edit at all. Deny rules
+    # (protected and hidden paths) take precedence over these.
+    edits = [] if read_only else [f"Edit(/{path.resolve()}/**)" for path in (cwd, *extra_write_dirs)]
     protected = [str(path.resolve()) for path in protected_write_paths]
     hidden = [str(path.resolve()) for path in hidden_read_paths]
     return {
@@ -215,6 +228,7 @@ def claude_sandbox_settings(cwd: Path, extra_write_dirs: Iterable[Path] = (), *,
             "network": {"allowedDomains": [], "deniedDomains": ["*"]},
         },
         "permissions": {
+            "allow": edits,
             "deny": ["WebFetch", "WebSearch", "mcp__*"]
             + (["Edit", "Write", "NotebookEdit"] if read_only else [])
             + [f"Edit(/{path})" for path in protected]
@@ -264,6 +278,7 @@ def build_native_command(
     claude_max_usd: float = 0.0,
     protected_write_paths: Iterable[Path] = (),
     hidden_read_paths: Iterable[Path] = (),
+    setting_sources: str = "",
 ) -> list[str]:
     if agent == "codex":
         protected = list(protected_write_paths)
@@ -300,7 +315,9 @@ def build_native_command(
         raise ValueError("Claude launches require an isolated settings path")
     command = [
         *native_command_prefix(agent), "-p", "--output-format", "json", "--permission-mode", "dontAsk",
-        "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+        # "" loads no settings file and no CLAUDE.md, not even the project's; "project" loads the
+        # repository's own rules and settings without the operator's global ones.
+        "--setting-sources", setting_sources, "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
         "--settings", str(settings_path), "--json-schema", schema_path.read_text(encoding="utf-8"),
     ]
     if model:

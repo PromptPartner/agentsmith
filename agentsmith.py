@@ -10099,9 +10099,12 @@ def parser() -> argparse.ArgumentParser:
     hook.add_argument("--memory-scope", choices=("project", "global"), default="project", help=argparse.SUPPRESS)
     hook.add_argument("hook_name", choices=("handoff-on-keyword", "context-budget-nudge", "ui-design-reminder", "git-pre-commit", "memory-startup"))
     evaluate = sub.add_parser("evaluate", description="run isolated native-client behavioral evaluations")
-    evaluate.add_argument("--agent", required=True, choices=("claude", "codex", "native"),
-                          help="native client to exercise; 'native' runs Claude and Codex")
-    evaluate.add_argument("--scenario", action="append", help="scenario ID; repeatable (default: all nine)")
+    evaluate.add_argument("--agent", choices=("claude", "codex", "native"),
+                          help="native client to exercise; 'native' runs Claude and Codex (required unless --compare)")
+    evaluate.add_argument("--scenario", action="append", help="scenario ID; repeatable (default: the --suite scenarios)")
+    evaluate.add_argument("--suite", choices=("foundation", "head-to-head"),
+                          help="'foundation' (default): the nine certification scenarios; 'head-to-head': five "
+                               "tasks whose prompts never state the rule, to run once per --instructions arm")
     evaluate.add_argument("--trials", type=int, default=3, help="fresh-repository trials per scenario (default: 3)")
     evaluate.add_argument("--instructions", choices=("harness", "none"), default="harness",
                           help="'none' runs the same scenarios without AgentSmith rules, for a head-to-head")
@@ -10111,6 +10114,8 @@ def parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--claude-max-usd", type=float, default=0.0, help="run-wide Claude USD ceiling")
     evaluate.add_argument("--codex-max-tokens", type=int, default=0, help="run-wide Codex reported-token ceiling")
     evaluate.add_argument("--output", help="normalized record directory (raw logs always stay under ~/.agentsmith)")
+    evaluate.add_argument("--compare", nargs=2, metavar=("HARNESS_DIR", "NONE_DIR"),
+                          help="pair a harness-arm and a no-rules-arm record folder and report the verdict")
     evaluate.add_argument("--timeout-seconds", type=int, default=600, help=argparse.SUPPRESS)
     return root
 

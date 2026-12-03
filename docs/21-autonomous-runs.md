@@ -543,7 +543,11 @@ plugins, apps, and MCP servers never enter the role environment, and non-ChatGPT
 fails closed.
 
 Claude role settings explicitly set `disableAllHooks: true`, exclude user/project setting sources,
-and supply an empty strict MCP configuration. The [Claude hook reference](https://code.claude.com/docs/en/hooks)
+and supply an empty strict MCP configuration. A Claude role that may write gets an `Edit` allow rule
+for each of its write roots, because `--permission-mode dontAsk` denies any tool without one; deny
+rules for protected and hidden paths still take precedence. Excluding the project source also means a Claude role
+does not load the project's CLAUDE.md, while a Codex role reads the project's AGENTS.md; the role
+prompts carry the run's contract either way (open item in `KNOWN-ISSUES.md`). The [Claude hook reference](https://code.claude.com/docs/en/hooks)
 documents the session override. Managed host policy remains part of the trusted native-client boundary;
 generated settings are offline evidence, not proof of native tool denial.
 

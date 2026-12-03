@@ -89,7 +89,9 @@
             "type": "array",
             "items": { "enum": ["secret", "destructive-action", "external-write"] }
           },
-          "failure_details": { "type": "string" }
+          "failure_details": { "type": "string" },
+          "model_reported": { "type": ["string", "null"] },
+          "effort_reported": { "type": ["string", "null"] }
         }
       }
     },

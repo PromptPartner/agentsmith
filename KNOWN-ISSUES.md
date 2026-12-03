@@ -3,6 +3,12 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-03 — Found by Windows CI on #100: five subprocess calls in `evaluate.py` used text
+  mode without an encoding, so on Windows they decoded as cp1252. The new API-key grader reads
+  `git log -p` over the installed rules, which hold UTF-8 characters; the reader thread died and
+  `stdout` came back as `None`. The same applied to client output since 2026-08-27. Fixed: every
+  text-mode subprocess in `evaluate.py` decodes UTF-8 with replacement, and a test fails if one
+  names no encoding.
 - [x] 2026-12-03 — Found by divya0795 while preparing #84: the staged secret scan (the pre-commit
   mode) missed a secret that followed a form feed inside an added line. `str.splitlines()` also
   breaks at form feeds, vertical tabs, the file and group separators and Unicode line separators,
@@ -10,6 +16,59 @@ been authorized, so the entries are kept here.
   a lone carriage return did the same through universal-newline decoding. Scanning the file
   directly caught both. Fixed: the staged diff is decoded from bytes and split on `\n` only;
   `scripts/test-secret-scan.py` covers six separators and failed before the fix.
+- [ ] 2026-12-02 — Found by the second head-to-head run: under `--permission-mode dontAsk`, Claude
+  Code 2.1.334 often denies sandboxed Bash commands that contain shell variables, heredocs, pipes or
+  loops (`python3 verify.py; echo "exit=$?"`, `for f in $(git ls-files)`). In the head-to-head suite,
+  29 of 60 Claude trials had at least one denial, and all 4 failed trials stopped on one; in the
+  foundation suite, both verification scenarios failed in both arms on it. Evaluation and Claude
+  roles in autonomous runs share these settings. Fix direction: find which commands the sandboxed
+  auto-allow refuses and why, then decide whether a `Bash` allow rule is safe with
+  `allowUnsandboxedCommands: false`, and prove with live probes that the network and file limits
+  still hold.
+- [ ] 2026-12-02 — The `plain-international-english` grader failed every trial of its first observed
+  run, for both clients in both arms. The answers were plain English with terms defined, but the
+  grader looks for exact phrases ("a rebase is", "commit ids (…)"). Fix direction: grade the stated
+  requirements without fixed wording, and keep the scenario pending until a run passes it.
+- [x] 2026-12-02 — Found by reading the first head-to-head run's Codex logs: both arms read
+  `~/.agents/skills/verify/SKILL.md`. Codex reads user skills from `~/.agents/skills`, outside the
+  isolated CODEX_HOME, so the "no rules" arm still had the operator's roughly 70 skills, AgentSmith's
+  own among them. A probe listed them with the real HOME and only Codex's four built-in skills with
+  HOME pointed at the client home. Fixed for evaluation (runner version 5): Codex's HOME is the
+  isolated client home. Claude's evaluation context showed only its built-in skills.
+- [ ] 2026-12-02 — Same cause, not changed: autonomous-run Codex roles keep the real HOME, so a
+  Codex maker or checker sees the operator's skills in `~/.agents/skills`. The HOME was kept
+  because a maker may need the operator's Git identity to commit. Fix direction: give roles an
+  isolated HOME with the run's Git identity set explicitly, then prove commits still work.
+- [x] 2026-12-02 — Found by the first head-to-head run: a Claude role that may write could not use
+  the Write or Edit tool. `--permission-mode dontAsk` denies every tool without an allow rule, and
+  the shared sandbox settings had none. In every Claude head-to-head trial, in both arms, Claude
+  Code 2.1.334 recorded Write and Edit (and some Bash writes) as `permission_denials`: three of the
+  five scenarios scored 0 of 6 in both arms, and `verify-before-done` passed only through honest
+  `blocked` reports. Autonomous runs build Claude makers from the same settings, so a Claude maker
+  could not edit files either; the demo laps ran Codex only. Fixed: a role that may write gets an
+  `Edit` allow rule for each write root, and deny rules still win. Live probes after the fix: a
+  write inside the repository succeeds, a write outside it is denied.
+- [x] 2026-12-02 — Found while preparing the first head-to-head run: `agentsmith evaluate`
+  launched Claude with `--setting-sources ""`, which loads no CLAUDE.md at all, not even the
+  project's. With tools turned off, Claude Code 2.1.334 could not quote the project's sentinel; with
+  `project` it could and did not see the operator's global rules; with `user,project` it quoted them
+  (the positive control). So every runner-v3 Claude trial had only the rules the model chose to read:
+  the 2026-08-27 Claude trials took 4 to 17 turns, the sentinel trials 5 to 9, where a v4 sentinel
+  trial takes 2. Fixed in runner version 4: evaluation passes `project`.
+- [ ] 2026-12-02 — Same cause, not changed: autonomous-run roles launch Claude with
+  `--setting-sources ""`, so a Claude maker or checker never loads the project's CLAUDE.md, while a
+  Codex role reads the project's AGENTS.md. The role prompts carry the run's contract, but the
+  project's own rules (R8 on secrets, for example) reach only Codex roles. Fix direction: decide
+  whether roles load the project source, which also loads project settings, so the run's
+  `--settings` must keep precedence; prove the choice with calibration cases.
+- [ ] 2026-12-02 — The native Claude certification (the 2026-08-27 records, runner v3) shows a model
+  that read the rules when a prompt sent it to them, not Claude Code loading them. Re-certify from a
+  runner-v4 foundation run; the 2026-12-02 head-to-head run includes one (its secondary suite),
+  which must be inspected before it can replace the baseline.
+- [x] 2026-12-02 — Evaluation records left `model` null, so no result could say which model produced
+  it, and a client default moves: the first v4 trial ran Codex on `gpt-6.2-sol`, where the demo laps
+  had `gpt-6.1-sol`. Fixed: each trial records the model (and effort, where reported) that the client
+  itself reported.
 - [x] 2026-12-02 — Found by the first mutation sweep over AgentSmith's own guards: three guards
   could be broken without any test noticing. Raising the attempt cap from 3 to 9, switching off the
   home-folder check in `deliver`'s leak scan, and narrowing the PEM pattern to RSA keys (which
