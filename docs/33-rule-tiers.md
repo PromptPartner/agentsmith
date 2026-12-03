@@ -18,8 +18,14 @@ more reliable; checks do.
 
   The full rules made no measurable difference and cost 54% more (Claude, USD) and 75% more
   tokens (Codex). See [the results](../compatibility/evaluations/head-to-head/2026-12-02-results.md).
-- **The tier test.** On 2026-12-03 we measured lean against guided under a rule fixed beforehand;
-  see [the protocol](../compatibility/evaluations/head-to-head/2026-12-03-tiers-protocol.md) and
+- **The tier test.** On 2026-12-03 we measured lean against guided under a rule fixed beforehand:
+  - Claude passed 29/30 with lean and 30/30 with guided; Codex passed 30/30 with both.
+  - The verdict was "not shown" for both clients, so lean is not behind guided.
+  - Lean cost 19% less for Claude and 7% less for Codex, so it became the default.
+  - Without any rules, Claude failed a clean-up task in 5 of 6 trials, because it stopped after one
+    denied shell command; both tiers passed all 6.
+
+  See [the protocol](../compatibility/evaluations/head-to-head/2026-12-03-tiers-protocol.md) and
   [the results](../compatibility/evaluations/head-to-head/2026-12-03-tiers-results.md).
 - **Published studies agree.** Repository context files change what agents do (more test runs,
   more steps) but do not significantly raise success rates, and they add 20–50% cost
