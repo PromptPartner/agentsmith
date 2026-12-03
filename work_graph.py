@@ -317,6 +317,69 @@ def expected_sources(contract: dict[str, Any], run_id: str) -> list[dict[str, st
     return sources
 
 
+# A numbered file name: an optional letter (Flyway's `V`), up to six digits, then a separator.
+# Longer digit runs are timestamps (Rails), which do not collide by sequence, so none is reserved.
+NUMBERED_NAME = re.compile(r"\A[A-Za-z]?([0-9]{1,6})(?=[_.-])")
+
+
+MAX_SEQUENCE_NUMBER = 999_999  # NUMBERED_NAME reads up to six digits
+
+
+class SequenceExhausted(GraphError):
+    """A numbered folder has no free number left that NUMBERED_NAME can read."""
+
+    def __init__(self, folder: str, highest: int) -> None:
+        self.folder, self.highest = folder, highest
+        super().__init__(f"numbered folder {folder} has no free number of up to six digits after "
+                         f"{highest}; renumber or archive its files before a graph run adds one")
+
+
+def next_sequence_number(names: list[str], *, folder: str = "the folder") -> str | None:
+    """The next free number among numbered file names, padded like the widest one, or None.
+    Refused past six digits: a seven-digit name does not read as numbered, so a later run would
+    not see it and would reserve the same number again."""
+    found = [match.group(1) for match in map(NUMBERED_NAME.match, names) if match]
+    if not found:
+        return None
+    width = max(len(item) for item in found)
+    highest = max(int(item) for item in found)
+    if highest >= MAX_SEQUENCE_NUMBER:
+        raise SequenceExhausted(folder, highest)
+    return str(highest + 1).zfill(width)
+
+
+def sequence_directory(pattern: str, controller: Any) -> str | None:
+    """The folder a numbered-class pattern adds files to: its literal prefix, or a file's parent."""
+    prefix = controller.fixed_prefix(pattern)
+    if prefix == pattern.rstrip("/"):
+        prefix = prefix.rpartition("/")[0]
+    return prefix if prefix and prefix != "." else None
+
+
+def sequence_numbers(contract: dict[str, Any], run_id: str, base: str) -> list[dict[str, str]]:
+    """For each folder of this run's coordination classes that holds numbered files, the next free
+    number after the run's base and every accepted sibling. Runs on one class never overlap
+    (`status` serialises them), so a later run sees what an earlier one added."""
+    controller = contract["controller"]
+    folders = sorted({folder for patterns in controller.sequenced_classes(contract["scopes"][run_id]).values()
+                      for folder in (sequence_directory(pattern, controller) for pattern in patterns) if folder})
+    if not folders:
+        return []
+    commits = [base]
+    for other in contract["order"]:
+        state = _child_state(contract, other) if other != run_id else None
+        if state is not None and state.get("status") == "accepted":
+            commits.append(_accepted_commit(contract, other, state))
+    reserved = []
+    for folder in folders:
+        names = {line.rpartition("/")[2] for commit in commits
+                 for line in git(contract["repo"], "ls-tree", "--name-only", commit, "--", f"{folder}/").splitlines()}
+        number = next_sequence_number(sorted(names), folder=folder)
+        if number is not None:
+            reserved.append({"directory": folder, "number": number})
+    return reserved
+
+
 def _checkpoint_commit(contract: dict[str, Any], run_id: str) -> str | None:
     path = common_directory(contract["repo"]) / "agentsmith-graphs" / contract["graph_id"] / "state.json"
     if not path.exists():
@@ -408,8 +471,14 @@ def status(contract: dict[str, Any]) -> dict[str, Any]:
             if child_status == "accepted":
                 result.update(status="completed", reason="accepted child commit and checker receipt")
                 result["accepted_commit"] = _accepted_commit(contract, run_id, state)
+                risk = state.get("risk")
+                # Report-only: the tier the child's controller recorded from the base policy.
+                result["risk_tier"] = risk.get("tier") if isinstance(risk, dict) else None
             elif child_status == "escalated":
                 result.update(status="failed", reason=str(state.get("reason") or "child run escalated"))
+            elif child_status == "awaiting-human":
+                # The child's checker is advisory until calibrated: its candidate waits for a person.
+                result.update(status="blocked", reason=str(state.get("reason") or "child run awaits a human"))
             elif child_status == "interrupted":
                 result.update(status="interrupted", reason=str(state.get("reason") or "child run interrupted"))
             elif child_status in {"prepared", "making", "checking", "retrying", "resuming"}:
@@ -663,7 +732,7 @@ def _create_checkpoint(contract: dict[str, Any], state: dict[str, Any], run_id: 
 def _assert_autonomy_not_paused(contract: dict[str, Any]) -> None:
     controller = _controller()
     try:
-        controller.assert_autonomy_not_paused(contract["repo"])
+        controller.assert_autonomy_not_paused(contract["repo"], action="graph", run_id=contract["graph_id"])
     except controller.RunError as exc:
         raise GraphError(str(exc)) from exc
 
@@ -726,6 +795,7 @@ CHILD_REFUSALS = tuple((code, re.compile(pattern)) for code, pattern in (
     ("no-candidate", r"checking stage has no candidate checkpoint"),
     ("scope-conflict", r"run [A-Za-z0-9_-]{1,64} conflicts with live run "),
     ("scope-unverified", r"cannot verify scope for live run "),
+    ("sequence-exhausted", r"numbered folder .{1,300} has no free number of up to six digits"),
     ("git-phase-held", r"git phase [a-z]+ is still held by live "),
     ("checker-recovery", r"(unrecognized checker recovery path|checker recovery |"
                          r"cannot clean up interrupted checker worktree)"),
@@ -756,7 +826,7 @@ def child_failure_reason(child: dict[str, Any] | None, returncode: int, stderr: 
     if isinstance(known, str) and known.strip():
         return known[:500]
     status = child.get("status") if child else None
-    if status not in {"making", "checking", "retrying", "accepted", "escalated", "interrupted"}:
+    if status not in {"making", "checking", "retrying", "accepted", "awaiting-human", "escalated", "interrupted"}:
         status = "unknown"
     exception = "unknown"
     for line in reversed(stderr.splitlines()):
@@ -797,6 +867,9 @@ def _run_graph(contract: dict[str, Any], state: dict[str, Any], directory: Path,
     dispatched = {item["run_id"] for item in state["dispatches"]}
     pending_events: list[tuple[str, str, str | None, str]] = []
     stop_sent: set[str] = set()
+    # A child stopped by its circuit breaker means the host, network or client sign-in is
+    # failing; starting another child there would only fail the same way.
+    halted: str | None = None
     while True:
         stopping = _stop_path(contract).exists()
         if stopping:
@@ -827,7 +900,17 @@ def _run_graph(contract: dict[str, Any], state: dict[str, Any], directory: Path,
             _save_graph_state(directory, state)
             raise
         report = status(contract)
-        if not active and not stopping:
+        if halted and not active:
+            _save_graph_state(directory, state)
+            for kind, run_id, commit, reason in pending_events:
+                _graph_event(directory, contract["graph_id"], kind, run_id=run_id,
+                             commit=commit, reason=reason)
+            pending_events.clear()
+            state["status"] = "blocked"
+            _save_graph_state(directory, state)
+            _graph_event(directory, contract["graph_id"], "graph_halted", reason=halted)
+            return status(contract)
+        if not active and not stopping and not halted:
             launches: list[tuple[str, Path, str]] = []
             for run_id in report["ready_set"]:
                 if run_id in dispatched or len(launches) >= contract["graph"]["max_parallel"]:
@@ -867,6 +950,10 @@ def _run_graph(contract: dict[str, Any], state: dict[str, Any], directory: Path,
                 pending_events.append(("run_completed", run_id, child.get("accepted_commit"),
                                        "child checker accepted"))
             else:
+                signature = child.get("infrastructure_stop") if child else None
+                if isinstance(signature, str) and re.fullmatch(r"[a-z0-9-]{1,64}", signature):
+                    halted = (f"child {run_id} stopped on a repeated infrastructure failure ({signature}); "
+                              "no new child was started; fix the cause, then resume the child and the graph")
                 reason = child_failure_reason(child, process.returncode, stderr)
                 if child is None:
                     dispatch = next(item for item in reversed(state["dispatches"])
@@ -956,7 +1043,7 @@ def resume_graph(contract: dict[str, Any]) -> dict[str, Any]:
             if child is None:
                 raise GraphError(f"dispatched node {run_id} has no child state; manual reconciliation required")
             child_status = child.get("status")
-            if child_status in {"accepted", "escalated"}:
+            if child_status in {"accepted", "awaiting-human", "escalated"}:
                 continue
             if controller.process_is_live(child.get("controller_pid")):
                 raise GraphError(f"child controller {run_id} is still live; refusing duplicate resume")
