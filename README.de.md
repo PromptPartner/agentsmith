@@ -14,18 +14,21 @@
 
 **Erst der Beleg, dann „fertig“.**
 
-Vom Vibe Coding zum Agentic Engineering. Gib Claude Code oder Codex deine Projektregeln,
-eine Definition von „fertig“ und Prüfungen, die Belege liefern. Verstehe die Aufgabe, nimm eine
-klar begrenzte Änderung vor, prüfe das Ergebnis und übertrage Entscheidungen in die nächste Sitzung.
+> **Stand: Dezember 2026.** Abgestimmt auf **Claude Opus 5.5** in Claude Code und **GPT-6.2** in Codex.
+> Die schlanken Standardregeln (**lean**) enthalten nur, was ein aktuelles Spitzenmodell nicht wissen
+> kann oder nicht allein entscheiden darf; die Prüfungen deines Projekts erzwingen den Rest.
+> [Was sich geändert hat und warum](docs/33-rule-tiers.md).
 
-Projektregeln und konfigurierte Schutzmechanismen helfen gegen schleichende Ausweitung des Umfangs,
-wiederholte Reparaturschleifen und „fertig“-Aussagen ohne Belege.
+Dein Agent kann die Arbeit erledigen. AgentSmith sorgt dafür, dass er das Ergebnis belegt. Es führt
+die Prüfungen deines Projekts aus, hält für jedes Ergebnis einen Beleg fest und setzt bei
+unbeaufsichtigten Läufen einen separaten Prüfer zwischen „der Agent sagt fertig“ und „fertig“.
+Außerdem misst es, mit und ohne deine Regeln, was diese Regeln tatsächlich ändern.
 
-- **Beginne mit dem richtigen Problem.** Lies den bestehenden Code und definiere Abschlussprüfungen, bevor du etwas änderst.
-- **Halte Änderungen überprüfbar.** Nimm kleine Änderungen vor, wähle native Berechtigungen und aktiviere optionale Hooks zur Suche nach Geheimnissen.
-- **Belege das Ergebnis.** Führe alle konfigurierten Prüfungen aus, teste die tatsächliche Funktion und bewahre die Belege auf.
-- **Trage Fortschritte weiter.** Speichere Entscheidungen und eine klare Übergabe in deinem Projekt.
-- **Lerne aus Erfahrung.** Halte einen Fehler fest, schlage eine Regel, einen Hook oder einen Test vor und validiere die Änderung.
+- **Schlanke Regeln für Spitzenmodelle.** Rund 100 Zeilen: wer du bist, wann der Agent anhalten und fragen muss, Geheimnisse, zerstörerische Git-Befehle, Identität und was „fertig“ für deine Art von Arbeit bedeutet. Prozessregeln, die aktuelle Modelle ohnehin befolgen, sind entfallen.
+- **Prüfungen statt Erinnerungen.** `agentsmith verify` führt die Prüfungen aus `.harness/verify.conf` aus und schreibt einen Beleg; ein optionaler Pre-Commit-Hook blockiert Commits, die wie Geheimnisse aussehen.
+- **Gemessen statt angenommen.** Die Head-to-Head-Auswertung führt dieselben Aufgaben mit schlanken, ausführlichen oder ganz ohne Regeln aus und beurteilt sie nach einer vorab festgelegten Regel. Wir veröffentlichen unsere Ergebnisse, auch „nicht belegt“.
+- **Begrenzte unbeaufsichtigte Läufe.** Maker/Checker-Läufe mit Sandbox, ohne Netzwerk, mit Budgets, einer Obergrenze für Versuche und einer Person, die zusammenführt.
+- **Ausführliche Stufe für andere Modelle.** `--tier guided` ergänzt die vollständigen Prozessregeln für kleinere oder lokale Modelle, die sie nachweislich brauchen.
 
 **Erlebe den Unterschied an einer Aufgabe.** [Führe die Demo in einer Wegwerfumgebung aus](docs/02-your-first-hour.md):
 Reproduziere einen Fehler, nimm eine klar begrenzte Korrektur vor und prüfe die Belege. Oder
@@ -93,7 +96,7 @@ Ein Profil sagt dem Agenten, was für die jeweilige Arbeit „fertig“ bedeutet
 
 ## Was installiert wird
 
-- `AGENTS.md` ist die maßgebliche Projektvereinbarung. Claude Code erhält außerdem eine erzeugte `CLAUDE.md`, die sie importiert, damit es nur ein Regelwerk gibt.
+- `AGENTS.md` ist die maßgebliche Projektvereinbarung, in der schlanken Stufe, sofern du nicht `--tier guided` wählst. Claude Code erhält außerdem eine erzeugte `CLAUDE.md`, die sie importiert, damit es nur ein Regelwerk gibt.
 - `.harness/verify.conf` definiert die tatsächlichen Prüfungen für dieses Projekt.
 - `.agentsmith/state.json` speichert nur Einstellungen, die AgentSmith gehören, damit Aktualisierungen und das Entfernen fremde Inhalte bewahren.
 - Optionale Skills, MCP-Server und Hooks sind im eingeklappten erweiterten Schritt verfügbar.

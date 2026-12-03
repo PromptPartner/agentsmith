@@ -34,14 +34,17 @@ an expert developer, most of the friction here is words — clear that, and the 
 
 - **Core** — the universal layer (`core/00`–`60`): identity, operating model, the ten principle
   rules, the STOP table, tool discipline, git & handoff, system evolution. Never changes between
-  projects.
+  projects. The lean tier renders only the parts a frontier model needs.
+- **Rule tier** — `lean` (the default since December 2026: identity, stop-and-ask, checks,
+  secrets, research, Git and outward actions, each profile's definition of done) or `guided`
+  (adds the full process rules). → [`33-rule-tiers.md`](33-rule-tiers.md)
 - **Profile** — the work-type layer: what "done" and "verified" mean for software vs devops vs
   research vs…, plus that work's quality gates and failure modes. One or more per project;
   stack them, dominant first. → [`07-how-to-pick-a-profile.md`](07-how-to-pick-a-profile.md)
-- **R1–R10** — shorthand for the ten principle rules (R2 = prove it, R8 = no secrets, R9 =
-  research never deleted…). Profiles cite them by number rather than restating them.
+- **R1–R10** — shorthand for the ten principle rules of the guided tier (R2 = prove it, R8 = no
+  secrets, R9 = research never deleted…). Guided profile passages cite them by number.
 - **STOP table** — a list of *rationalizing thoughts* ("I'll verify later", "too small to
-  check") paired with the failure each precedes. The anti-rationalization layer.
+  check") paired with the failure each precedes. The anti-rationalization layer; guided tier only.
 - **Operator** — you: the human who picks the work, owns direction, and accepts the risk.
 - **Plain international English** — English written for readers from different countries: short
   sentences, common words, one idea per sentence, and technical terms explained when introduced.

@@ -1,14 +1,15 @@
 # AgentSmith documentation
 
-AgentSmith gives an AI coding agent rules for your project, a profile for the kind of work, and a checkable path from a task to evidence and a handoff. Start with the route that matches what you want to do.
+AgentSmith gives an AI coding agent rules for your project, a profile for the kind of work, and a checkable path from a task to evidence and a handoff. **State: December 2026** — the default **lean** rules are tuned for Claude Opus 5.5 and GPT-6.2; see [rule tiers](33-rule-tiers.md). Start with the route that matches what you want to do.
 
 | I want to… | Start here |
 |---|---|
 | Try the full loop in a disposable project | [Your first hour](02-your-first-hour.md), then the [First Verified Loop proof](demos/first-verified-loop/README.md) |
 | Install it in a real project | [Install and configure](../INSTALL.md), then [pick a profile](07-how-to-pick-a-profile.md) |
 | Understand what “verified” means | [Verification and evidence](03-verify-means-evidence.md) |
+| Choose lean or guided rules for your model | [Rule tiers](33-rule-tiers.md) |
 | Check an agent's actual support | [Compatibility contract](22-compatibility-contract.md) and [registry](../config/agents.json) |
-| Run longer work safely | [Autonomous runs](21-autonomous-runs.md) and [parallel work graphs](24-parallel-work-graphs.md) |
+| Run longer work safely | [Autonomous runs](21-autonomous-runs.md) (parallel [work graphs](24-parallel-work-graphs.md) are frozen) |
 | Fix a problem | [Troubleshooting](17-troubleshooting.md) |
 
 ## How the loop works
@@ -27,7 +28,7 @@ The [First Verified Loop](06-your-first-loop.md) walks through this sequence. Th
 
 | Topic | Pages |
 |---|---|
-| Foundations | [Harness philosophy](01-harness-philosophy.md) · [Why rules get ignored](04-why-your-agent-ignored-the-rule.md) · [Operating modes](05-operating-modes.md) |
+| Foundations | [Harness philosophy](01-harness-philosophy.md) · [Rule tiers](33-rule-tiers.md) · [Why rules get ignored](04-why-your-agent-ignored-the-rule.md) · [Operating modes](05-operating-modes.md) |
 | Adapt the system | [Choose a profile](07-how-to-pick-a-profile.md) · [Add a profile](08-how-to-add-a-profile.md) · [Adapt it to your team](09-adapting-it-to-your-team.md) · [Best practices](10-best-practices.md) |
 | Build and operate | [Designing UIs](11-designing-uis.md) · [What's built in](12-whats-built-in.md) · [Platforms](13-platforms-and-tools.md) · [Project tracker](14-project-tracker-guide.md) · [Wayfinding specs](20-wayfinding-spec-flow.md) · [Development pipeline](28-development-pipeline.md) · [Updating installs](23-updating-existing-installations.md) |
 | Trust and reference | [Safety](15-safety-model.md) · [Securing what you build](16-securing-what-you-build.md) · [Influences](18-influences.md) · [Glossary](19-glossary.md) · [Parallel work graph security](24-parallel-work-graphs-security.md) · [Offline native-client qualification](25-native-qualification.md) |
@@ -48,4 +49,4 @@ Product templates, demos, and the [spec format](specs/README.md) remain public. 
 
 - [Inbox](31-inbox.md) — everything that waits on the operator, derived on every call; local issue claims.
 
-- [Review lenses](32-review-lenses.md) — report-only specialist reviews: triggers, depth, briefs and the trial record.
+- [Review lenses](32-review-lenses.md) — report-only specialist reviews: triggers, depth, briefs and the trial record (frozen since December 2026).

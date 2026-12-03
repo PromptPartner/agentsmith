@@ -126,8 +126,9 @@ session: plan with the reasoner, build with the fast model, and hand the plan ov
 (which is the "plan in one session, build in another" discipline, now with a model swap at the
 seam — `/model` switches it).
 
-*As of July 2026*, that pairing is **Fable 5 for planning and design, Opus 4.8 for execution** —
-but treat the names as this month's instance of a durable principle, not the principle itself.
+*As of December 2026*, Claude Opus 5.5 at `medium` effort matches the previous generation at
+`high`, and Anthropic advises `xhigh` or `max` only where you have measured a gain, so the split is
+more often an effort split than a model split: plan at `high`, execute at `medium`. Treat the names as this month's instance of a durable principle, not the principle itself.
 Model lineups turn over fast; what lasts is *match the model's strength to the phase's cost of
 being wrong*. The same seam also crosses tools — some teams plan in Claude and execute in Codex
 ([`13-platforms-and-tools.md`](13-platforms-and-tools.md) covers running the harness across

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1400" height="980" viewBox="0 0 1400 980" role="img" aria-labelledby="title desc">
   <title id="title">AgentSmith — 面向编程智能体的开源工作框架</title>
-  <desc id="desc">Claude Code 或 Codex 使用项目规则和已配置的检查。定义任务，做出范围明确的修改，验证检查与真实流程，保留证据，交接工作，并根据观察到的失败验证改进。体验可丢弃的“第一个已验证循环”演示。指令引导行为；已配置的检查执行具体边界。</desc>
+  <desc id="desc">状态：2026 年 12 月，针对 Claude Opus 5.5 与 GPT-6.2 调整。Claude Code 或 Codex 使用精简项目规则和项目自身的检查。定义任务，做出范围明确的修改，验证检查与真实流程，保留证据，交接工作，并根据观察到的失败验证改进。体验可丢弃的“第一个已验证循环”演示。指令引导行为；已配置的检查执行具体边界。</desc>
   <defs>
     <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10" fill="none" stroke="#ffa600" stroke-width="1.5"/></marker>
     <style>
@@ -14,13 +14,13 @@
   <text x="700" y="65" text-anchor="middle" font-size="48" font-weight="700">AgentSmith</text>
   <text x="700" y="108" text-anchor="middle" font-size="25" class="muted">面向编程智能体的开源工作框架</text>
   <text x="700" y="154" text-anchor="middle" font-size="29" font-weight="700" class="gold">先有证据，再说完成。</text>
-  <text x="700" y="180" text-anchor="middle" font-size="18" class="muted">从 vibe coding 走向智能体工程</text>
+  <text x="700" y="180" text-anchor="middle" font-size="18" class="muted">状态：2026 年 12 月 · 针对 Claude Opus 5.5 与 GPT-6.2 调整</text>
   <rect x="50" y="202" width="270" height="92" rx="18" class="card"/>
   <text x="185" y="240" text-anchor="middle" class="heading">你的任务</text>
   <text x="185" y="272" text-anchor="middle" class="small muted">范围 + 完成标准</text>
   <rect x="425" y="190" width="550" height="115" rx="20" fill="#ffa600"/>
   <text x="700" y="236" text-anchor="middle" font-size="27" font-weight="700" style="fill:#090e1a">Claude Code 或 Codex + AgentSmith</text>
-  <text x="700" y="275" text-anchor="middle" font-size="23" style="fill:#090e1a">项目规则 · 已配置的检查 · 交接</text>
+  <text x="700" y="275" text-anchor="middle" font-size="23" style="fill:#090e1a">精简规则 · 你的检查 · 凭证</text>
   <rect x="1080" y="202" width="270" height="92" rx="18" class="card"/>
   <text x="1215" y="240" text-anchor="middle" class="heading">检查结果</text>
   <text x="1215" y="272" text-anchor="middle" class="small muted">修改 + 保留的证据</text>
@@ -44,12 +44,12 @@
   <text x="970" y="451" class="body">保存决策与清晰的交接记录。</text>
   <text x="970" y="491" class="body">从项目记录中恢复工作。</text>
   <text x="970" y="531" class="body">记录观察到的失败。</text>
-  <text x="970" y="580" class="small muted">提出规则、钩子或测试。</text>
+  <text x="970" y="580" class="small muted">优先用检查或钩子，而非新增规则。</text>
   <text x="970" y="611" class="small muted">采用修改前先验证。</text>
-  <text x="700" y="693" text-anchor="middle" class="small muted">指令引导行为。已配置的检查执行具体边界。</text>
+  <text x="700" y="693" text-anchor="middle" class="small muted">精简规则说明智能体无法知道的事；其余由你的检查来保证。</text>
   <path d="M50 723 H1350" stroke="#455575" stroke-width="2"/>
   <text x="700" y="770" text-anchor="middle" class="heading">用一项任务体验区别</text>
   <text x="700" y="809" text-anchor="middle" class="body muted">可丢弃的演示：检查失败 → 范围明确的修复 → 检查 + 真实流程 → 结果凭证 → 交接／恢复</text>
-  <text x="700" y="914" text-anchor="middle" class="small muted">随后探索有限轮次的创建者／检查者运行，采用已批准的范围与明确限制。</text>
-  <text x="700" y="948" text-anchor="middle" font-size="17" class="muted">简体中文图表 · 2026-10-02 · 简介已批准</text>
+  <text x="700" y="914" text-anchor="middle" class="small muted">随后探索有限轮次的创建者／检查者运行，采用已批准的范围与明确限制。较小或本地模型：--tier guided。</text>
+  <text x="700" y="948" text-anchor="middle" font-size="17" class="muted">简体中文图表 · 更新于 2026-12-03 · 精简规则层级</text>
 </svg>

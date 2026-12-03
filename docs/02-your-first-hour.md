@@ -59,15 +59,19 @@ line must earn its place because the full file uses part of the agent's limited 
 
 The software-development version is about 340 lines. In order:
 
+The default **lean** tier (December 2026) holds the identity, the stop-and-ask list, the
+non-negotiables (checks, defects, secrets, research) and Git and outward actions. The rows marked
+*guided* appear only with `--tier guided`; see [rule tiers](33-rule-tiers.md).
+
 | Section | What it does | What to look for on first read |
 |---|---|---|
 | **Identity** | Who the agent believes you are, and how the layers of the agreement relate. | Your name/role. Any `[TODO: …]` setup told you about is a blank only you can fill. |
 | **Operating model** | How much the agent decides alone — and the *short* list of things it must stop and ask about (a missing credential, an external surprise, the first write to an outside system). | The autonomy might surprise you: no approval sought between plan → do → verify. That's deliberate. |
-| **The ten principle rules** | One line each: understand before changing, evidence before assertion, atomic changes, no secrets ever, research never deleted… | Each exists because skipping it caused a real, repeated failure. Generic coding advice a modern model already follows was cut to keep this short. |
-| **The STOP table** | A short list of *thoughts* — "I'll verify later," "it's a private repo, the key is fine" — paired with why each precedes a failure. | Only the rows a model would not catch on its own: secrets, research, consent, tool creep. |
-| **Subagents & tools** | When work is delegated to parallel agents vs kept on the main thread. | Mostly the agent's business; skim it. |
+| **The ten principle rules** (*guided*; lean keeps four non-negotiables) | One line each: understand before changing, evidence before assertion, atomic changes, no secrets ever, research never deleted… | Each exists because skipping it caused a real, repeated failure. Generic coding advice a modern model already follows was cut to keep this short. |
+| **The STOP table** (*guided*) | A short list of *thoughts* — "I'll verify later," "it's a private repo, the key is fine" — paired with why each precedes a failure. | Only the rows a model would not catch on its own: secrets, research, consent, tool creep. |
+| **Subagents & tools** (*guided*) | When work is delegated to parallel agents vs kept on the main thread. | Mostly the agent's business; skim it. |
 | **Git & handoff** | Branch discipline, commit style, and the end-of-session protocol. | "Commit or push only when asked" — the agent won't ship behind your back. |
-| **Evolving the harness** | The habit that compounds: when something goes wrong, fix the *system*, not just the symptom. | This is the section that makes the harness worth more every week you use it. |
+| **Evolving the harness** (*guided*) | The habit that compounds: when something goes wrong, fix the *system*, not just the symptom. | This is the section that makes the harness worth more every week you use it. |
 | **Your profile(s)** | What "done" and "verified" mean for *your kind of work*, and its quality gates. | The part that changes between projects. Everything above it never does. |
 
 ## Minutes 25–30: wire one real check into `verify.conf`

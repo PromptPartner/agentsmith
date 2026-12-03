@@ -14,20 +14,29 @@
 
 **Proof before done.**
 
-Move from vibe coding to agentic engineering. Give Claude Code or Codex your project rules,
-a definition of done, and checks that produce evidence. Understand the task, make a bounded
-change, verify the result, and carry decisions into the next session.
+> **State: December 2026.** Tuned for **Claude Opus 5.5** in Claude Code and **GPT-6.2** in Codex.
+> The default **lean** rules hold only what a frontier model cannot know or must not decide alone;
+> your project's checks enforce the rest. [What changed and why](docs/33-rule-tiers.md).
 
-Project rules and configured guardrails help address scope drift, repeated repair loops,
-and “done” claims without evidence.
+Your agent can do the work. AgentSmith makes it prove the result. It runs your project's own
+checks, records a receipt for each result, and in unattended runs keeps a separate checker between
+"the agent says done" and "done". It also measures, with and without your rules, what those rules
+actually change.
 
-- **Start with the right problem.** Read existing code and define completion checks before editing.
-- **Keep changes reviewable.** Make small changes, choose native permissions, and enable optional secret-scanning hooks.
-- **Prove the result.** Run all configured checks, exercise the actual feature, and retain the evidence.
-- **Carry progress forward.** Save decisions and a clear handoff in your project.
-- **Improve from experience.** Capture a failure, propose a rule, hook, or test, and validate the change.
+- **Lean rules for frontier models.** About 100 lines: who you are, when to stop and ask,
+  secrets, destructive Git, identity, and what "done" means for your kind of work. Process rules
+  that current models already follow are gone.
+- **Checks, not reminders.** `agentsmith verify` runs the checks in `.harness/verify.conf` and
+  writes a receipt; an optional pre-commit hook blocks secret-shaped commits.
+- **Measured, not assumed.** The head-to-head evaluation runs the same tasks with lean, guided or
+  no rules and judges them by a rule fixed beforehand. We publish our results, including "not
+  shown".
+- **Bounded unattended runs.** Maker/checker runs with a sandbox, no network, budgets, an attempt
+  cap and a person who merges.
+- **Guided tier for other models.** `--tier guided` adds the full process rules for smaller or
+  local models that measurably need them.
 
-![AgentSmith: project rules and configured checks around Claude Code or Codex; understand and bound the task, verify and keep proof, then continue and improve.](docs/assets/agentsmith-explainer.svg)
+![AgentSmith, state December 2026: lean rules and your project's checks around Claude Code or Codex; understand and bound the task, verify and keep proof, then continue and improve.](docs/assets/agentsmith-explainer.svg)
 
 **Try the difference on one task.** [Run the disposable demo](docs/02-your-first-hour.md):
 reproduce a failure, make a bounded fix, and inspect the proof. Or
@@ -93,7 +102,7 @@ A profile tells the agent what “done” means for the work at hand. The wizard
 
 ## What gets installed
 
-- `AGENTS.md` is the canonical project agreement. Claude Code also receives a generated `CLAUDE.md` that imports it, so there is one rulebook.
+- `AGENTS.md` is the canonical project agreement, in the lean tier unless you choose `--tier guided`. Claude Code also receives a generated `CLAUDE.md` that imports it, so there is one rulebook.
 - `.harness/verify.conf` defines the real checks for this project.
 - `.agentsmith/state.json` records only AgentSmith-owned settings so updates and removal preserve foreign content.
 - Optional skills, MCP servers, and hooks are available in the collapsed advanced step.
