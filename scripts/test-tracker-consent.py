@@ -56,7 +56,8 @@ class TrackerConsentTests(unittest.TestCase):
         result = self.install("--tracker", "Linear")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         managed = self.managed_text()
-        self.assertIn("The team's record is **Linear**", managed)
+        # Guided says "The team's record is", lean "File it in"; both name the tracker.
+        self.assertTrue("The team's record is **Linear**" in managed or "File it in **Linear**" in managed, managed)
         self.assertIn("writes are NOT authorized", managed)
         self.assertNotIn("writes are authorized", managed)
 
@@ -95,7 +96,8 @@ fix immediately. Make agent work visible there.
         first = self.install()
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
         managed = self.managed_text()
-        self.assertIn("The team's record is **Linear**", managed)
+        # Guided says "The team's record is", lean "File it in"; both name the tracker.
+        self.assertTrue("The team's record is **Linear**" in managed or "File it in **Linear**" in managed, managed)
         self.assertIn("writes are NOT authorized", managed)
         self.assertNotIn("writes are authorized", managed)
         self.assertTrue((self.project / "AGENTS.md").read_text(encoding="utf-8").startswith(legacy.rstrip()))
