@@ -155,7 +155,7 @@ class SecretScanTests(unittest.TestCase):
 
             value = secret_shapes()[3][1]
             separators = {"carriage-return": "\r", "form-feed": "\f", "vertical-tab": "\v",
-                          "file-separator": "\x1c", "next-line": "\x85", "line-separator": " "}
+                          "file-separator": "\x1c", "next-line": "\x85", "line-separator": "\u2028"}
             for name, separator in separators.items():
                 (repo / f"{name}.txt").write_bytes(f"clean\nx = 1 {separator} {value}\n".encode("utf-8"))
                 git(repo, "add", f"{name}.txt")
