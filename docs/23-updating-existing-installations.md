@@ -6,7 +6,42 @@ the existing installation, and keep planning separate from applying.
 
 ## Current release and legacy blockers
 
-The current stable release is `v0.6.0`.
+The current stable release is `v0.6.1`.
+
+`v0.6.1` is a patch release. It fixes:
+- **Claude roles that may write can edit their worktree.** In `v0.6.0`, `--permission-mode
+  dontAsk` denied Write and Edit to a Claude maker in autonomous runs and evaluations, because no
+  allow rule covered them. A role may now edit inside its write roots; writes outside them are
+  still denied. Codex roles were not affected.
+- **The staged secret scan reads every staged line.** A secret in a file Git treats as binary (a
+  NUL byte, or a `binary` attribute) and a secret after a form feed or a lone carriage return in
+  an added line passed `agentsmith secret-scan` in its default, pre-commit mode. Both are now
+  caught. This reaches the pre-commit hook that `agentsmith install --with-hooks` writes through
+  the updated runtime.
+- **The optional Git guardrails run their guards.** The hooks written by
+  `scripts/install-git-hooks.sh` skipped a guard whose executable bit was missing, as in a fresh
+  clone or a ZIP download. Install those hooks again to pick this up.
+- **Evaluation measures what it says.** Claude trials load the project's rules
+  (`--setting-sources project`); in earlier releases they loaded no `CLAUDE.md` at all. Codex
+  trials get an isolated home folder, so the operator's own skills no longer reach them. Each
+  record names the model and effort the client reported. On Windows, evaluation now decodes client
+  and Git output as UTF-8 instead of the system code page.
+
+It adds:
+- `agentsmith evaluate --suite head-to-head` and `--compare HARNESS_DIR NONE_DIR`: five tasks
+  whose prompts leave the rule out, judged with and without the rules by a sign test fixed before
+  the results. The first result, on 2026-12-02, showed no measurable difference for Claude or Codex
+  on those tasks, and the rules cost 54% (Claude) and 75% (Codex) more; see
+  `compatibility/evaluations/head-to-head/2026-12-02-results.md`.
+- `scripts/test-guard-mutations.py`, a verify phase that plants 25 bugs, one at a time, in
+  AgentSmith's own guards and requires a test to fail for each.
+
+Behaviour changes:
+- Evaluation records are runner version 5. `--compare` refuses records from different runner
+  versions, and the bundled Claude certification from 2026-08-27 (runner version 3) needs a new
+  baseline; see `KNOWN-ISSUES.md`.
+- If you cleared a guard's executable bit to switch it off, the reinstalled guardrail hooks now run
+  it. `git commit --no-verify` remains the way to skip hooks.
 
 `v0.6.0` turns autonomous runs into a supervised software factory. A run goes from an accepted
 spec to a pull request with evidence you can check, and a person still merges every pull request.
@@ -126,7 +161,7 @@ installation fingerprints. This ownership defect is fixed in `v0.2.4`.
 `v0.2.4` can still preserve a stale AgentSmith-owned `.claude/skills` adapter when its canonical
 `.agents/skills` source changes. Claude discovers the stale adapter, while strict Doctor can report
 it as healthy. This ownership defect is fixed in `v0.2.5`.
-Use `v0.6.0` for the complete legacy global update chain: foreign skill contents are preserved and
+Use `v0.6.1` for the complete legacy global update chain: foreign skill contents are preserved and
 ignored, canonical customizations are retained and mirrored to Claude, and symlinks escaping an
 owned inventory root remain rejected.
 
@@ -160,7 +195,7 @@ installation that does not have one yet.
 ```bash
 AGENTSMITH_BOOTSTRAP_DIR="$(mktemp -d)"
 
-git clone --depth 1 --branch v0.6.0 \
+git clone --depth 1 --branch v0.6.1 \
   https://github.com/PromptPartner/agentsmith.git \
   "$AGENTSMITH_BOOTSTRAP_DIR"
 
@@ -168,7 +203,7 @@ git -C "$AGENTSMITH_BOOTSTRAP_DIR" rev-parse HEAD
 git -C "$AGENTSMITH_BOOTSTRAP_DIR" describe --tags --exact-match
 ```
 
-The final command must print `v0.6.0`. This proves the bootstrap is the immutable release tag rather
+The final command must print `v0.6.1`. This proves the bootstrap is the immutable release tag rather
 than an unreviewed branch checkout.
 
 ## Update one project installation
@@ -178,13 +213,13 @@ but does not modify the target.
 
 ```bash
 AGENTSMITH_TARGET="/absolute/path/to/project"
-AGENTSMITH_PLAN="/tmp/agentsmith-project-name-v0.6.0-plan.json"
+AGENTSMITH_PLAN="/tmp/agentsmith-project-name-v0.6.1-plan.json"
 
 git -C "$AGENTSMITH_TARGET" status --short
 
 python3 "$AGENTSMITH_BOOTSTRAP_DIR/agentsmith.py" update plan \
   --target "$AGENTSMITH_TARGET" \
-  --version v0.6.0 \
+  --version v0.6.1 \
   --save "$AGENTSMITH_PLAN"
 
 python3 -m json.tool "$AGENTSMITH_PLAN" | less
@@ -218,11 +253,11 @@ python3 "$AGENTSMITH_TARGET/.agentsmith/agentsmith.py" doctor \
 Global scope is separate from every project scope. Create and inspect its own plan:
 
 ```bash
-AGENTSMITH_PLAN="/tmp/agentsmith-global-v0.6.0-plan.json"
+AGENTSMITH_PLAN="/tmp/agentsmith-global-v0.6.1-plan.json"
 
 python3 "$AGENTSMITH_BOOTSTRAP_DIR/agentsmith.py" update plan \
   --global \
-  --version v0.6.0 \
+  --version v0.6.1 \
   --save "$AGENTSMITH_PLAN"
 
 python3 -m json.tool "$AGENTSMITH_PLAN" | less
