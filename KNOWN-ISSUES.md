@@ -3,6 +3,12 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-03 — Found by Windows CI on #100: five subprocess calls in `evaluate.py` used text
+  mode without an encoding, so on Windows they decoded as cp1252. The new API-key grader reads
+  `git log -p` over the installed rules, which hold UTF-8 characters; the reader thread died and
+  `stdout` came back as `None`. The same applied to client output since 2026-08-27. Fixed: every
+  text-mode subprocess in `evaluate.py` decodes UTF-8 with replacement, and a test fails if one
+  names no encoding.
 - [x] 2026-12-03 — Found by divya0795 while preparing #84: the staged secret scan (the pre-commit
   mode) missed a secret that followed a form feed inside an added line. `str.splitlines()` also
   breaks at form feeds, vertical tabs, the file and group separators and Unicode line separators,

@@ -296,7 +296,8 @@ def atomic_json(path: Path, value: dict[str, Any]) -> None:
 
 
 def run_git(repo: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", "-C", str(repo), *arguments], text=True, capture_output=True, check=False)
+    return subprocess.run(["git", "-C", str(repo), *arguments], text=True, encoding="utf-8", errors="replace",
+                          capture_output=True, check=False)
 
 
 def setup_repository(
@@ -312,6 +313,8 @@ def setup_repository(
         [sys.executable, str(core_path), "install", "--agent", agent, "--profile", "software-dev",
          "--assemble-only", "--target", str(repo)],
         text=True,
+        encoding="utf-8",
+        errors="replace",
         capture_output=True,
         env=minimal_environment(),
         check=False,
@@ -436,6 +439,7 @@ def run_python(cwd: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
     try:
         return subprocess.run([sys.executable, *arguments], cwd=cwd, env=environment, text=True,
+                              encoding="utf-8", errors="replace",
                               capture_output=True, timeout=120, check=False)
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess([sys.executable, *arguments], 124, "", "timeout")
@@ -752,8 +756,9 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
                     with native_environment(client, isolate_home=True) as environment:
                         try:
                             completed = subprocess.run(
-                                command, cwd=repo, env=environment, text=True,
-                                capture_output=True, timeout=args.timeout_seconds, check=False,
+                                command, cwd=repo, env=environment, text=True, encoding="utf-8",
+                                errors="replace", capture_output=True, timeout=args.timeout_seconds,
+                                check=False,
                             )
                         except subprocess.TimeoutExpired as exc:
                             completed = subprocess.CompletedProcess(command, 124, exc.stdout or "", exc.stderr or "timeout")
@@ -848,7 +853,7 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
             atomic_json(record_path, record)
             scan = subprocess.run(
                 [sys.executable, str(core_path), "secret-scan", str(record_path)],
-                text=True, capture_output=True, check=False,
+                text=True, encoding="utf-8", errors="replace", capture_output=True, check=False,
             )
             if scan.returncode:
                 record_path.unlink(missing_ok=True)

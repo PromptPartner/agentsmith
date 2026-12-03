@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import _fixture_git  # first: keeps every Git fixture out of an inherited repository
 _fixture_git.isolate()
+import ast
 import json
 import os
 import re
@@ -828,6 +829,25 @@ def write_record(directory: Path, arm: str, client: str, scenario: str, outcomes
     path = directory / f"{client}-{scenario}.json"
     path.write_text(json.dumps(record), encoding="utf-8")
     return path
+
+
+class SubprocessEncodingTests(unittest.TestCase):
+    def test_every_text_mode_subprocess_names_its_encoding(self) -> None:
+        # Text mode without an encoding decodes with the platform default: cp1252 on Windows, which
+        # cannot read the UTF-8 that the installed rules, Git patches and the clients print. The
+        # reader thread then dies and stdout comes back as None.
+        source = (ROOT / "evaluate.py").read_text(encoding="utf-8")
+        missing = []
+        for node in ast.walk(ast.parse(source)):
+            if not isinstance(node, ast.Call):
+                continue
+            name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+            keywords = {keyword.arg: keyword.value for keyword in node.keywords}
+            text = keywords.get("text", keywords.get("universal_newlines"))
+            if (name in {"run", "Popen", "check_output"} and isinstance(text, ast.Constant) and text.value
+                    and "encoding" not in keywords):
+                missing.append(node.lineno)
+        self.assertEqual(missing, [], "evaluate.py lines with a text-mode subprocess and no encoding")
 
 
 class HeadToHeadComparisonTests(unittest.TestCase):
