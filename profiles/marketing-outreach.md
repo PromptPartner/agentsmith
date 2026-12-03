@@ -3,6 +3,14 @@
 
 **Use this profile when** the work touches real recipients or public channels: cold/warm email, newsletters, sequences, landing copy, social posts, campaign setup, list/segment management, or CRM/ESP operations. If a human will receive it, this profile applies.
 
+<!-- lean -->
+### Done means
+- A real test send was opened in the destination client, every merge token rendered with a real
+  test profile, and every link was clicked and tracks correctly.
+- The audience count was sanity-checked, every segment, variant and locale was checked, and a
+  person approved the final copy and audience, with the approval recorded.
+<!-- /lean -->
+
 ### The non-negotiables (read first)
 
 These override convenience every time. Sending is irreversible and reputational.
@@ -10,8 +18,9 @@ These override convenience every time. Sending is irreversible and reputational.
 - **APPROVAL BEFORE SEND.** Never send, schedule, or publish to real recipients without an explicit human go-ahead on BOTH the final copy AND the audience. "Go ahead" on the draft is not approval to send — confirm the segment and the recipient count too. A scheduled send is a send; it needs the same approval. No exceptions, no "I'll just queue it."
 - **Compliance is not optional.** Every email carries a working unsubscribe and a real physical/postal sender identity. From-name, from-address, and subject must be honest — no deceptive headers, no fake "Re:"/"Fwd:" baiting. Honor every opt-out and consent state; suppress unsubscribed and bounced addresses. Respect GDPR (lawful basis, consent records) and CAN-SPAM (clear ID, opt-out honored within the legal window). If you can't confirm consent for an address, it does not get mailed.
 - **Personalization must be proven to render.** A broken `{{first_name}}` ("Hi {{first_name}},") ships embarrassment to thousands and torches trust. Every merge token is verified against a real test profile before send — including the fallback for missing values.
-- **Never invent facts.** No fabricated stats, claims, case studies, testimonials, logos, or "trusted by." Every factual claim traces to a real source (R9). When unsure, leave it out or ask.
+- **Never invent facts.** No fabricated stats, claims, case studies, testimonials, logos, or "trusted by." Every factual claim traces to a real source. When unsure, leave it out or ask.
 
+<!-- guided -->
 ### What "done" and "verified" mean here
 
 Sharpening R2 (prove it), R3 (whole chain), R5 (verify before done): a campaign is **verified** only when —
@@ -65,3 +74,4 @@ Sharpening R2 (prove it), R3 (whole chain), R5 (verify before done): a campaign 
 | "One more claim makes it stronger." | An unverifiable claim makes it a liability. No source, no claim (R9). Over-claiming kills trust faster than weak copy. |
 | "I'll add the unsubscribe later." | Later is after it sent. No unsubscribe = compliance breach + spam complaints + domain damage. It ships in the same unit or it doesn't ship (R6). |
 | "Just schedule it, approval can come after." | A scheduled send is a send. Approval is a precondition, never a follow-up. |
+<!-- /guided -->

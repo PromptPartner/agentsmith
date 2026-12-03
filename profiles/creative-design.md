@@ -3,6 +3,13 @@
 
 **Use this profile when** the deliverable is visual — architecture/workflow/IA diagrams, slide decks, brand and visual artifacts, generated images or video, or simple graphics. The artifact IS the work product; how it looks and reads is the spec.
 
+<!-- lean -->
+### Done means
+- The final export, in its target format and at its real size, was opened and looked at: nothing
+  overlaps or clips, text is legible where it will be seen, colors and type are on brand, and it
+  makes its one point.
+<!-- /lean -->
+<!-- guided -->
 ### What "done" and "verified" mean here
 
 Sharpens R2/R3/R5 for visual work. A visual is **not** done when the source looks right — source/JSON has no overlap, no clipping, no kerning, no real color. Done means the **final rendered artifact**, exported in its target format (PNG/PDF/slide/MP4) and viewed **at its real size and aspect ratio**, reads clearly:
@@ -14,6 +21,7 @@ Sharpens R2/R3/R5 for visual work. A visual is **not** done when the source look
 - and it **communicates the one point it exists to make**.
 
 "The source looks fine, ship it" is the cardinal sin of this profile — visual bugs only appear once rendered. Open the export and look at it. Every time. That look IS the verification (R5); without it the work is unverified.
+<!-- /guided -->
 
 ### Brand & craft standards (load-bearing)
 
@@ -30,6 +38,7 @@ this file so the next session doesn't have to ask again.**
 - **Less beats more:** a diagram that says one thing clearly beats one that crams in five. Cut boxes, arrows, and labels that don't earn their place.
 - **A deliverable diagram is rendered with the diagram skill**, not hand-assembled or hand-waved. Use the proper tool so lines stay straight and fonts stay legible.
 
+<!-- guided -->
 ### Process
 
 1. **Draft to think.** A quick sketch, a mermaid pass, or a thumbnail to settle structure and flow. Cheap, disposable, fast.
@@ -84,3 +93,4 @@ Keep the toolkit tight (R10):
 | "Hand-drawn style is fine here" | Default is clean: straight lines, `roughness: 0`. Sketchy only when explicitly asked. |
 | "The labels are probably readable" | "Probably" isn't verified. Zoom to target size and actually read every label. |
 | "I'll delete the old version to tidy up" | R9 — archive prior versions, never delete. The old export may be the one that's needed. |
+<!-- /guided -->

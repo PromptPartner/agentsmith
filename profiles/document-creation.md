@@ -3,6 +3,14 @@
 
 **Use this profile when** the deliverable is prose or a structured document — report, proposal, spec, technical doc, manual, contract/template, README/wiki, or long-form content — rendered to a final format (PDF/HTML/slides/print/site page).
 
+<!-- lean -->
+### Done means
+- The document was read in its rendered form (PDF, HTML, slide or page), not only as source:
+  links resolve, images and tables display, cross-references point to the right place.
+- Every factual claim, figure and quote traces to a source you consulted. If you cannot render the
+  output, say so instead of calling it verified.
+<!-- /lean -->
+<!-- guided -->
 ### What "done" and "verified" mean here
 Sharpens R2/R3/R5 for documents. A document is **done** only when it has been read in its **RENDERED** form — the actual PDF/HTML/slide/printed page — not just the markdown/source. "The source reads plausibly" is NOT verified. Formatting, link, and image bugs live only in the rendered output; they are invisible in the source.
 
@@ -74,3 +82,4 @@ Keep the surface small (R10) — reach for these where they fit:
 | "I'll verify the links later." | Later doesn't happen and empty `[]()` links ship. Check every link in the rendered artifact before claiming done. |
 | "Close enough on the quote." | A quote is exact or it isn't a quote. Paraphrase outside the quotation marks, or copy the wording verbatim and verify the attribution. |
 | "I'll just start writing and find the structure as I go." | Outline-first. Prose built on an unapproved skeleton gets rewritten — agree the structure, then draft. |
+<!-- /guided -->
