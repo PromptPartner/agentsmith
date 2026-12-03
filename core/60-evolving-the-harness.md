@@ -1,4 +1,5 @@
 <!-- CORE · system-evolution mindset · universal · this is what makes the harness compound -->
+<!-- guided -->
 ## Evolving the Harness (the System-Evolution Mindset)
 
 **Most agent failures are configuration failures** — a missing rule, a vague instruction, an
@@ -21,3 +22,4 @@ mistake less likely next time. Small, specific, traceable to the incident.
   knowledge belongs behind a pointer — a skill, a template, a `docs/` page — that loads only when
   needed. Before a line earns a place here, apply the **no-op test**: delete it; does behaviour
   change? Writing anything an agent reads → `/writing-rules`.
+<!-- /guided -->

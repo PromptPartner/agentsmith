@@ -18,8 +18,10 @@ profiles fits well, write a ninth instead of fighting the wrong one.
      here is loaded on every turn, so include only what a capable model would get wrong without
      being told. Generic advice ("write the test first", "read before you change") costs tokens
      and changes nothing; tool suggestions belong in `skills/RECOMMENDED.md`.
-3. Reference core rules by number (R1–R10) instead of restating them — the core is always loaded
-   alongside the profile.
+   - **Mark the tiers** (December 2026): open with a short `<!-- lean -->` "Done means", keep
+     safety sections unmarked so both tiers get them, and wrap quality gates, failure modes, skill
+     lists and the STOP addendum in `<!-- guided -->`. See [rule tiers](33-rule-tiers.md#writing-tiered-profiles).
+3. Reference core rules by number (R1–R10) only inside guided passages: lean does not number them.
 4. Keep it **work-type-neutral about tools** (use placeholders), so it travels across projects.
 5. Assemble with it: `./setup.sh --profile <your-name>` and read the composed `CLAUDE.md` to
    confirm it reads as one coherent rulebook.

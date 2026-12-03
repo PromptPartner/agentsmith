@@ -3,6 +3,14 @@
 
 **Use this profile when** the agent's work takes effect without a human in the verification path — a scheduled or cron agent, a `/loop` run, a long multi-agent orchestration whose steps you won't read. The test isn't "is it on a timer," it's **"if this is wrong, will anyone notice before it lands?"** If you're watching each step and approving it, you don't need this profile — `core/10` already covers that. A harness is one session's setup; a **loop is a harness plus a schedule, durable state, and a verification chain**. This profile governs the difference.
 
+<!-- lean -->
+### Done means
+- A separate checker approved the result by measuring something the maker cannot fake; the maker
+  never marks its own work done.
+- The state file says what the run did, skipped and left for a person, and the loop is measured
+  against the metric it exists for.
+<!-- /lean -->
+<!-- guided -->
 ### What "done" and "verified" mean here
 Sharpens R2/R5 for work nobody watched.
 
@@ -10,15 +18,17 @@ Sharpens R2/R5 for work nobody watched.
 - **The maker never marks its own work done.** The checker's default stance is **REJECT** until the evidence is strong. "Tests passed" from the implementer is a *claim*; the checker runs them itself and quotes the output.
 - A loop is **done for the run** when its state file says what it did, what it skipped, and what's waiting on a human — readable without opening a chat log.
 - **Running is not working.** A loop that runs clean but produces output nobody reads has failed; it's just spending. Measure it against the metric you named, don't admire the green checkmark.
+<!-- /guided -->
 
 ### The loop design rules (load-bearing)
 1. **Earn autonomy in stages — never skip L1.** L1 report-only (writes state, takes no action) → L2 small auto-wins (separate checker + isolation + attempt cap) → L3 unattended (only with denylist, budget, metrics, and human gates). Roughly two weeks of L1 with <20% noise before L2. Report-only *is* the calibration phase; skipping it means acting on a signal you never checked.
-2. **Maker/checker split, always.** The agent that did the work is the worst judge of it (R2). Split the roles, and make the check one the maker can't satisfy by assertion.
-3. **Cap attempts mechanically, and persist the count.** Three tries on one item, then escalate with full context. This sharpens `core/40`'s stop-rule for the unattended case: a fresh run has no memory of the last two attempts, so the count must live **in the state file**, not in a context window. Never widen a threshold to keep looping — escalation is a feature, not a failure.
-4. **State is the spine.** One durable, committed state file per loop, outside any conversation. Read it at the start of every run, write outcomes and timestamps at the end, and **prune** resolved/merged/closed items every run — or the loop acts on ghosts. It is usually the most important artifact the loop produces (R9).
+2. **Maker/checker split, always.** The agent that did the work is the worst judge of it. Split the roles, and make the check one the maker can't satisfy by assertion.
+3. **Cap attempts mechanically, and persist the count.** Three tries on one item, then escalate with full context. A fresh run has no memory of the last two attempts, so the count must live **in the state file**, not in a context window. Never widen a threshold to keep looping — escalation is a feature, not a failure.
+4. **State is the spine.** One durable, committed state file per loop, outside any conversation. Read it at the start of every run, write outcomes and timestamps at the end, and **prune** resolved/merged/closed items every run — or the loop acts on ghosts. It is usually the most important artifact the loop produces.
 5. **Budget and kill switch before the first unattended run.** A daily token cap, a rule that degrades to report-only at ~80%, and a documented one-move stop you have actually tested. No budget, no cap, no L3.
-6. **Denylist the blast radius.** Secrets, auth, payments, billing, infra/prod, migrations: never auto-edited, always escalated (R8). Default to **no auto-merge**; scope connectors read-only until trust is earned; the smallest diff that works, never an opportunistic refactor.
+6. **Denylist the blast radius.** Secrets, auth, payments, billing, infra/prod, migrations: never auto-edited, always escalated. Default to **no auto-merge**; scope connectors read-only until trust is earned; the smallest diff that works, never an opportunistic refactor.
 
+<!-- guided -->
 ### Quality gates
 Tick each before enabling a loop or raising its level — "deferred: reason" is allowed, silence is not:
 - [ ] **One-sentence goal** and explicit **non-goals**; the watched scope named (which repo, branch, tickets).
@@ -60,3 +70,4 @@ The native primitives already cover this — keep the surface small (R10) and re
 | "I'll add the budget and kill switch once it works." | The run that needs the kill switch is the one you didn't expect. No budget, no cap, no unattended run. |
 | "It's been running clean all week." | Clean ≠ useful. If nobody reads its output, it isn't working — it's spending. |
 | "Skip L1, report-only is boring." | Report-only is the calibration phase. Skipping it means trusting a signal you never measured. |
+<!-- /guided -->

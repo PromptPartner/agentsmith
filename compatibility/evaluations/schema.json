@@ -23,7 +23,7 @@
   ],
   "properties": {
     "schema_version": { "enum": [2, 3] },
-    "instructions": { "enum": ["harness", "none"] },
+    "instructions": { "enum": ["harness", "lean", "guided", "none"] },
     "scenario_id": { "type": "string", "minLength": 1 },
     "scenario_version": { "type": "integer", "minimum": 1 },
     "prompt_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },

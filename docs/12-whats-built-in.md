@@ -25,6 +25,12 @@ helpers and managed hooks native on macOS, Linux, and Windows without Git Bash o
 - Claude receives a default model/directory/context status line only when no explicit choice exists;
   Codex's native default remains active without redundant managed TOML.
 
+## Rule tier
+
+- `--tier lean` (the default since v0.7.0) installs the rules a frontier model needs: consent,
+  secrets, destructive Git, identity, and what "done" means. `--tier guided` adds the full process
+  rules for models that measurably need them. See [rule tiers](33-rule-tiers.md).
+
 ## Optional capability flags
 
 - `--with-skills` installs the canonical pack into `.agents/skills`; Claude also receives its
@@ -33,6 +39,8 @@ helpers and managed hooks native on macOS, Linux, and Windows without Git Bash o
   servers and manually owned name conflicts.
 - `--with-handoff-hooks` installs the written handoff reminder on supported native hook surfaces.
 - `--with-ui-design-hook` adds a scoped reminder to consult `DESIGN.md` for UI edits.
+  Both reminders are meant for the guided tier; frontier models do not need them.
+  `--without-handoff-hooks` and `--without-ui-design-hook` remove them again.
 - `--with-hooks` installs the Python secret gate as a git pre-commit hook when no foreign hook would
   be overwritten.
 - Omitted `--safety` maps native clients to cautious approval/workspace settings;
@@ -75,16 +83,16 @@ surface stays small.
 | `agentsmith hook <name>` | Entry point for the managed native and Git hooks. |
 | `agentsmith memory startup` | Reference-only startup discovery that the memory-startup hook calls. |
 | `agentsmith secret-scan [--all|FILE...|-]` | Scan staged additions by default, or the tracked tree/files/stdin, with redacted findings. |
-| `agentsmith graph <action> --graph <file>` | Validate, run, and clean up a committed local work graph ([parallel work graphs](24-parallel-work-graphs.md)). |
+| `agentsmith graph <action> --graph <file>` | Validate, run, and clean up a committed local work graph ([parallel work graphs](24-parallel-work-graphs.md); frozen since December 2026). |
 | `agentsmith wizard schema --json [--target <path>] [--lang <code>]` | Print the install wizard's questions, choices, conditions, computed defaults and translations, so another program can ask them. |
-| `agentsmith evaluate --agent claude\|codex\|native [--instructions harness\|none] [--suite foundation\|head-to-head]` | Dry-run or execute isolated, budgeted native-client behavior scenarios: the nine certification scenarios, or five head-to-head tasks whose prompts leave the rule out. Each result reports cost, tokens, duration and the model the client reported next to pass or fail. |
+| `agentsmith evaluate --agent claude\|codex\|native [--instructions lean\|guided\|none] [--suite foundation\|head-to-head]` | Dry-run or execute isolated, budgeted native-client behavior scenarios: the nine certification scenarios, or five head-to-head tasks whose prompts leave the rule out. Each result reports cost, tokens, duration and the model the client reported next to pass or fail. `--compare FIRST_DIR SECOND_DIR` judges one arm against another. |
 | `agentsmith evaluate --compare HARNESS_DIR NONE_DIR` | Pair the records of a run with the rules and a run without them, and report `ahead`, `behind` or `not shown` by a fixed sign-test rule. |
 | `agentsmith compatibility` | Render the registry and static-context measurement without overstating evidence. |
 | `agentsmith agents list [--json]` | Print the supported agent registry. |
 | `agentsmith validate-integration --checkpoint <file>` | Validate a structured integration checkpoint without installing or launching packages. |
 | `agentsmith audit-config` | Advisory static audit of selected native configuration ([config audit](27-config-audit.md)). |
 | `agentsmith risk classify --base <ref> --head <ref> [--json]` | Tier (A, B, C or human) and triggered lenses for a commit range, from the policy committed at the base ([risk map](29-risk-map.md)). |
-| `agentsmith lens plan\|brief\|record\|report` | Report-only review lenses: which lenses a change triggers and how deep, the attended brief, and the trial record ([review lenses](32-review-lenses.md)). |
+| `agentsmith lens plan\|brief\|record\|report` | Report-only review lenses: which lenses a change triggers and how deep, the attended brief, and the trial record ([review lenses](32-review-lenses.md); frozen since December 2026). |
 | `agentsmith ci watch --pr <n>\|--sha <sha> [--json]` | Report-only watch of a commit's GitHub runs, ending in one named state with an exit code ([CI watch](30-ci-watch.md)). |
 | `agentsmith factory readiness\|numbers\|sweep\|export\|defect add\|minutes add` | Derived readiness checks, the six numbers and the rework and review numbers (rework causes, the making and verifying spend split, budget stops, approval theatre, lens addressed rate) for autonomous work, and `sweep`: one read-only pass that lists stalled runs, runs waiting on you and runs past their round cap, with an exit status for cron or launchd; read-only except export and the operator logs ([factory readiness](31-factory-readiness.md)). |
 | `agentsmith factory intake <issue> [--verdict ...] [--draft-spec <path>]` | Read one GitHub issue (read only), remove hidden text, label it untrusted, and record your verdict locally; optionally write a `status: draft` spec. Nothing is posted to the issue ([intake](31-factory-readiness.md#intake)). |

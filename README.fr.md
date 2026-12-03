@@ -14,18 +14,21 @@
 
 **La preuve avant de déclarer le travail terminé.**
 
-Passez du vibe coding à l’ingénierie agentique. Donnez à Claude Code ou Codex les règles de votre projet,
-une définition du travail terminé et des vérifications qui produisent des preuves. Comprenez la tâche,
-limitez la portée du changement, vérifiez le résultat et transmettez les décisions à la session suivante.
+> **État : décembre 2026.** Optimisé pour **Claude Opus 5.5** dans Claude Code et **GPT-6.2** dans Codex.
+> Les règles **lean** par défaut ne contiennent que ce qu’un modèle de pointe ne peut pas savoir ou ne
+> doit pas décider seul ; les vérifications de votre projet s’occupent du reste.
+> [Ce qui a changé et pourquoi](docs/33-rule-tiers.md).
 
-Les règles du projet et les garde-fous configurés aident à limiter la dérive du périmètre,
-les boucles de réparation répétées et les déclarations de travail terminé sans preuves.
+Votre agent peut faire le travail. AgentSmith lui fait prouver le résultat. Il exécute les
+vérifications de votre projet, enregistre une preuve pour chaque résultat et, lors des exécutions sans
+surveillance, place un vérificateur distinct entre « l’agent dit que c’est terminé » et « terminé ».
+Il mesure aussi, avec et sans vos règles, ce que ces règles changent réellement.
 
-- **Partez du bon problème.** Lisez le code existant et définissez les vérifications de fin avant de modifier quoi que ce soit.
-- **Gardez les changements faciles à examiner.** Faites de petits changements, choisissez les autorisations natives et activez les hooks facultatifs de détection des secrets.
-- **Prouvez le résultat.** Exécutez toutes les vérifications configurées, testez la fonctionnalité réelle et conservez les preuves.
-- **Transmettez les progrès.** Enregistrez les décisions et une transmission claire dans votre projet.
-- **Apprenez de l’expérience.** Consignez un échec, proposez une règle, un hook ou un test, puis validez le changement.
+- **Des règles légères pour les modèles de pointe.** Environ 100 lignes : qui vous êtes, quand s’arrêter et demander, les secrets, les commandes Git destructrices, l’identité et ce que « terminé » signifie pour votre type de travail. Les règles de processus que les modèles actuels suivent déjà ont disparu.
+- **Des vérifications, pas des rappels.** `agentsmith verify` exécute les vérifications de `.harness/verify.conf` et écrit une preuve ; un hook pre-commit facultatif bloque les commits qui ressemblent à des secrets.
+- **Mesuré, pas supposé.** L’évaluation comparative exécute les mêmes tâches avec des règles légères, guidées ou sans règles, et les juge selon une règle fixée à l’avance. Nous publions nos résultats, y compris « non démontré ».
+- **Des exécutions sans surveillance encadrées.** Des exécutions concepteur/vérificateur avec bac à sable, sans réseau, avec budgets, un plafond de tentatives et une personne qui fusionne.
+- **Un niveau guidé pour les autres modèles.** `--tier guided` ajoute les règles de processus complètes pour les modèles plus petits ou locaux qui en ont besoin, mesure à l’appui.
 
 **Découvrez la différence sur une tâche.** [Exécutez la démo dans un environnement jetable](docs/02-your-first-hour.md) :
 reproduisez un échec, apportez une correction au périmètre limité et examinez les preuves. Ou
@@ -93,7 +96,7 @@ Un profil indique à l’agent ce que signifie « terminé » pour le travail en
 
 ## Éléments installés
 
-- `AGENTS.md` est l’accord de projet de référence. Claude Code reçoit également un fichier `CLAUDE.md` généré qui l’importe, pour qu’il n’y ait qu’un seul ensemble de règles.
+- `AGENTS.md` est l’accord de projet de référence, au niveau léger sauf si vous choisissez `--tier guided`. Claude Code reçoit également un fichier `CLAUDE.md` généré qui l’importe, pour qu’il n’y ait qu’un seul ensemble de règles.
 - `.harness/verify.conf` définit les vérifications réelles de ce projet.
 - `.agentsmith/state.json` ne consigne que les paramètres appartenant à AgentSmith, afin que les mises à jour et la désinstallation préservent le reste du contenu.
 - Des compétences, des serveurs MCP et des hooks facultatifs sont disponibles dans l’étape avancée, repliée par défaut.

@@ -14,18 +14,21 @@
 
 **Pruebas antes de dar por terminado el trabajo.**
 
-Pasa del vibe coding a la ingeniería con agentes. Dale a Claude Code o Codex las reglas de tu proyecto,
-una definición de trabajo terminado y comprobaciones que produzcan pruebas. Comprende la tarea,
-haz un cambio acotado, verifica el resultado y conserva las decisiones para la próxima sesión.
+> **Estado: diciembre de 2026.** Ajustado para **Claude Opus 5.5** en Claude Code y **GPT-6.2** en Codex.
+> Las reglas predeterminadas **lean** contienen solo lo que un modelo de vanguardia no puede saber o no
+> debe decidir por sí solo; las comprobaciones de tu proyecto se encargan del resto.
+> [Qué cambió y por qué](docs/33-rule-tiers.md).
 
-Las reglas del proyecto y las salvaguardas configuradas ayudan a abordar la desviación del alcance,
-los ciclos repetidos de reparación y las afirmaciones de «terminado» sin pruebas.
+Tu agente puede hacer el trabajo. AgentSmith hace que demuestre el resultado. Ejecuta las
+comprobaciones de tu proyecto, registra un comprobante de cada resultado y, en las ejecuciones
+desatendidas, mantiene un verificador independiente entre «el agente dice que terminó» y «terminado».
+También mide, con y sin tus reglas, qué cambian realmente esas reglas.
 
-- **Empieza por el problema correcto.** Lee el código existente y define las comprobaciones de finalización antes de editar.
-- **Mantén los cambios revisables.** Haz cambios pequeños, elige los permisos nativos y activa los hooks opcionales de detección de secretos.
-- **Demuestra el resultado.** Ejecuta todas las comprobaciones configuradas, prueba la funcionalidad real y conserva las pruebas.
-- **Da continuidad al progreso.** Guarda las decisiones y un traspaso claro en tu proyecto.
-- **Mejora con la experiencia.** Registra un fallo, propón una regla, un hook o una prueba y valida el cambio.
+- **Reglas ligeras para modelos de vanguardia.** Unas 100 líneas: quién eres, cuándo detenerse y preguntar, secretos, comandos de Git destructivos, identidad y qué significa «terminado» para tu tipo de trabajo. Las reglas de proceso que los modelos actuales ya siguen se han eliminado.
+- **Comprobaciones, no recordatorios.** `agentsmith verify` ejecuta las comprobaciones de `.harness/verify.conf` y escribe un comprobante; un hook pre-commit opcional bloquea los commits con aspecto de secreto.
+- **Medido, no supuesto.** La evaluación cara a cara ejecuta las mismas tareas con reglas ligeras, guiadas o sin reglas, y las juzga con una regla fijada de antemano. Publicamos nuestros resultados, incluido «no demostrado».
+- **Ejecuciones desatendidas acotadas.** Ejecuciones de creador y verificador con sandbox, sin red, con presupuestos, un límite de intentos y una persona que fusiona.
+- **Nivel guiado para otros modelos.** `--tier guided` añade las reglas de proceso completas para modelos más pequeños o locales que demuestren necesitarlas.
 
 **Prueba la diferencia con una tarea.** [Ejecuta la demo desechable](docs/02-your-first-hour.md):
 reproduce un fallo, haz una corrección acotada e inspecciona las pruebas. O
@@ -93,7 +96,7 @@ Un perfil indica al agente qué significa «terminado» para el trabajo en cuest
 
 ## Qué se instala
 
-- `AGENTS.md` es el acuerdo canónico del proyecto. Claude Code también recibe un archivo `CLAUDE.md` generado que lo importa, así que hay un solo conjunto de reglas.
+- `AGENTS.md` es el acuerdo canónico del proyecto, en el nivel ligero salvo que elijas `--tier guided`. Claude Code también recibe un archivo `CLAUDE.md` generado que lo importa, así que hay un solo conjunto de reglas.
 - `.harness/verify.conf` define las comprobaciones reales de este proyecto.
 - `.agentsmith/state.json` registra solo los ajustes propiedad de AgentSmith para que las actualizaciones y la eliminación conserven el contenido ajeno.
 - Las skills, los servidores MCP y los hooks opcionales están disponibles en el paso avanzado, que permanece contraído de forma predeterminada.

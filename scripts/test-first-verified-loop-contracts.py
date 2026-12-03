@@ -1214,6 +1214,11 @@ class FirstVerifiedLoopCommandContracts(unittest.TestCase):
         self.assertEqual(snapshot(self.project), before)
 
         shutil.copy2(REPOSITORIES / "installed-python" / "AGENTS.md", instructions)
+        # Only the guided tier's full process rules can exceed the static-context budget.
+        manifest = self.project / ".agentsmith" / "state.json"
+        state = json.loads(manifest.read_text(encoding="utf-8"))
+        state["installation"]["tier"] = "guided"
+        manifest.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
         before = snapshot(self.project)
         over_budget = self.run_cli(
             "profiles", "switch", "--target", str(self.project),

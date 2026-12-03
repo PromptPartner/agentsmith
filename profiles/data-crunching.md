@@ -3,6 +3,13 @@
 
 **Use this profile when** you're cleaning, transforming, joining, aggregating, or analyzing datasets — notebooks, metrics/reporting, ETL, spreadsheets, SQL. Any work where the deliverable is a number, a table, or a chart that someone will trust and act on.
 
+<!-- lean -->
+### Done means
+- The pipeline runs end to end from the raw source in one clean, reproducible pass.
+- Row counts reconcile at every stage, one real record is traced from raw to final, spot checks
+  match the raw source, and totals match a known control.
+<!-- /lean -->
+<!-- guided -->
 ### What "done" and "verified" mean here
 "The query ran" is NOT verified — a query can run cleanly and still be wrong. An analysis is verified when:
 
@@ -13,15 +20,17 @@
 - **Totals reconcile** against a known control (a prior report, a source-system total, a hand-summed subset).
 
 Until all five hold, it's "the code executed," not "the answer is right."
+<!-- /guided -->
 
 ### Integrity rules (load-bearing)
 - **NEVER silently drop rows.** Every filter, join, dedup, or `dropna` that loses records logs the **count and the reason** ("dropped 412 rows: null customer_id"). Unexplained shrinkage is a bug until proven otherwise.
 - **Account for NULL / missing / duplicate explicitly.** Decide and document: drop, impute, or keep — and how many. A NULL silently becoming 0 in a SUM is a classic wrong-number bug.
 - **Watch join fan-out.** A non-unique key on the "one" side multiplies rows and silently double-counts. Check cardinality (1:1 / 1:many) before and the row count after every join.
 - **Validate types, ranges, units.** Numbers stored as strings, dates as text, negative quantities, prices off by 100× (cents vs dollars) — assert the expected type and a sane range at ingest.
-- **Keep the RAW source immutable (R9).** Transform into NEW outputs; never overwrite or hand-edit the source. The raw file/table is the ground truth you spot-check against.
+- **Keep the RAW source immutable.** Transform into NEW outputs; never overwrite or hand-edit the source. The raw file/table is the ground truth you spot-check against.
 - **Beware silently-changed sources between runs.** Record source row count + a snapshot date/hash; if today's "same" source has different counts, stop and find out why before trusting any result.
 
+<!-- guided -->
 ### Reproducibility rules
 - **Script or notebook over manual edits.** Manual spreadsheet surgery isn't reproducible or auditable — a re-run can't reproduce a cell you edited by hand, and nobody can review it. If you must touch a sheet, encode the change as a documented, repeatable step.
 - **Pin and record the source snapshot + date.** "Sales export, pulled 2026-06-25, 1,204,891 rows" — name the version in the output so the number can be reproduced.
@@ -66,3 +75,4 @@ Before calling an analysis done, tick each:
 | "Those few dropped rows don't matter." | You don't know that until you count them and know WHY. Silent drops are bugs until explained. |
 | "The join looks fine." | "Looks fine" double-counts. Check key uniqueness and the row count before/after every join. |
 | "It's in a plausible range, ship it." | Plausible-but-wrong is the most expensive failure. Spot-check against the raw source and reconcile to a control. |
+<!-- /guided -->

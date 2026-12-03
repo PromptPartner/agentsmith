@@ -663,6 +663,9 @@ def recover_identity(paths: Iterable[Path]) -> dict[str, str]:
             bio = next((line.strip() for line in tail.splitlines() if line.strip()), "")
             if bio and not bio.startswith("When you explain"):
                 values.setdefault("operator_bio", bio)
+        tier = re.search(r"Generated\. Profiles: [^.]+\. core=(?:true|false)\. tier=(lean|guided)\.", text)
+        if tier:
+            values.setdefault("tier", tier.group(1))
         tracker = re.search(r"The team's record is \*\*(.+?)\*\*", text)
         if not tracker:
             tracker = re.search(r"File it in \*\*(.+?)\*\*", text)
@@ -809,6 +812,22 @@ def resolve_profiles(selectors: list[str], target: Path | None) -> list[tuple[st
     return resolved
 
 
+# Rule tiers (December 2026). `lean` keeps what a frontier agent cannot know or must not decide
+# alone: who the operator is, consent, secrets, destructive Git, identity, and what "done" means.
+# `guided` adds the full process rules for models that measurably need them (docs/33).
+RULE_TIERS = ("lean", "guided")
+DEFAULT_RULE_TIER = "lean"
+TIER_BLOCK = re.compile(r"^<!-- (lean|guided) -->\n(.*?)^<!-- /\1 -->\n?", re.MULTILINE | re.DOTALL)
+
+
+def render_tier(text: str, tier: str) -> str:
+    """Keep the passages marked for this tier, drop the other tier's, and keep unmarked text."""
+    if tier not in RULE_TIERS:
+        raise CliError(f"Unknown rule tier {tier!r}; choose one of: {', '.join(RULE_TIERS)}")
+    rendered = TIER_BLOCK.sub(lambda match: match.group(2) if match.group(1) == tier else "", text)
+    return re.sub(r"\n{3,}", "\n\n", rendered)
+
+
 def build_instructions(
     args: argparse.Namespace, profiles: list[str], include_core: bool, recovery: dict[str, str],
     target: Path | None = None,
@@ -821,16 +840,17 @@ def build_instructions(
     )
     tracker = args.tracker or recovery.get("tracker") or "your project's tracker (or a KNOWN-ISSUES.md at the repo root)"
     tracker_writes = args.tracker_writes or recovery.get("tracker_writes") or "ask"
+    tier = getattr(args, "tier", None) or recovery.get("tier") or DEFAULT_RULE_TIER
     resolved = resolve_profiles(profiles, target)
     profiles = [selector for selector, _ in resolved]
-    parts = [BEGIN, f"<!-- Generated. Profiles: {','.join(profiles) or 'none'}. core={str(include_core).lower()}. Edit core/ or profiles/, then re-run setup. -->", ""]
+    parts = [BEGIN, f"<!-- Generated. Profiles: {','.join(profiles) or 'none'}. core={str(include_core).lower()}. tier={tier}. Edit core/ or profiles/, then re-run setup. -->", ""]
     if include_core:
         for source in sorted((ROOT / "core").glob("*.md")):
-            parts.extend((source.read_text(encoding="utf-8").rstrip(), "", ""))
+            parts.extend((render_tier(source.read_text(encoding="utf-8"), tier).rstrip(), "", ""))
     if profiles:
         parts.extend(("---", "", f"# Work-Type Profile(s): {','.join(profiles)}", ""))
         for _, text in resolved:
-            parts.extend((text.rstrip(), "", ""))
+            parts.extend((render_tier(text, tier).rstrip(), "", ""))
     parts.append(END)
     replacements = {
         "OPERATOR_NAME": operator_name,
@@ -1201,7 +1221,7 @@ def review_capability_effects(prior: dict[str, Any], args: argparse.Namespace) -
     recorded = prior.get("effects", {})
     for name, effect in capability_effects(capabilities).items():
         explicit = bool(getattr(args, "with_" + name, False))
-        if name == "memory_startup" and getattr(args, "without_memory_startup", False):
+        if getattr(args, "without_" + name, False):
             continue
         legacy = name in {"hooks", "handoff_hooks", "ui_design_hook", "skills", "mcp"}
         if ("effects" in prior or not legacy) and recorded.get(name) != effect and not explicit:
@@ -1330,6 +1350,7 @@ def record_installation_manifest(
         "agents": agents,
         "profiles": profiles,
         "include_core": not args.profile_only,
+        "tier": getattr(args, "tier", None) or recovery.get("tier") or DEFAULT_RULE_TIER,
         "assemble_only": bool(args.assemble_only),
         "runtime": {
             "mode": "central-standalone" if getattr(sys, "frozen", False) else "project-python",
@@ -1349,11 +1370,13 @@ def record_installation_manifest(
             "writes": args.tracker_writes or recovery.get("tracker_writes") or "ask",
         },
         "capabilities": {
-            "handoff_hooks": bool(args.with_handoff_hooks or prior_capabilities.get("handoff_hooks")),
+            "handoff_hooks": bool(args.with_handoff_hooks or prior_capabilities.get("handoff_hooks"))
+            and not getattr(args, "without_handoff_hooks", False),
             "hooks": bool(args.with_hooks or prior_capabilities.get("hooks")),
             "mcp": mcp_names,
             "skills": bool(args.with_skills or prior_capabilities.get("skills")),
-            "ui_design_hook": bool(args.with_ui_design_hook or prior_capabilities.get("ui_design_hook")),
+            "ui_design_hook": bool(args.with_ui_design_hook or prior_capabilities.get("ui_design_hook"))
+            and not getattr(args, "without_ui_design_hook", False),
         },
         "managed_files": managed_files,
         "runtime_files": runtime_files,
@@ -2489,7 +2512,7 @@ def validate_installation_manifest(state: dict[str, Any]) -> dict[str, Any]:
         raise CliError("Installation state has no manifest; rerun install with explicit choices before planning an update")
     allowed_installation = {
         "installed_version", "source", "scope", "agents", "profiles", "include_core",
-        "assemble_only", "runtime", "safety", "operator", "tracker", "capabilities", "managed_files", "effects",
+        "assemble_only", "tier", "runtime", "safety", "operator", "tracker", "capabilities", "managed_files", "effects",
         "runtime_files", "core_sections",
     }
     unknown_installation = sorted(set(installation) - allowed_installation)
@@ -2502,7 +2525,9 @@ def validate_installation_manifest(state: dict[str, Any]) -> dict[str, Any]:
         )
     if not isinstance(installation["assemble_only"], bool):
         raise CliError("Installation manifest assemble_only field must be true or false; rerun install explicitly")
-    required = allowed_installation - {"runtime", "effects", "runtime_files", "core_sections"}
+    required = allowed_installation - {"runtime", "effects", "runtime_files", "core_sections", "tier"}
+    if "tier" in installation and installation["tier"] not in RULE_TIERS:
+        raise CliError(f"Installation manifest tier must be one of: {', '.join(RULE_TIERS)}")
     missing = sorted(required - set(installation))
     if missing:
         raise CliError(f"Installation manifest is missing field(s): {', '.join(missing)}")
@@ -2702,6 +2727,7 @@ def reconstruct_pre_manifest_installation(target: Path, scope: str, state: dict[
         "agents": agents,
         "profiles": list(profiles),
         "include_core": include_core,
+        "tier": recovery.get("tier", DEFAULT_RULE_TIER),
         "assemble_only": assemble_only,
         "safety": safety,
         "operator": {
@@ -4329,6 +4355,16 @@ def install_hooks(target: Path, agents: list[str], args: argparse.Namespace) -> 
             if agent_id in agents:
                 remove_owned_hooks(path, dry_run=args.dry_run, hook_name="memory-startup",
                                    state_root=home_dir() if args.global_mode else target)
+    reminder_paths = (("claude", home_dir() / ".claude" / "settings.json"), ("codex", codex_home() / "hooks.json"))
+    removed_reminders = []
+    if getattr(args, "without_handoff_hooks", False):
+        removed_reminders += ["handoff-on-keyword", "context-budget-nudge"]
+    if getattr(args, "without_ui_design_hook", False):
+        removed_reminders.append("ui-design-reminder")
+    for agent_id, path in reminder_paths:
+        if agent_id in agents:
+            for hook_name in removed_reminders:
+                remove_owned_hooks(path, dry_run=args.dry_run, hook_name=hook_name, state_root=home_dir())
     if not (args.with_handoff_hooks or args.with_ui_design_hook or args.with_hooks or args.with_memory_startup):
         return
     runtime = copy_runtime(home_dir() if args.global_mode else target, dry_run=args.dry_run)
@@ -4798,8 +4834,9 @@ def cmd_install(args: argparse.Namespace) -> int:
     for name in CAPABILITY_EFFECTS:
         if getattr(args, "with_" + name, False):
             requested[name] = True
-    if args.without_memory_startup:
-        requested["memory_startup"] = False
+    for name in ("memory_startup", "handoff_hooks", "ui_design_hook"):
+        if getattr(args, "without_" + name, False):
+            requested[name] = False
     show_capability_effects(requested)
     canonical, generated = instruction_paths(target, agents, args.global_mode)
     written_agents = agents
@@ -4954,7 +4991,7 @@ STATIC_CONTEXT_MAX_TOKENS = 7800
 
 # Installed helper runtimes intentionally do not duplicate source core/profile trees, so they
 # report this figure. scripts/test-assemble.sh keeps it within 10% of the live source estimate.
-INSTRUCTION_TOKENS_FALLBACK = 5140
+INSTRUCTION_TOKENS_FALLBACK = 1252
 
 
 def estimate_instruction_tokens() -> int:
@@ -4962,7 +4999,7 @@ def estimate_instruction_tokens() -> int:
     # not the core in isolation. Keep the same chars/4 calibration as lint-leanness.sh.
     sources = [*sorted((ROOT / "core").glob("*.md")), ROOT / "profiles" / "software-dev.md"]
     if all(path.exists() for path in sources):
-        return sum(len(path.read_text(encoding="utf-8")) for path in sources) // 4
+        return sum(len(render_tier(path.read_text(encoding="utf-8"), DEFAULT_RULE_TIER)) for path in sources) // 4
     return INSTRUCTION_TOKENS_FALLBACK
 
 
@@ -6863,6 +6900,7 @@ def profile_switch_args(installation: dict[str, Any]) -> argparse.Namespace:
         operator_bio=operator.get("bio"),
         tracker=tracker.get("name"),
         tracker_writes=tracker.get("writes"),
+        tier=installation.get("tier") if installation.get("tier") in RULE_TIERS else None,
     )
 
 
@@ -9748,6 +9786,8 @@ def add_common_install_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--operator-bio", help="operator background and uneven expertise used to calibrate explanations")
     parser.add_argument("--tracker")
     parser.add_argument("--tracker-writes", choices=("ask", "allowed"))
+    parser.add_argument("--tier", choices=RULE_TIERS,
+                        help="rule tier: lean (default; for frontier models) or guided (full process rules)")
     parser.add_argument(
         "--safety",
         choices=SAFETY_MODES,
@@ -9761,8 +9801,14 @@ def add_common_install_flags(parser: argparse.ArgumentParser) -> None:
     memory_selection = parser.add_mutually_exclusive_group()
     memory_selection.add_argument("--with-memory-startup", action="store_true", help="select bounded local references on native startup/resume")
     memory_selection.add_argument("--without-memory-startup", action="store_true", help="disable startup recall and remove its managed registration")
-    parser.add_argument("--with-handoff-hooks", action="store_true")
-    parser.add_argument("--with-ui-design-hook", action="store_true")
+    handoff_selection = parser.add_mutually_exclusive_group()
+    handoff_selection.add_argument("--with-handoff-hooks", action="store_true")
+    handoff_selection.add_argument("--without-handoff-hooks", action="store_true",
+                                   help="remove the handoff and context-budget reminder hooks (not needed with lean rules)")
+    ui_selection = parser.add_mutually_exclusive_group()
+    ui_selection.add_argument("--with-ui-design-hook", action="store_true")
+    ui_selection.add_argument("--without-ui-design-hook", action="store_true",
+                              help="remove the DESIGN.md reminder hook")
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--uninstall", action="store_true")
@@ -9898,7 +9944,7 @@ def parser() -> argparse.ArgumentParser:
     )
     integration.add_argument("--checkpoint", required=True)
     integration.add_argument("--debug", action="store_true", help="print only redacted structural diagnostics")
-    graph = sub.add_parser("graph", description="inspect a committed local work graph")
+    graph = sub.add_parser("graph", description="inspect a committed local work graph (frozen since December 2026: maintained, no new features; see docs/24)")
     graph_sub = graph.add_subparsers(dest="graph_command", required=True)
     for graph_action in ("validate", "status", "start", "stop", "resume", "integrate", "cleanup"):
         item = graph_sub.add_parser(graph_action)
@@ -9972,7 +10018,7 @@ def parser() -> argparse.ArgumentParser:
         claim_parser.add_argument("--target", default=argparse.SUPPRESS, help="Git repository (default: current directory)")
         if name == "claim":
             claim_parser.add_argument("--repo", default=argparse.SUPPRESS, help="OWNER/NAME to check the issue on")
-    lens = sub.add_parser("lens", description="report-only review lenses: plan, brief, record, report")
+    lens = sub.add_parser("lens", description="report-only review lenses: plan, brief, record, report (frozen since December 2026: maintained, no new features; see docs/32)")
     lens_sub = lens.add_subparsers(dest="lens_command", required=True)
     lens_plan = lens_sub.add_parser("plan", description="List the lenses a change triggers, from .harness/lenses.json "
                                     "at --base, and the review depth from the tier and the checker class.")
@@ -10106,16 +10152,18 @@ def parser() -> argparse.ArgumentParser:
                           help="'foundation' (default): the nine certification scenarios; 'head-to-head': five "
                                "tasks whose prompts never state the rule, to run once per --instructions arm")
     evaluate.add_argument("--trials", type=int, default=3, help="fresh-repository trials per scenario (default: 3)")
-    evaluate.add_argument("--instructions", choices=("harness", "none"), default="harness",
-                          help="'none' runs the same scenarios without AgentSmith rules, for a head-to-head")
+    evaluate.add_argument("--instructions", choices=("lean", "guided", "none", "harness"), default="lean",
+                          help="rules arm: 'lean' (default rules), 'guided' (full process rules; 'harness' is "
+                               "its earlier name) or 'none' (no AgentSmith rules), for a head-to-head")
     mode = evaluate.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="resolve the run without calling a model (default)")
     mode.add_argument("--live", action="store_true", help="call native clients; explicit positive budgets required")
     evaluate.add_argument("--claude-max-usd", type=float, default=0.0, help="run-wide Claude USD ceiling")
     evaluate.add_argument("--codex-max-tokens", type=int, default=0, help="run-wide Codex reported-token ceiling")
     evaluate.add_argument("--output", help="normalized record directory (raw logs always stay under ~/.agentsmith)")
-    evaluate.add_argument("--compare", nargs=2, metavar=("HARNESS_DIR", "NONE_DIR"),
-                          help="pair a harness-arm and a no-rules-arm record folder and report the verdict")
+    evaluate.add_argument("--compare", nargs=2, metavar=("FIRST_DIR", "SECOND_DIR"),
+                          help="pair two arms' record folders (one arm per folder) and judge the first "
+                               "against the second")
     evaluate.add_argument("--timeout-seconds", type=int, default=600, help=argparse.SUPPRESS)
     return root
 

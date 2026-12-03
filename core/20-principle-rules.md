@@ -1,4 +1,19 @@
 <!-- CORE · principle rules · universal · these prevent real, repeated failures -->
+<!-- lean -->
+## Non-negotiables
+
+- **Done means the project's checks pass.** Run its configured check (in an AgentSmith project,
+  `agentsmith verify`) before you call work done, and report a failure with its output.
+- **Never let a defect evaporate.** Write down every bug or gap you find, even one you fix at
+  once. File it in **{{TRACKER}}** — {{TRACKER_POLICY}}
+- **No live secret in any tracked file, ever** — not in code, tests, docs, plans, commit messages
+  or comments. Read secrets from the environment with no real default. If one lands in a tracked
+  file, rotate it first, then remove it from the files and the history.
+- **Research and source material is never silently deleted.** Move obsolete material to an
+  `_archive/` folder; deleting it needs a yes. Before a history rewrite, check what it would
+  remove.
+<!-- /lean -->
+<!-- guided -->
 ## The Principle Rules
 
 Each rule exists because skipping it caused a real, repeated failure. The profile may *sharpen* a
@@ -58,3 +73,4 @@ stop if any would.
 **10. Keep the surface small.** Every rule, tool, skill, and dependency you add is something to
 maintain and something that can fail. Keep the instruction set tight — every line should earn
 its place by preventing a real mistake. Push back on additions that don't.
+<!-- /guided -->

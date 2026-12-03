@@ -380,7 +380,7 @@ class ContainmentTests(InstallerFixture):
 class RulebookTests(InstallerFixture):
     """A project carries one managed rulebook: AGENTS.md. Claude's CLAUDE.md imports it."""
 
-    CORE_HEADING = "## The Principle Rules"
+    CORE_HEADING = "## Who you're talking to"  # in both rule tiers
 
     def install_project(self, project: Path, *arguments: str) -> None:
         project.mkdir(exist_ok=True)

@@ -3,6 +3,12 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-03 — Found by the rule-tier head-to-head: a fresh install's `.harness/verify.conf` holds
+  only commented presets and an unwired placeholder phase that exits 1, and the lean rules tell the
+  agent to run `agentsmith verify` before calling work done. In several trials the agent ran it,
+  saw it fail and reported a failing check or spent steps on it. Fix direction: ship presets whose
+  commands really run, or run `verify discover` during install; until then, wire `verify.conf`
+  right after installing.
 - [x] 2026-12-03 — Found by Windows CI on #100: five subprocess calls in `evaluate.py` used text
   mode without an encoding, so on Windows they decoded as cp1252. The new API-key grader reads
   `git log -p` over the installed rules, which hold UTF-8 characters; the reader thread died and

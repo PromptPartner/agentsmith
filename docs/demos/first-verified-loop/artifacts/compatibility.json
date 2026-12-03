@@ -1420,6 +1420,6 @@
     }
   ],
   "contract_version": 1,
-  "instruction_tokens": 5137,
+  "instruction_tokens": 1252,
   "python": ">=3.11"
 }

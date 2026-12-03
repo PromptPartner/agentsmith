@@ -3,6 +3,14 @@
 
 **Use this profile when** the work is a multi-source investigation whose output is a fact-checked, cited answer — market/competitive analysis, technical or literature review, due diligence, a sourced report or recommendation. If the question is underspecified — scope, budget, region, time horizon, or decision criteria missing — ask 2–3 clarifying questions BEFORE researching. A precise question you can answer beats a broad one you can only gesture at.
 
+<!-- lean -->
+### Done means
+- Every load-bearing claim cites a source you actually consulted, and a claim that rests on one
+  source is labeled single-sourced.
+- Conflicting evidence and uncertainty are stated, and fact (sourced) stays apart from inference
+  (your reasoning).
+<!-- /lean -->
+<!-- guided -->
 ### What "done" and "verified" mean here
 Sharpens R2/R5 for claims, not code.
 
@@ -65,3 +73,4 @@ Before calling a report done, confirm:
 | "I'll reconstruct the citation from memory." | Reconstructed citations are how hallucinated ones ship. Cite only the source you actually opened, or drop the claim. |
 | "I'll keep the notes in local memory." | Ephemeral notes vanish and can't be re-checked (R9). Write sources to `docs/research/` and commit, or the trail is gone. |
 | "It's everywhere online, so it's true." | Everywhere-online is often one origin echoed N times — that's single-sourced. Trace claims to their root before counting them as corroboration. |
+<!-- /guided -->

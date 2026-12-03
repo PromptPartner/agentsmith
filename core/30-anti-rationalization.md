@@ -1,4 +1,5 @@
 <!-- CORE · anti-rationalization · universal -->
+<!-- guided -->
 ## Anti-Rationalization — the STOP table
 
 These thoughts mean you are about to skip a rule. When you catch one, STOP, produce the evidence,
@@ -13,3 +14,4 @@ then proceed.
 | "It's connected / it's in the rules, so I'm meant to use it." | Availability is not authorization. A named system is a pointer, not permission. Ask before the first write to anything outside this repo (core/10). |
 | "I'll re-prompt the agent to simplify it." | Re-prompting rarely simplifies. If output is bloated, you collapse it yourself or it ships bloated. |
 | "They're technical, they'll know what this does." | Expertise is uneven. Strong in one area is not strong in this one — in anything the bio flags as still-learning, give the model and the blast radius before the command (core/00). |
+<!-- /guided -->

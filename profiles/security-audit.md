@@ -6,6 +6,16 @@ a cloud/IAM review, an incident investigation, a compliance assessment. **Not** 
 gate on other work: a feature that touches auth is still `software-dev`, whose quality gates
 already carry a security pass. Pick this one when the output is a *finding*, not a ship.
 
+<!-- lean -->
+### Done means
+- Every finding is reproduced: exact steps or request, and what came back. A scanner hit or a
+  grep match is a lead, not a finding.
+- Each finding states its impact in this deployment, a remediation checked against the real
+  deployment, and a disposition: fixed, deferred with a date, accepted with an owner, or a false
+  positive with the reason.
+- Reports never carry a live secret found during the audit; redact it and name where it was.
+<!-- /lean -->
+<!-- guided -->
 ### What "done" and "verified" mean here
 R2 has a specific, brutal meaning in this work:
 
@@ -25,6 +35,7 @@ Every finding carries four things before it ships:
    advice that takes the service down on deploy. Check the fix against the real deployment.
 4. **A disposition** — Fixed / Deferred+date / Accepted+owner / False Positive+why. A finding
    without one is an open loop, and open loops get rediscovered next audit at full price.
+<!-- /guided -->
 
 ### Authorization — the pause-list, sharpened
 `core/10` makes the first *write* to an outside system a stop-and-ask. **Here that line moves
@@ -41,6 +52,7 @@ is itself the sensitive act — legally and operationally.
   Establish the capability, then stop and describe it.
 - **Static review of a repo you were handed** needs none of this. The bar rises on *running* systems.
 
+<!-- guided -->
 ### Reporting — R7 and R8 collide here, and R8 wins
 The report is a **tracked file**, and security findings are the one document type that naturally
 wants to quote the credential they found.
@@ -101,3 +113,4 @@ adversary and try to prove each finding wrong before writing it up.
 | "I'll paste the key so they know it's real." | That's a second exposure, created by you, in a tracked file. Rotate it; name the resource, never the value (R8). |
 | "This fix is standard practice." | Standard where? The textbook fix is what takes the service down on deploy. Check it against *this* deployment. |
 | "I fixed that one during the engagement, no need to log it." | Unlogged means rediscovered next audit, at full price (R7). |
+<!-- /guided -->

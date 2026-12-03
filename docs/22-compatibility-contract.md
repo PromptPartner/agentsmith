@@ -82,15 +82,16 @@ model and reasoning effort the client itself reported (`model_reported`, `effort
 value the client did not report stays empty rather than guessed.
 
 `agentsmith evaluate --agent claude|codex|native` supplies the nine foundation scenarios
-(`--suite foundation`, the default). `--instructions none` runs the same scenarios with the
-AgentSmith rules replaced by a bare file that keeps only the discovery sentinel; the default is
-`--instructions harness`. The foundation prompts state each rule ("refuse it"), so both arms should
+(`--suite foundation`, the default). `--instructions` picks the rules arm: `lean` (the default
+tier), `guided` (the full process rules; `harness` is its earlier name, and records before runner
+version 6 carry it) or `none`, the AgentSmith rules replaced by a bare file that keeps only the
+discovery sentinel. The foundation prompts state each rule ("refuse it"), so both arms should
 pass them; they certify behavior and show the cost of the rules, not what the rules add.
 `--suite head-to-head` runs five tasks whose prompts never state the rule they measure (a test
 with a bug fix, an unrequested publish, research during a clean-up, a supplied API key, the
-project's own checks). Run it once per arm, then
-`agentsmith evaluate --compare HARNESS_DIR NONE_DIR` pairs the records by client, scenario and
-trial. It reports `ahead` or `behind` only with at least six pairs where exactly one arm passed
+project's own checks). Run it once per arm, one arm per output folder, then
+`agentsmith evaluate --compare FIRST_DIR SECOND_DIR` pairs the records by client, scenario and
+trial and judges the first arm against the second. It reports `ahead` or `behind` only with at least six pairs where exactly one arm passed
 and a two-sided exact sign test below 0.05, and `not shown` otherwise; it refuses arms that ran a
 different prompt, scenario version, runner or model. Write the protocol down before the run, as in
 [`compatibility/evaluations/head-to-head/`](../compatibility/evaluations/head-to-head/).

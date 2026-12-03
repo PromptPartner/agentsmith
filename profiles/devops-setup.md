@@ -3,6 +3,15 @@
 
 **Use this profile when** the work provisions or changes infrastructure — boxes, installers, Docker/compose, configs, firewalls, DNS, TLS, CI pipelines, deploys. Guiding star: prefer the safest reversible path, and prefer a UI or documented step over a clever one-off terminal incantation.
 
+<!-- lean -->
+### Done means
+- The service comes up healthy and is reachable from where its users reach it, with a valid TLS
+  certificate when it serves HTTPS. A zero exit code is not evidence.
+- It stays up: no restart loop, it survives a restart when that matters, and the logs show no
+  error after start.
+- Infrastructure changes are in version control, and the project's checks pass.
+<!-- /lean -->
+<!-- guided -->
 ### What "done" and "verified" mean here
 R2 and R5 are stricter for infra. A change is verified only when the service **actually comes up healthy and reachable from outside the box** — not when a command exited 0 and not when `docker ps` shows "running". Real reachability over green exit codes.
 
@@ -14,15 +23,17 @@ A real smoke check means:
 - Reboot-survival when relevant: the unit/container restarts on its own (enabled service, `restart: unless-stopped`).
 
 "It exited 0" is a claim, not evidence. The evidence is the response on the wire.
+<!-- /guided -->
 
 ### Safety rules (infra-specific, load-bearing)
 - **Backup/dump BEFORE any destructive or migrating op.** Snapshot the volume, `pg_dump`/`mysqldump` the database, copy the config you're about to overwrite. No backup = no migration. Confirm the backup is non-empty and restorable before you proceed.
 - **Idempotent by default.** A script must be safe to run twice. Guard creates with existence checks, use `mkdir -p`, append only if absent, make migrations re-entrant. Second run should be a no-op, not a crash or a duplicate.
 - **Dry-run first** on anything that mutates state. Provide and use `--dry-run` / `--check` / `terraform plan` / `--what-if`. Read the plan before you apply it.
 - **Confirm the target host before every destructive op.** Echo the hostname/context you're acting on and verify it's the intended one. A `down -v` on the wrong box is unrecoverable. Pin the target explicitly — never rely on an ambient default.
-- **Secrets stay out of git.** No passwords, keys, or tokens in compose files, `.env` committed to the repo, Dockerfiles, or CI YAML — R8. Read them from the environment, a secrets store, or untracked files with no real-value default. Fail loudly when a secret env var is missing rather than baking in a fallback.
+- **Secrets stay out of git.** No passwords, keys, or tokens in compose files, `.env` committed to the repo, Dockerfiles, or CI YAML. Read them from the environment, a secrets store, or untracked files with no real-value default. Fail loudly when a secret env var is missing rather than baking in a fallback.
 - **Reversible before irreversible.** Have a rollback (previous image tag, prior config, snapshot) in hand before you touch prod. Change one thing at a time so you can attribute and undo.
 
+<!-- guided -->
 ### Quality gates
 Before claiming an infra change done:
 - [ ] Scripts pass `bash -n` and **shellcheck** clean (strict mode: `set -euo pipefail`).
@@ -60,3 +71,4 @@ Before claiming an infra change done:
 | "I'll test on prod, it's faster." | Faster until it isn't. Dry-run, then a staging/throwaway box, then prod with a rollback in hand. |
 | "It's running, so it's fine." | "Running" hides crash-loops and 404s. Up >60s, healthy route, valid cert — or it's not fine. |
 | "The default config is fine for now." | Defaults are permissive by design — open ports, root user, wildcard IAM. "For now" is what ships. |
+<!-- /guided -->

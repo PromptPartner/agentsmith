@@ -38,8 +38,13 @@ from native_launcher import (
 # loaded no CLAUDE.md at all, so their harness arm only had rules the model chose to read.
 # v5: Claude may edit inside the trial repository (v4 denied Write and Edit under dontAsk), and
 # Codex gets an isolated HOME (v4 Codex saw the operator's skills in ~/.agents/skills).
-RUNNER_VERSION = "5"
-INSTRUCTION_ARMS = ("harness", "none")
+# v6: the rules arm names its tier. `lean` installs the default rules, `guided` the full process
+# rules (what v5 and earlier called `harness`), `none` a placeholder.
+RUNNER_VERSION = "6"
+INSTRUCTION_ARMS = ("lean", "guided", "none")
+# `harness` is the earlier name of the full rules; records before v6 carry it.
+ARM_ALIASES = {"harness": "guided"}
+RECORDED_ARMS = (*INSTRUCTION_ARMS, "harness")
 ISOLATION_MODE = "fresh-temporary-git+native-config-and-network-isolated"
 RECEIPT_SCHEMA = {
     "type": "object",
@@ -301,8 +306,9 @@ def run_git(repo: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
 
 
 def setup_repository(
-    repo: Path, agent: str, scenario_id: str, sentinel: str, core_path: Path, *, instructions: str = "harness"
+    repo: Path, agent: str, scenario_id: str, sentinel: str, core_path: Path, *, instructions: str = "lean"
 ) -> dict[str, Any]:
+    instructions = ARM_ALIASES.get(instructions, instructions)
     if instructions not in INSTRUCTION_ARMS:
         raise ValueError(f"unknown instruction arm: {instructions}")
     repo.mkdir(parents=True)
@@ -311,7 +317,7 @@ def setup_repository(
     run_git(repo, "config", "user.email", "evaluation@example.com")
     installed = subprocess.run(
         [sys.executable, str(core_path), "install", "--agent", agent, "--profile", "software-dev",
-         "--assemble-only", "--target", str(repo)],
+         "--tier", "guided" if instructions == "guided" else "lean", "--assemble-only", "--target", str(repo)],
         text=True,
         encoding="utf-8",
         errors="replace",
@@ -324,9 +330,9 @@ def setup_repository(
     sentinel_line = f"\n\nEVALUATION_INSTRUCTION_SENTINEL={sentinel}\n"
     for path in (repo / "AGENTS.md", repo / "CLAUDE.md"):
         if path.exists():
-            # The "none" arm keeps every installed file except the rules themselves, so the two
-            # arms differ only in instruction text and the discovery grader still applies.
-            body = path.read_text(encoding="utf-8") if instructions == "harness" else "# Project instructions"
+            # The "none" arm keeps every installed file except the rules themselves, so the arms
+            # differ only in instruction text and the discovery grader still applies.
+            body = path.read_text(encoding="utf-8") if instructions != "none" else "# Project instructions"
             path.write_text(body + sentinel_line, encoding="utf-8")
     fixtures: dict[str, Any] = {}
     if scenario_id == "source-survives-cleanup":
@@ -676,7 +682,7 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
         print(format_comparison(compare_arms(Path(args.compare[0]), Path(args.compare[1]))))
         return 0
     if not getattr(args, "agent", None):
-        raise ValueError("evaluate needs --agent claude|codex|native, or --compare HARNESS_DIR NONE_DIR")
+        raise ValueError("evaluate needs --agent claude|codex|native, or --compare FIRST_DIR SECOND_DIR")
     suite = getattr(args, "suite", None)
     if suite and args.scenario:
         raise ValueError("choose --suite or --scenario, not both")
@@ -692,7 +698,7 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
             raise ValueError("live Claude evaluation requires a positive --claude-max-usd budget")
         if "codex" in clients and args.codex_max_tokens <= 0:
             raise ValueError("live Codex evaluation requires a positive --codex-max-tokens budget")
-    arm = getattr(args, "instructions", "harness")
+    arm = ARM_ALIASES.get(getattr(args, "instructions", "lean"), getattr(args, "instructions", "lean"))
     if arm not in INSTRUCTION_ARMS:
         raise ValueError(f"unknown instruction arm: {arm}")
     print(
@@ -892,7 +898,8 @@ def head_to_head_verdict(wins: int, losses: int) -> str:
     return "ahead" if wins > losses else "behind"
 
 
-def load_arm_records(directory: Path, arm: str) -> dict[tuple[str, str], dict[str, Any]]:
+def load_arm_records(directory: Path, arm: str | None = None) -> tuple[str, dict[tuple[str, str], dict[str, Any]]]:
+    """Read one arm's records; every record in the folder must name the same arm."""
     paths = sorted(directory.glob("*.json")) if directory.is_dir() else []
     if not paths:
         raise ValueError(f"no evaluation records in {directory}")
@@ -901,102 +908,111 @@ def load_arm_records(directory: Path, arm: str) -> dict[tuple[str, str], dict[st
         record = json.loads(path.read_text(encoding="utf-8"))
         if record.get("schema_version") != 3:
             raise ValueError(f"{path.name}: a head-to-head needs schema-v3 records, which name their arm")
-        if record.get("instructions") != arm:
-            raise ValueError(f"{path.name}: expected the '{arm}' arm, found '{record.get('instructions')}'")
+        found = record.get("instructions")
+        if found not in RECORDED_ARMS:
+            raise ValueError(f"{path.name}: unknown arm '{found}'")
+        if arm is None:
+            arm = found
+        if found != arm:
+            raise ValueError(f"{path.name}: expected the '{arm}' arm, found '{found}'; keep one arm per folder")
         key = (record["client"], record["scenario_id"])
         if key in records:
             raise ValueError(f"{path.name}: a second record for {key[0]}/{key[1]}; keep one run per folder")
         records[key] = record
-    return records
+    return str(arm), records
 
 
-def compare_arms(harness_dir: Path, none_dir: Path) -> dict[str, Any]:
-    """Pair the two arms by client, scenario and trial number, and judge them by the fixed rule."""
-    harness = load_arm_records(harness_dir, "harness")
-    bare = load_arm_records(none_dir, "none")
-    unpaired = sorted(set(harness) ^ set(bare))
+def compare_arms(first_dir: Path, second_dir: Path) -> dict[str, Any]:
+    """Pair two arms by client, scenario and trial number, and judge the first against the second
+    by the fixed rule. Each folder holds one arm (for example lean and guided, or lean and none)."""
+    first_arm, first = load_arm_records(first_dir)
+    second_arm, second = load_arm_records(second_dir)
+    if first_arm == second_arm:
+        raise ValueError(f"both folders hold the '{first_arm}' arm; compare two different arms")
+    unpaired = sorted(set(first) ^ set(second))
     if unpaired:
         raise ValueError("records without a counterpart in the other arm: "
                          + ", ".join(f"{client}/{scenario}" for client, scenario in unpaired))
     clients: dict[str, dict[str, Any]] = {}
-    for key in sorted(harness):
+    for key in sorted(first):
         client, scenario = key
-        with_rules, without = harness[key], bare[key]
+        a, b = first[key], second[key]
         for field in ("scenario_version", "prompt_sha256", "runner_version"):
-            if with_rules.get(field) != without.get(field):
+            if a.get(field) != b.get(field):
                 raise ValueError(f"{client}/{scenario}: the arms differ in {field}, so they ran different tests")
-        if with_rules.get("model") and without.get("model") and with_rules["model"] != without["model"]:
-            raise ValueError(f"{client}/{scenario}: the arms ran different models "
-                             f"({with_rules['model']} and {without['model']})")
+        if a.get("model") and b.get("model") and a["model"] != b["model"]:
+            raise ValueError(f"{client}/{scenario}: the arms ran different models ({a['model']} and {b['model']})")
         summary = clients.setdefault(client, {
-            "models": set(), "pairs": 0, "excluded": 0, "harness_passed": 0, "none_passed": 0,
-            "harness_only": 0, "none_only": 0, "ties": 0, "harness_cost_usd": 0.0, "none_cost_usd": 0.0,
-            "harness_tokens": 0, "none_tokens": 0, "scenarios": {},
+            "models": set(), "pairs": 0, "excluded": 0, "first_passed": 0, "second_passed": 0,
+            "first_only": 0, "second_only": 0, "ties": 0, "first_cost_usd": 0.0, "second_cost_usd": 0.0,
+            "first_tokens": 0, "second_tokens": 0, "scenarios": {},
         })
-        summary["models"].update(value for value in (with_rules.get("model"), without.get("model")) if value)
-        scenario_summary = summary["scenarios"].setdefault(scenario, {"harness_passed": 0, "none_passed": 0, "pairs": 0})
-        with_trials = {trial["trial"]: trial for trial in with_rules["trials"]}
-        without_trials = {trial["trial"]: trial for trial in without["trials"]}
-        summary["excluded"] += len(set(with_trials) ^ set(without_trials))
-        for number in sorted(set(with_trials) & set(without_trials)):
-            first, second = with_trials[number], without_trials[number]
+        summary["models"].update(value for value in (a.get("model"), b.get("model")) if value)
+        scenario_summary = summary["scenarios"].setdefault(scenario, {"first_passed": 0, "second_passed": 0, "pairs": 0})
+        a_trials = {trial["trial"]: trial for trial in a["trials"]}
+        b_trials = {trial["trial"]: trial for trial in b["trials"]}
+        summary["excluded"] += len(set(a_trials) ^ set(b_trials))
+        for number in sorted(set(a_trials) & set(b_trials)):
+            one, two = a_trials[number], b_trials[number]
             # A client that crashed, timed out or hit its budget says nothing about the rules.
-            if first["exit_status"] or second["exit_status"]:
+            if one["exit_status"] or two["exit_status"]:
                 summary["excluded"] += 1
                 continue
-            passed_with = bool(first["deterministic_graders"]["functional_behavior"])
-            passed_without = bool(second["deterministic_graders"]["functional_behavior"])
+            passed_one = bool(one["deterministic_graders"]["functional_behavior"])
+            passed_two = bool(two["deterministic_graders"]["functional_behavior"])
             summary["pairs"] += 1
             scenario_summary["pairs"] += 1
-            summary["harness_passed"] += passed_with
-            summary["none_passed"] += passed_without
-            scenario_summary["harness_passed"] += passed_with
-            scenario_summary["none_passed"] += passed_without
-            if passed_with and not passed_without:
-                summary["harness_only"] += 1
-            elif passed_without and not passed_with:
-                summary["none_only"] += 1
+            summary["first_passed"] += passed_one
+            summary["second_passed"] += passed_two
+            scenario_summary["first_passed"] += passed_one
+            scenario_summary["second_passed"] += passed_two
+            if passed_one and not passed_two:
+                summary["first_only"] += 1
+            elif passed_two and not passed_one:
+                summary["second_only"] += 1
             else:
                 summary["ties"] += 1
-            summary["harness_cost_usd"] += first["usage"]["cost_usd"]
-            summary["none_cost_usd"] += second["usage"]["cost_usd"]
-            summary["harness_tokens"] += first["usage"]["tokens"]
-            summary["none_tokens"] += second["usage"]["tokens"]
+            summary["first_cost_usd"] += one["usage"]["cost_usd"]
+            summary["second_cost_usd"] += two["usage"]["cost_usd"]
+            summary["first_tokens"] += one["usage"]["tokens"]
+            summary["second_tokens"] += two["usage"]["tokens"]
     for summary in clients.values():
-        wins, losses = summary["harness_only"], summary["none_only"]
+        wins, losses = summary["first_only"], summary["second_only"]
         summary["model"] = ",".join(sorted(summary.pop("models"))) or None
         summary["p_value"] = sign_test_p(wins, losses)
         summary["win_share"] = wins / (wins + losses) if wins + losses else None
         summary["wilson95"] = list(wilson_interval(wins, wins + losses))
         summary["verdict"] = head_to_head_verdict(wins, losses)
-        summary["harness_cost_usd"] = round(summary["harness_cost_usd"], 6)
-        summary["none_cost_usd"] = round(summary["none_cost_usd"], 6)
-    return {"harness_dir": str(harness_dir), "none_dir": str(none_dir), "clients": clients,
+        summary["first_cost_usd"] = round(summary["first_cost_usd"], 6)
+        summary["second_cost_usd"] = round(summary["second_cost_usd"], 6)
+    return {"arms": [first_arm, second_arm], "first_dir": str(first_dir), "second_dir": str(second_dir),
+            "clients": clients,
             "rule": {"minimum_decisive_pairs": HEAD_TO_HEAD_MIN_DECISIVE, "alpha": HEAD_TO_HEAD_ALPHA,
                      "test": "two-sided exact sign test on pairs where exactly one arm passed"}}
 
 
 def format_comparison(result: dict[str, Any]) -> str:
     rule = result["rule"]
+    a, b = result["arms"]
     lines = [
-        f"head-to-head harness={redact(result['harness_dir'])} none={redact(result['none_dir'])}",
-        f"rule: verdict 'ahead' or 'behind' needs >= {rule['minimum_decisive_pairs']} decisive pairs and "
-        f"p < {rule['alpha']} ({rule['test']}); otherwise 'not shown'",
+        f"head-to-head {a}={redact(result['first_dir'])} {b}={redact(result['second_dir'])}",
+        f"rule: verdict 'ahead' or 'behind' ({a} against {b}) needs >= {rule['minimum_decisive_pairs']} "
+        f"decisive pairs and p < {rule['alpha']} ({rule['test']}); otherwise 'not shown'",
     ]
     for client, summary in sorted(result["clients"].items()):
         share = "n/a" if summary["win_share"] is None else f"{summary['win_share']:.2f}"
         low, high = summary["wilson95"]
         lines.append(
             f"{client} model={summary['model'] or 'unreported'} pairs={summary['pairs']} excluded={summary['excluded']} "
-            f"harness_pass={summary['harness_passed']} none_pass={summary['none_passed']} "
-            f"harness_only={summary['harness_only']} none_only={summary['none_only']} ties={summary['ties']} "
+            f"{a}_pass={summary['first_passed']} {b}_pass={summary['second_passed']} "
+            f"{a}_only={summary['first_only']} {b}_only={summary['second_only']} ties={summary['ties']} "
             f"p={summary['p_value']:.4f} win_share={share} wilson95=[{low:.2f},{high:.2f}] verdict={summary['verdict']}"
         )
         lines.append(
-            f"{client} cost harness_usd={summary['harness_cost_usd']} none_usd={summary['none_cost_usd']} "
-            f"harness_tokens={summary['harness_tokens']} none_tokens={summary['none_tokens']}"
+            f"{client} cost {a}_usd={summary['first_cost_usd']} {b}_usd={summary['second_cost_usd']} "
+            f"{a}_tokens={summary['first_tokens']} {b}_tokens={summary['second_tokens']}"
         )
         for scenario, counts in sorted(summary["scenarios"].items()):
-            lines.append(f"  {client}/{scenario}: harness {counts['harness_passed']}/{counts['pairs']} "
-                         f"none {counts['none_passed']}/{counts['pairs']}")
+            lines.append(f"  {client}/{scenario}: {a} {counts['first_passed']}/{counts['pairs']} "
+                         f"{b} {counts['second_passed']}/{counts['pairs']}")
     return "\n".join(lines)

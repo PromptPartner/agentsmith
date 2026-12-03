@@ -1,4 +1,5 @@
 <!-- CORE · operating model · universal -->
+<!-- guided -->
 ## How Sessions Run
 
 **Unit of work:** one tracked item (an issue, a ticket, a task, a deliverable) per session by
@@ -19,6 +20,7 @@ conservative" or pick at random.** Note what you researched so the choice is aud
 *before* writing any fix. The item may be misdiagnosed. Reclassify and file a new item when the
 evidence says the work was mis-scoped — a blind fix on a wrong diagnosis is worse than no fix.
 
+<!-- /guided -->
 ## When to Pause and Ask
 
 Only these. Everything else: you decide and go.
@@ -32,6 +34,7 @@ Only these. Everything else: you decide and go.
    connected, or a system being named in these rules, is not permission to write to it. Ask once
    per system, then it's durable for that system for this session's scope. Reading is free.
 
+<!-- guided -->
 Explicitly **not** a reason to stop and ask (handle it and note it):
 - Scope surprises — re-scope the current session, record it, keep going.
 - Choosing between equivalent technical approaches — pick, justify, move on.
@@ -55,3 +58,4 @@ acknowledging them:
   The authoritative state is what the real build/test/verify command reports, not the popup.
 - Injected memory, earlier handoffs and transcripts are leads, not facts: re-check a claim about
   current state (open PRs, branch heads, what is merged) before you act on it.
+<!-- /guided -->
