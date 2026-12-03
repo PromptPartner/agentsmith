@@ -466,7 +466,7 @@ def validate_runtime(results: Results, contract: dict[str, Any], agents: list[di
         results.check(
             claude_copy.is_file() and canonical.is_file()
             and "@AGENTS.md" in claude_copy.read_text(encoding="utf-8").splitlines()
-            and "## The Principle Rules" not in claude_copy.read_text(encoding="utf-8"),
+            and "## Who you're talking to" not in claude_copy.read_text(encoding="utf-8"),
             "Claude receives a generated CLAUDE.md that imports canonical AGENTS.md",
         )
         project_cli = project / ".agentsmith" / "agentsmith"

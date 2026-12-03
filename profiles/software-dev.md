@@ -5,6 +5,17 @@
 features, bug fixes, refactors, libraries, services, CLIs. Language-agnostic
 (Go, Python, JS/TS, Rust, …); read commands from `.harness/verify.conf`.
 
+<!-- lean -->
+### Done means
+- `agentsmith verify` passes; it runs the phases in `.harness/verify.conf`.
+- A behaviour change or bug fix has a test that fails without it.
+- The changed path ran once for real (an invocation, a request, a click-through), as the real
+  caller would run it, not only through unit tests.
+- Code that touches auth, user input or secrets got a named security check, and new dependencies
+  carry no known high or critical CVE.
+- UI changes follow `DESIGN.md` when the project has one.
+<!-- /lean -->
+<!-- guided -->
 ### What "done" and "verified" mean here
 Sharpens R2, R3 and R5. "Verified" has two distinct gates — pass both:
 
@@ -49,3 +60,4 @@ Before calling code done, tick each — "deferred: reason" is allowed, silence i
 | "It compiles / unit tests pass, so it works." | That's within-a-layer green. Run the real path across layers before "done" (R3). |
 | "It's internal-only, nobody can reach it." | Internal today, exposed after the next routing change. Enforce authz at the handler, not at the caller. |
 | "The scanner was clean, so it's secure." | Clean means no *known pattern* matched. Auth and ownership bugs are logic, not patterns — trace one request from an unauthorized caller. |
+<!-- /guided -->

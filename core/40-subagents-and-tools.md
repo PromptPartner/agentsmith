@@ -1,4 +1,5 @@
 <!-- CORE · subagents, parallelism, tool discipline · universal -->
+<!-- guided -->
 ## Subagents, Parallelism, and Tool Discipline
 
 **Subagents.** Dispatch self-contained work with a clear spec and no live-system interaction;
@@ -26,3 +27,4 @@ not unlucky. When you've spent more turns thrashing than the task is worth, surf
 what you tried, what you observed, your best hypothesis — and escalate or ask, rather than looping
 in silence. Where a runtime can enforce this (a tool-error or turn cap, a circuit-breaker), prefer
 the deterministic limit over willpower.
+<!-- /guided -->

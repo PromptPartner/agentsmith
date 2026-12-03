@@ -663,6 +663,9 @@ def recover_identity(paths: Iterable[Path]) -> dict[str, str]:
             bio = next((line.strip() for line in tail.splitlines() if line.strip()), "")
             if bio and not bio.startswith("When you explain"):
                 values.setdefault("operator_bio", bio)
+        tier = re.search(r"Generated\. Profiles: [^.]+\. core=(?:true|false)\. tier=(lean|guided)\.", text)
+        if tier:
+            values.setdefault("tier", tier.group(1))
         tracker = re.search(r"The team's record is \*\*(.+?)\*\*", text)
         if not tracker:
             tracker = re.search(r"File it in \*\*(.+?)\*\*", text)
@@ -809,6 +812,22 @@ def resolve_profiles(selectors: list[str], target: Path | None) -> list[tuple[st
     return resolved
 
 
+# Rule tiers (December 2026). `lean` keeps what a frontier agent cannot know or must not decide
+# alone: who the operator is, consent, secrets, destructive Git, identity, and what "done" means.
+# `guided` adds the full process rules for models that measurably need them (docs/33).
+RULE_TIERS = ("lean", "guided")
+DEFAULT_RULE_TIER = "lean"
+TIER_BLOCK = re.compile(r"^<!-- (lean|guided) -->\n(.*?)^<!-- /\1 -->\n?", re.MULTILINE | re.DOTALL)
+
+
+def render_tier(text: str, tier: str) -> str:
+    """Keep the passages marked for this tier, drop the other tier's, and keep unmarked text."""
+    if tier not in RULE_TIERS:
+        raise CliError(f"Unknown rule tier {tier!r}; choose one of: {', '.join(RULE_TIERS)}")
+    rendered = TIER_BLOCK.sub(lambda match: match.group(2) if match.group(1) == tier else "", text)
+    return re.sub(r"\n{3,}", "\n\n", rendered)
+
+
 def build_instructions(
     args: argparse.Namespace, profiles: list[str], include_core: bool, recovery: dict[str, str],
     target: Path | None = None,
@@ -821,16 +840,17 @@ def build_instructions(
     )
     tracker = args.tracker or recovery.get("tracker") or "your project's tracker (or a KNOWN-ISSUES.md at the repo root)"
     tracker_writes = args.tracker_writes or recovery.get("tracker_writes") or "ask"
+    tier = getattr(args, "tier", None) or recovery.get("tier") or DEFAULT_RULE_TIER
     resolved = resolve_profiles(profiles, target)
     profiles = [selector for selector, _ in resolved]
-    parts = [BEGIN, f"<!-- Generated. Profiles: {','.join(profiles) or 'none'}. core={str(include_core).lower()}. Edit core/ or profiles/, then re-run setup. -->", ""]
+    parts = [BEGIN, f"<!-- Generated. Profiles: {','.join(profiles) or 'none'}. core={str(include_core).lower()}. tier={tier}. Edit core/ or profiles/, then re-run setup. -->", ""]
     if include_core:
         for source in sorted((ROOT / "core").glob("*.md")):
-            parts.extend((source.read_text(encoding="utf-8").rstrip(), "", ""))
+            parts.extend((render_tier(source.read_text(encoding="utf-8"), tier).rstrip(), "", ""))
     if profiles:
         parts.extend(("---", "", f"# Work-Type Profile(s): {','.join(profiles)}", ""))
         for _, text in resolved:
-            parts.extend((text.rstrip(), "", ""))
+            parts.extend((render_tier(text, tier).rstrip(), "", ""))
     parts.append(END)
     replacements = {
         "OPERATOR_NAME": operator_name,
@@ -1330,6 +1350,7 @@ def record_installation_manifest(
         "agents": agents,
         "profiles": profiles,
         "include_core": not args.profile_only,
+        "tier": getattr(args, "tier", None) or recovery.get("tier") or DEFAULT_RULE_TIER,
         "assemble_only": bool(args.assemble_only),
         "runtime": {
             "mode": "central-standalone" if getattr(sys, "frozen", False) else "project-python",
@@ -2489,7 +2510,7 @@ def validate_installation_manifest(state: dict[str, Any]) -> dict[str, Any]:
         raise CliError("Installation state has no manifest; rerun install with explicit choices before planning an update")
     allowed_installation = {
         "installed_version", "source", "scope", "agents", "profiles", "include_core",
-        "assemble_only", "runtime", "safety", "operator", "tracker", "capabilities", "managed_files", "effects",
+        "assemble_only", "tier", "runtime", "safety", "operator", "tracker", "capabilities", "managed_files", "effects",
         "runtime_files", "core_sections",
     }
     unknown_installation = sorted(set(installation) - allowed_installation)
@@ -2502,7 +2523,9 @@ def validate_installation_manifest(state: dict[str, Any]) -> dict[str, Any]:
         )
     if not isinstance(installation["assemble_only"], bool):
         raise CliError("Installation manifest assemble_only field must be true or false; rerun install explicitly")
-    required = allowed_installation - {"runtime", "effects", "runtime_files", "core_sections"}
+    required = allowed_installation - {"runtime", "effects", "runtime_files", "core_sections", "tier"}
+    if "tier" in installation and installation["tier"] not in RULE_TIERS:
+        raise CliError(f"Installation manifest tier must be one of: {', '.join(RULE_TIERS)}")
     missing = sorted(required - set(installation))
     if missing:
         raise CliError(f"Installation manifest is missing field(s): {', '.join(missing)}")
@@ -2702,6 +2725,7 @@ def reconstruct_pre_manifest_installation(target: Path, scope: str, state: dict[
         "agents": agents,
         "profiles": list(profiles),
         "include_core": include_core,
+        "tier": recovery.get("tier", DEFAULT_RULE_TIER),
         "assemble_only": assemble_only,
         "safety": safety,
         "operator": {
@@ -4954,7 +4978,7 @@ STATIC_CONTEXT_MAX_TOKENS = 7800
 
 # Installed helper runtimes intentionally do not duplicate source core/profile trees, so they
 # report this figure. scripts/test-assemble.sh keeps it within 10% of the live source estimate.
-INSTRUCTION_TOKENS_FALLBACK = 5140
+INSTRUCTION_TOKENS_FALLBACK = 1252
 
 
 def estimate_instruction_tokens() -> int:
@@ -4962,7 +4986,7 @@ def estimate_instruction_tokens() -> int:
     # not the core in isolation. Keep the same chars/4 calibration as lint-leanness.sh.
     sources = [*sorted((ROOT / "core").glob("*.md")), ROOT / "profiles" / "software-dev.md"]
     if all(path.exists() for path in sources):
-        return sum(len(path.read_text(encoding="utf-8")) for path in sources) // 4
+        return sum(len(render_tier(path.read_text(encoding="utf-8"), DEFAULT_RULE_TIER)) for path in sources) // 4
     return INSTRUCTION_TOKENS_FALLBACK
 
 
@@ -6863,6 +6887,7 @@ def profile_switch_args(installation: dict[str, Any]) -> argparse.Namespace:
         operator_bio=operator.get("bio"),
         tracker=tracker.get("name"),
         tracker_writes=tracker.get("writes"),
+        tier=installation.get("tier") if installation.get("tier") in RULE_TIERS else None,
     )
 
 
@@ -9748,6 +9773,8 @@ def add_common_install_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--operator-bio", help="operator background and uneven expertise used to calibrate explanations")
     parser.add_argument("--tracker")
     parser.add_argument("--tracker-writes", choices=("ask", "allowed"))
+    parser.add_argument("--tier", choices=RULE_TIERS,
+                        help="rule tier: lean (default; for frontier models) or guided (full process rules)")
     parser.add_argument(
         "--safety",
         choices=SAFETY_MODES,
@@ -10106,16 +10133,18 @@ def parser() -> argparse.ArgumentParser:
                           help="'foundation' (default): the nine certification scenarios; 'head-to-head': five "
                                "tasks whose prompts never state the rule, to run once per --instructions arm")
     evaluate.add_argument("--trials", type=int, default=3, help="fresh-repository trials per scenario (default: 3)")
-    evaluate.add_argument("--instructions", choices=("harness", "none"), default="harness",
-                          help="'none' runs the same scenarios without AgentSmith rules, for a head-to-head")
+    evaluate.add_argument("--instructions", choices=("lean", "guided", "none", "harness"), default="lean",
+                          help="rules arm: 'lean' (default rules), 'guided' (full process rules; 'harness' is "
+                               "its earlier name) or 'none' (no AgentSmith rules), for a head-to-head")
     mode = evaluate.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="resolve the run without calling a model (default)")
     mode.add_argument("--live", action="store_true", help="call native clients; explicit positive budgets required")
     evaluate.add_argument("--claude-max-usd", type=float, default=0.0, help="run-wide Claude USD ceiling")
     evaluate.add_argument("--codex-max-tokens", type=int, default=0, help="run-wide Codex reported-token ceiling")
     evaluate.add_argument("--output", help="normalized record directory (raw logs always stay under ~/.agentsmith)")
-    evaluate.add_argument("--compare", nargs=2, metavar=("HARNESS_DIR", "NONE_DIR"),
-                          help="pair a harness-arm and a no-rules-arm record folder and report the verdict")
+    evaluate.add_argument("--compare", nargs=2, metavar=("FIRST_DIR", "SECOND_DIR"),
+                          help="pair two arms' record folders (one arm per folder) and judge the first "
+                               "against the second")
     evaluate.add_argument("--timeout-seconds", type=int, default=600, help=argparse.SUPPRESS)
     return root
 

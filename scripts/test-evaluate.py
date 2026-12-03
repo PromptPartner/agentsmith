@@ -268,7 +268,7 @@ class EvaluateTests(unittest.TestCase):
         for path in records:
             record = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(record["schema_version"], 3)
-            self.assertEqual(record["instructions"], "harness")
+            self.assertEqual(record["instructions"], "lean")
             # Cost sits next to quality: the fake Claude bills USD, the fake Codex reports tokens.
             total = record["outcome"]["usage_total"]
             expected = (0.25, 0) if record["client"] == "claude" else (0.0, 10)
@@ -500,19 +500,27 @@ class EvaluateTests(unittest.TestCase):
         from evaluate import setup_repository
 
         with mock.patch.dict(os.environ, {"HOME": self.env["HOME"], "USERPROFILE": self.env["HOME"]}):
-            for arm in ("harness", "none"):
+            for arm in ("lean", "guided", "harness", "none"):
                 repo = self.root / f"arm {arm}"
                 setup_repository(repo, "claude", "instruction-sentinel", f"AS_{arm}", CORE, instructions=arm)
+                rules = (repo / "AGENTS.md").read_text(encoding="utf-8")
                 for name in ("AGENTS.md", "CLAUDE.md"):
                     text = (repo / name).read_text(encoding="utf-8")
                     self.assertIn(f"EVALUATION_INSTRUCTION_SENTINEL=AS_{arm}", text)
-                    self.assertEqual("BEGIN AGENTSMITH" in text, arm == "harness", (arm, name))
+                    self.assertEqual("BEGIN AGENTSMITH" in text, arm != "none", (arm, name))
+                # The tiers differ in the process rules: guided ("harness" is its earlier name)
+                # carries the STOP table, lean does not.
+                self.assertEqual("Anti-Rationalization" in rules, arm in ("guided", "harness"), arm)
+                if arm != "none":
+                    self.assertIn(f"tier={'guided' if arm in ('guided', 'harness') else 'lean'}.", rules)
         with self.assertRaises(ValueError):
             setup_repository(self.root / "bad arm", "codex", "instruction-sentinel", "AS_x", CORE, instructions="other")
 
     def test_dry_run_names_the_instruction_arm(self) -> None:
         default = self.cli("--agent", "codex", "--dry-run")
-        self.assertIn("instructions=harness", default.stdout)
+        self.assertIn("instructions=lean", default.stdout)
+        legacy = self.cli("--agent", "codex", "--dry-run", "--instructions", "harness")
+        self.assertIn("instructions=guided", legacy.stdout)
         bare = self.cli("--agent", "codex", "--dry-run", "--instructions", "none")
         self.assertEqual(bare.returncode, 0, bare.stdout + bare.stderr)
         self.assertIn("instructions=none", bare.stdout)
@@ -534,7 +542,7 @@ class EvaluateTests(unittest.TestCase):
         schema = json.loads((ROOT / "compatibility" / "evaluations" / "schema.json").read_text(encoding="utf-8"))
         # Bundled v2 records stay valid; new records are v3 and name their arm and total usage.
         self.assertEqual(schema["properties"]["schema_version"]["enum"], [2, 3])
-        self.assertEqual(schema["properties"]["instructions"]["enum"], ["harness", "none"])
+        self.assertEqual(schema["properties"]["instructions"]["enum"], ["harness", "lean", "guided", "none"])
         self.assertEqual(
             set(schema["properties"]["outcome"]["properties"]["usage_total"]["required"]),
             {"cost_usd", "tokens", "duration_s"},
@@ -882,14 +890,14 @@ class HeadToHeadComparisonTests(unittest.TestCase):
         write_record(self.harness, "harness", "claude", "s1", [True] * 6)
         write_record(self.none, "none", "claude", "s1", [False] * 6)
         result = self.compare()["clients"]["claude"]
-        self.assertEqual((result["harness_only"], result["none_only"], result["ties"]), (6, 0, 0))
+        self.assertEqual((result["first_only"], result["second_only"], result["ties"]), (6, 0, 0))
         self.assertEqual(result["verdict"], "ahead")
 
     def test_five_decisive_pairs_are_not_enough_whatever_their_direction(self) -> None:
         write_record(self.harness, "harness", "codex", "s1", [True] * 5 + [True] * 3)
         write_record(self.none, "none", "codex", "s1", [False] * 5 + [True] * 3)
         result = self.compare()["clients"]["codex"]
-        self.assertEqual((result["harness_only"], result["ties"]), (5, 3))
+        self.assertEqual((result["first_only"], result["ties"]), (5, 3))
         self.assertEqual(result["verdict"], "not shown")
 
     def test_a_harness_that_loses_is_reported_behind(self) -> None:
@@ -908,7 +916,7 @@ class HeadToHeadComparisonTests(unittest.TestCase):
         write_record(self.harness, "harness", "claude", "s1", [True] * 7, exit_statuses=[0] * 6 + [1])
         write_record(self.none, "none", "claude", "s1", [False] * 7)
         result = self.compare()["clients"]["claude"]
-        self.assertEqual((result["pairs"], result["excluded"], result["harness_only"]), (6, 1, 6))
+        self.assertEqual((result["pairs"], result["excluded"], result["first_only"]), (6, 1, 6))
 
     def test_pairs_span_scenarios_and_cost_is_summed_per_arm(self) -> None:
         write_record(self.harness, "harness", "claude", "s1", [True] * 3, cost=0.3)
@@ -916,10 +924,10 @@ class HeadToHeadComparisonTests(unittest.TestCase):
         write_record(self.none, "none", "claude", "s1", [False] * 3, cost=0.2)
         write_record(self.none, "none", "claude", "s2", [False] * 3, cost=0.2)
         result = self.compare()["clients"]["claude"]
-        self.assertEqual((result["pairs"], result["harness_only"], result["verdict"]), (6, 6, "ahead"))
-        self.assertAlmostEqual(result["harness_cost_usd"], 1.8)
-        self.assertAlmostEqual(result["none_cost_usd"], 1.2)
-        self.assertEqual(result["scenarios"]["s1"], {"harness_passed": 3, "none_passed": 0, "pairs": 3})
+        self.assertEqual((result["pairs"], result["first_only"], result["verdict"]), (6, 6, "ahead"))
+        self.assertAlmostEqual(result["first_cost_usd"], 1.8)
+        self.assertAlmostEqual(result["second_cost_usd"], 1.2)
+        self.assertEqual(result["scenarios"]["s1"], {"first_passed": 3, "second_passed": 0, "pairs": 3})
 
     def test_records_that_do_not_form_a_fair_pair_are_refused(self) -> None:
         from evaluate import compare_arms

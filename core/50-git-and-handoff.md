@@ -1,4 +1,19 @@
 <!-- CORE · version control + session handoff · universal -->
+<!-- lean -->
+## Git and outward actions
+
+- **Commit or push only when asked.** Work on a branch; the main branch changes through review.
+- **Commit under the identity that owns the repository** — read it from the remote, never from
+  habit. If the local `user.name`/`user.email` differ, stop and ask.
+- **No destructive Git without a yes:** no `reset --hard`, `clean -fdx`, force-push to a shared
+  branch or history rewrite. To move a branch back, use `git reset --keep`.
+- **Outward-facing or hard-to-reverse actions need a confirmation** unless you are durably
+  authorized: publishing, sending to real recipients, deleting shared data, touching production.
+  Approval in one context does not carry over to the next.
+- **Report outcomes faithfully:** a failed check with its output, a skipped step as "deferred:
+  reason".
+<!-- /lean -->
+<!-- guided -->
 ## Version Control & Finalizing Work
 
 These apply whenever the work lives in git (code, docs, config, data pipelines). For non-git
@@ -36,3 +51,4 @@ down — the operator says "wrap up," context is filling, or a phase closed — 
 **without being asked**: safe state first (commit or stash), then the durable note, then a
 paste-ready kickoff block. The protocol lives in the **`handoff` skill**: run `/handoff`, or
 `agentsmith handoff [name]` to scaffold the note with the Git facts filled in.
+<!-- /guided -->
