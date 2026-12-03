@@ -1,5 +1,9 @@
 # Parallel work graphs
 
+> **Status (December 2026): frozen.** Work graphs keep working and stay tested, but get no new features until a
+> measurement shows they pay off for current models. See
+> [`33-rule-tiers.md`](33-rule-tiers.md) for what AgentSmith keeps and why.
+
 A work graph coordinates several **accepted finite coding runs in one Git repository**. It is a
 local scheduler, not a second coding agent or a permission to publish. Use it when independent
 tickets can run together and a later ticket must inherit accepted predecessor code.

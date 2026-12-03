@@ -1,5 +1,9 @@
 # Review lenses
 
+> **Status (December 2026): frozen.** Review lenses keep working and stay tested, but get no new features until a
+> measurement shows they pay off for current models. See
+> [`33-rule-tiers.md`](33-rule-tiers.md) for what AgentSmith keeps and why.
+
 A review lens is a specialist review that runs only when a change touches its area: security,
 data, installer, user interface. Lenses are **report-only**. They cannot block, approve or change
 anything; they write findings, and the operator decides. A lens is not a client-specific agent:

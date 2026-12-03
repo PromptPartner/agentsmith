@@ -9925,7 +9925,7 @@ def parser() -> argparse.ArgumentParser:
     )
     integration.add_argument("--checkpoint", required=True)
     integration.add_argument("--debug", action="store_true", help="print only redacted structural diagnostics")
-    graph = sub.add_parser("graph", description="inspect a committed local work graph")
+    graph = sub.add_parser("graph", description="inspect a committed local work graph (frozen since December 2026: maintained, no new features; see docs/24)")
     graph_sub = graph.add_subparsers(dest="graph_command", required=True)
     for graph_action in ("validate", "status", "start", "stop", "resume", "integrate", "cleanup"):
         item = graph_sub.add_parser(graph_action)
@@ -9999,7 +9999,7 @@ def parser() -> argparse.ArgumentParser:
         claim_parser.add_argument("--target", default=argparse.SUPPRESS, help="Git repository (default: current directory)")
         if name == "claim":
             claim_parser.add_argument("--repo", default=argparse.SUPPRESS, help="OWNER/NAME to check the issue on")
-    lens = sub.add_parser("lens", description="report-only review lenses: plan, brief, record, report")
+    lens = sub.add_parser("lens", description="report-only review lenses: plan, brief, record, report (frozen since December 2026: maintained, no new features; see docs/32)")
     lens_sub = lens.add_subparsers(dest="lens_command", required=True)
     lens_plan = lens_sub.add_parser("plan", description="List the lenses a change triggers, from .harness/lenses.json "
                                     "at --base, and the review depth from the tier and the checker class.")
