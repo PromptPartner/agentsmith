@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "$(dirname "$0")/_fixture_git.sh"  # first: keeps every Git fixture out of an inherited repository
 # test-git-hooks.sh — non-regression suite for scripts/install-git-hooks.sh.
 #
 # The guard scripts the generated hooks call (scripts/secret-scan.sh, hooks/git/*.sh,
@@ -15,8 +16,6 @@ set -uo pipefail   # deliberately NOT -e: run every test, then report
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALLER="$SCRIPT_DIR/install-git-hooks.sh"
-# A test run from inside a Git hook inherits that hook's repository; never let it leak in here.
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
 
 pass=0; fail=0
 ok()  { printf '  \033[32m✓\033[0m %s\n' "$1"; pass=$((pass+1)); }
