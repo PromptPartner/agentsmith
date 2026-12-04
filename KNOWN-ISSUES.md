@@ -106,6 +106,9 @@ been authorized, so the entries are kept here.
   or measure its time from the child's start, not the graph's.
   Seen again on 2026-12-03: `test_parallel_roots_and_dependent_checkpoint` timed out on Windows CI in
   #102's push run and passed on rerun; the pull-request run of the same commit passed.
+  Seen again on 2026-12-04, master run `47352356406` after the README-only merge `4d8096d`: the
+  same test's `graph start` timed out after 180 s on Windows, and removing the fixture folder then
+  failed with `WinError 32` because the graph's processes still held it. The pull-request run passed.
 - [x] 2026-11-25 — Found by demo lap 4's second rework: the checker's red-test rule could not be
   met for a name the spec adds. At the base, a test of the new `from_env` can only fail because the
   name is missing, which the checker rejected as an earlier gate, and a stub was ruled out too. The
