@@ -104,8 +104,12 @@ def fixture_policy(recorder, layout, workspace, protected, common, schema, excha
     for client in ('codex', 'claude'):
         for role in ('maker', 'checker'):
             readonly = role == 'checker'
-            policy = (launcher.codex_permissions if client == 'codex' else launcher.claude_sandbox_settings)(
-                workspace, [common,gitdir], read_only=readonly, protected_write_paths=protected)
+            if client == 'codex':
+                policy = launcher.codex_permissions(workspace, [common,gitdir], read_only=readonly,
+                                                    protected_write_paths=protected)
+            else:  # the policy autonomous-run roles receive, Bash allow rule included
+                policy = launcher.claude_sandbox_settings(workspace, [common,gitdir], read_only=readonly,
+                                                          protected_write_paths=protected, allow_bash=True)
             settings = exchange/'settings.json'
             settings.write_text(json.dumps(policy))
             argv = launcher.build_native_command(client, 'offline construction only', workspace, schema,

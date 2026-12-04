@@ -1861,6 +1861,9 @@ def prepare(args: argparse.Namespace) -> int:
     write_json(output, manifest)
     print(f"prepared {output.relative_to(repo) if output.is_relative_to(repo) else output}")
     print("review the scope, verifier, models and budgets, then commit the manifest before start")
+    notice = claude_bash_notice(manifest)
+    if notice:
+        print(notice, file=sys.stderr, flush=True)
     return 0
 
 
@@ -3188,6 +3191,7 @@ def launch_role_output(state: dict[str, Any], manifest: dict[str, Any], role: st
             claude_sandbox_settings(
                 worktree, maker_write_dirs, read_only=role == "checker",
                 protected_write_paths=protected, hidden_read_paths=hidden_read_paths(manifest),
+                allow_bash=True,  # announced before the run starts (claude_bash_notice)
             ),
         )
         # Claude Code enforces the remaining allowance inside the role (`--max-budget-usd`).
@@ -3994,11 +3998,27 @@ def run_controller(state: dict[str, Any], manifest: dict[str, Any]) -> int:
         _stop_signal_received = False
 
 
+def claude_bash_notice(manifest: dict[str, Any]) -> str | None:
+    """The warning the operator sees before Claude roles may run any shell command."""
+    roles = manifest.get("roles") if isinstance(manifest.get("roles"), dict) else {}
+    claude = sorted(name for name, config in roles.items()
+                    if isinstance(config, dict) and config.get("runtime") == "claude")
+    if not claude:
+        return None
+    return (f"warning: the Claude {' and '.join(claude)} in this run may run any shell command, including "
+            "pipes, loops and variables. Each command still runs in the sandbox: no network, no writes "
+            "outside the role's allowed folders, and no command may run outside the sandbox. Codex roles "
+            "are unchanged.")
+
+
 def start(args: argparse.Namespace) -> int:
     repo = repo_root(Path.cwd())
     assert_autonomy_not_paused(repo, action="start", run_id=Path(args.manifest).stem)
     manifest_path = Path(args.manifest).resolve()
     manifest = load_json(manifest_path)
+    notice = claude_bash_notice(manifest)
+    if notice:
+        print(notice, file=sys.stderr, flush=True)
     if not args.graph:
         # A graph child belongs to a graph the operator already started as one unit; the budget gates
         # the graph's own manifests at prepare, not each child as the graph dispatches it.

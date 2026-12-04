@@ -4928,7 +4928,32 @@ def cmd_install(args: argparse.Namespace) -> int:
         install_hooks(target, agents, args)
         record_installation_manifest(target, agents, profiles, args, recovery, installed_skill_directories)
         ok(f"installed for {', '.join(written_agents) or 'no selected agent'}; canonical project instructions: AGENTS.md")
+        if not args.global_mode and not args.dry_run:
+            announce_unwired_verification(target)
         return 0
+
+
+def announce_unwired_verification(target: Path) -> None:
+    """Name the setup gap a fresh verify.conf leaves, and what discovery proposes; apply nothing."""
+    conf = target / ".harness" / "verify.conf"
+    if not conf.is_file() or conf.is_symlink():
+        return
+    phases = parse_verify_conf(conf)
+    if not phases or not all(verification_is_placeholder(label, command) for label, command in phases):
+        return
+    sys.stdout.flush()  # keep the warning after the install lines when output is piped
+    warn("verification is not configured yet: .harness/verify.conf holds only the `unwired` placeholder, "
+         "so `agentsmith verify` reports a setup gap until you wire your checks")
+    try:
+        proposals = build_verification_plan(target)["proposed_phases"]
+    except CliError:
+        proposals = []
+    if proposals:
+        say("Discovery proposes (read-only; nothing was run or applied):")
+        for phase in proposals:
+            print(f"    {phase['label']} :: {phase['command']}")
+    say("Review and wire: agentsmith verify discover --target . --save .harness/verification-plan.json, "
+        "then agentsmith verify apply --target . --plan .harness/verification-plan.json")
 
 
 def cmd_agents_list(args: argparse.Namespace) -> int:
@@ -7060,6 +7085,14 @@ def verification_is_placeholder(label: str, command: str) -> bool:
     return label == "unwired" and command in VERIFICATION_PLACEHOLDERS
 
 
+VERIFICATION_SETUP_GAP = """[not configured] .harness/verify.conf holds only the generated `unwired` placeholder, so no project check ran.
+This is a setup gap, not a failing check, and it never counts as verified.
+Report it as "verification is not configured"; wiring the checks is the operator's call.
+To wire them: agentsmith verify discover --target . --save .harness/verification-plan.json
+Then review and apply: agentsmith verify apply --target . --plan .harness/verification-plan.json
+Or replace the `unwired` line with one real check, for example: test :: pytest -q"""
+
+
 def verification_relative_path(value: str, context: str, *, allow_dot: bool = False) -> Path:
     if not isinstance(value, str) or not value or "\0" in value:
         raise CliError(f"Verification plan {context} must be a non-empty relative path")
@@ -8379,6 +8412,11 @@ def cmd_verify(args: argparse.Namespace) -> int:
         return 0
     if not phases:
         raise CliError(f"{empty}; a run that executes no phase proves nothing, so it cannot pass")
+    if all(verification_is_placeholder(label, command) for label, command in phases):
+        # A fresh install's config: no project check exists yet. Running the placeholder would read
+        # as one failing check, and agents reported it that way (2026-12-03 head-to-head).
+        print(VERIFICATION_SETUP_GAP, file=sys.stderr)
+        return 2
     lock = acquire_verify_lock(root, wait=getattr(args, "wait", False))
     try:
         return execute_verification(args, root, conf, phases, tree_class)

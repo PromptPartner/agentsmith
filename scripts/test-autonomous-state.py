@@ -1236,6 +1236,91 @@ class AutonomousStateTests(unittest.TestCase):
                 self.assertFalse(settings['enableAllProjectMcpServers'])
                 self.assertFalse(settings['sandbox']['allowUnsandboxedCommands'])
 
+    def test_claude_roles_may_run_bash_and_the_sandbox_still_holds(self) -> None:
+        # Under dontAsk, Claude Code denied compound Bash commands (pipes, loops, variables) in 29 of
+        # 60 head-to-head trials. Roles get a Bash allow rule; the sandbox stays fail-closed.
+        for read_only in (False, True):
+            with self.subTest(read_only=read_only):
+                settings = CONTROLLER.claude_sandbox_settings(ROOT, [ROOT], read_only=read_only, allow_bash=True)
+                self.assertIn('Bash', settings['permissions']['allow'])
+                sandbox = settings['sandbox']
+                self.assertTrue(sandbox['enabled'])
+                self.assertTrue(sandbox['failIfUnavailable'])
+                self.assertFalse(sandbox['allowUnsandboxedCommands'])
+                self.assertEqual(sandbox['network'], {'allowedDomains': [], 'deniedDomains': ['*']})
+                self.assertIn(str(Path.home()), sandbox['filesystem']['denyRead'])
+                if read_only:
+                    self.assertIn(str(ROOT), sandbox['filesystem']['denyWrite'])
+                    self.assertIn('Edit', settings['permissions']['deny'])
+        measured = CONTROLLER.claude_sandbox_settings(ROOT, [ROOT])
+        self.assertNotIn('Bash', measured['permissions']['allow'], 'evaluation keeps its measured settings')
+
+    def test_launched_claude_roles_get_the_bash_rule(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            repo, workspace = root/'repo', root/'role'
+            subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+            subprocess.run(['git', '-C', str(repo), '-c', 'user.name=F', '-c', 'user.email=f@example.com',
+                            'commit', '-q', '--allow-empty', '-m', 'base'], check=True)
+            subprocess.run(['git', '-C', str(repo), 'worktree', 'add', '-q', '--detach', str(workspace)], check=True)
+            state = {'repo': str(repo), 'worktree': str(workspace),
+                     'state_path': str(repo/'.git/agentsmith-runs/probe/state.json'),
+                     'manifest_path': str(repo/'manifest.json'), 'spec_path': 'spec.md',
+                     'attempt': 1, 'deadline_epoch': time.time()+30}
+            manifest = {'roles': {'checker': {'runtime': 'claude', 'model': 'fixture', 'effort': 'high'}},
+                        'limits': {'claude_max_usd': 1}}
+            class Observed(Exception):
+                pass
+            with mock.patch.object(CONTROLLER, 'build_native_command', side_effect=Observed):
+                with self.assertRaises(Observed):
+                    CONTROLLER.launch_role(state, manifest, 'checker', 'check')
+            written = json.loads((repo/'.git/agentsmith-runs/probe/claude-sandbox.json').read_text(encoding='utf-8'))
+            self.assertIn('Bash', written['permissions']['allow'])
+            self.assertFalse(written['sandbox']['allowUnsandboxedCommands'])
+
+    def test_start_and_prepare_warn_before_claude_roles_may_run_bash(self) -> None:
+        claude = {'roles': {'maker': {'runtime': 'codex'}, 'checker': {'runtime': 'claude'}}}
+        notice = CONTROLLER.claude_bash_notice(claude)
+        self.assertIn('Claude checker', notice)
+        self.assertIn('any shell command', notice)
+        self.assertIn('sandbox', notice)
+        self.assertIsNone(CONTROLLER.claude_bash_notice({'roles': {'maker': {'runtime': 'codex'},
+                                                                   'checker': {'runtime': 'codex'}}}))
+        with tempfile.TemporaryDirectory(prefix='agentsmith bash notice ') as temporary:
+            repo = Path(temporary).resolve()
+            subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+            manifest_path = repo / 'run.json'
+            manifest_path.write_text(json.dumps(claude), encoding='utf-8')
+            args = CONTROLLER.parser().parse_args(['start', str(manifest_path)])
+            stderr = io.StringIO()
+            with mock.patch.object(CONTROLLER.Path, 'cwd', return_value=repo), \
+                    mock.patch.object(CONTROLLER, 'assert_attention_budget',
+                                      side_effect=CONTROLLER.RunError('stopped after the notice')), \
+                    contextlib.redirect_stderr(stderr):
+                with self.assertRaisesRegex(CONTROLLER.RunError, 'stopped after the notice'):
+                    CONTROLLER.start(args)
+            self.assertIn('Claude checker', stderr.getvalue(), 'the notice comes before any run starts')
+
+    def test_prepare_shows_the_bash_notice_for_a_claude_role(self) -> None:
+        with tempfile.TemporaryDirectory(prefix='agentsmith prepare notice ') as temporary:
+            repo = Path(temporary).resolve()
+            subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+            template = json.loads((ROOT / 'templates/autonomous-run.json').read_text(encoding='utf-8'))
+            self.assertEqual(template['roles']['checker']['runtime'], 'claude', 'the template default')
+            path = repo / 'template.json'
+            path.write_text(json.dumps(template), encoding='utf-8')
+            for checker, expected in (('claude', True), ('codex', False)):
+                with self.subTest(checker=checker):
+                    args = CONTROLLER.parser().parse_args([
+                        'prepare', '--run-id', f'run-{checker}', '--spec', 'docs/specs/task.md',
+                        '--ticket', 'TASK-1', '--template', str(path), '--checker', checker,
+                        '--maker-model', 'maker-x', '--checker-model', 'checker-y'])
+                    stderr = io.StringIO()
+                    with mock.patch.object(CONTROLLER.Path, 'cwd', return_value=repo), \
+                            contextlib.redirect_stderr(stderr):
+                        self.assertEqual(CONTROLLER.prepare(args), 0)
+                    self.assertEqual('any shell command' in stderr.getvalue(), expected, stderr.getvalue())
+
     def test_claude_checker_denies_bash_writes_to_checkout(self) -> None:
         settings = CONTROLLER.claude_sandbox_settings(ROOT, read_only=True)
         self.assertIn(str(ROOT), settings['sandbox']['filesystem'].get('denyWrite', []))

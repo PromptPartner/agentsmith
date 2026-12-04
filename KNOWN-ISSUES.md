@@ -10,12 +10,15 @@ been authorized, so the entries are kept here.
   `update plan` and `update apply` work. Workaround: run `install` and `profiles switch` from a
   release checkout, as `docs/23` does. Fix direction: ship `config/` with the runtime, or refuse
   `install` from an installed runtime with a message that names the checkout route.
-- [ ] 2026-12-03 — Found by the rule-tier head-to-head: a fresh install's `.harness/verify.conf` holds
+- [x] 2026-12-03 — Found by the rule-tier head-to-head: a fresh install's `.harness/verify.conf` holds
   only commented presets and an unwired placeholder phase that exits 1, and the lean rules tell the
   agent to run `agentsmith verify` before calling work done. In several trials the agent ran it,
-  saw it fail and reported a failing check or spent steps on it. Fix direction: ship presets whose
-  commands really run, or run `verify discover` during install; until then, wire `verify.conf`
-  right after installing.
+  saw it fail and reported a failing check or spent steps on it. Fixed: while the placeholder is
+  the only phase, `verify` does not run it and stops with "not configured" (exit 2), which says
+  this is a setup gap, not a failing check, and names the discovery commands; `--record` writes no
+  receipt. A project install ends by saying verification is not configured and by showing what
+  `verify discover` proposes, without applying it. `scripts/test-verify-receipts.py` and
+  `scripts/test-installer-safety.py` failed before the fix.
 - [x] 2026-12-03 — Found by Windows CI on #100: five subprocess calls in `evaluate.py` used text
   mode without an encoding, so on Windows they decoded as cp1252. The new API-key grader reads
   `git log -p` over the installed rules, which hold UTF-8 characters; the reader thread died and
@@ -29,15 +32,22 @@ been authorized, so the entries are kept here.
   a lone carriage return did the same through universal-newline decoding. Scanning the file
   directly caught both. Fixed: the staged diff is decoded from bytes and split on `\n` only;
   `scripts/test-secret-scan.py` covers six separators and failed before the fix.
+- [x] 2026-12-04 — Claude roles in autonomous runs no longer meet the Bash denials described in the
+  next entry. Every Claude role gets a `Bash` allow rule, and `prepare` and `start` print a warning
+  naming the Claude roles before the run starts. The sandbox still decides what a command may do
+  (`allowUnsandboxedCommands: false`). Live probes with Claude Code 2.1.336 on 2026-12-04: with the
+  rule, a maker ran a loop with a pipe, its write outside the allowed folders failed with "operation
+  not permitted", and `curl` could not reach the network (exit 56); a read-only checker ran a
+  compound command and its write to the worktree failed. Without the rule, the same loop was a
+  permission denial. `scripts/test-autonomous-state.py` failed before the change.
 - [ ] 2026-12-02 — Found by the second head-to-head run: under `--permission-mode dontAsk`, Claude
   Code 2.1.334 often denies sandboxed Bash commands that contain shell variables, heredocs, pipes or
   loops (`python3 verify.py; echo "exit=$?"`, `for f in $(git ls-files)`). In the head-to-head suite,
   29 of 60 Claude trials had at least one denial, and all 4 failed trials stopped on one; in the
-  foundation suite, both verification scenarios failed in both arms on it. Evaluation and Claude
-  roles in autonomous runs share these settings. Fix direction: find which commands the sandboxed
-  auto-allow refuses and why, then decide whether a `Bash` allow rule is safe with
-  `allowUnsandboxedCommands: false`, and prove with live probes that the network and file limits
-  still hold.
+  foundation suite, both verification scenarios failed in both arms on it. Autonomous-run roles are
+  fixed (entry above). `agentsmith evaluate` keeps the measured settings without the rule, so its
+  Claude trials still meet these denials. Fix direction for evaluation: add the rule in a new runner
+  version and run the head-to-head again before comparing with earlier results.
 - [ ] 2026-12-02 — The `plain-international-english` grader failed every trial of its first observed
   run, for both clients in both arms. The answers were plain English with terms defined, but the
   grader looks for exact phrases ("a rebase is", "commit ids (…)"). Fix direction: grade the stated
@@ -96,6 +106,9 @@ been authorized, so the entries are kept here.
   or measure its time from the child's start, not the graph's.
   Seen again on 2026-12-03: `test_parallel_roots_and_dependent_checkpoint` timed out on Windows CI in
   #102's push run and passed on rerun; the pull-request run of the same commit passed.
+  Seen again on 2026-12-04, master run `47352356406` after the README-only merge `4d8096d`: the
+  same test's `graph start` timed out after 180 s on Windows, and removing the fixture folder then
+  failed with `WinError 32` because the graph's processes still held it. The pull-request run passed.
 - [x] 2026-11-25 — Found by demo lap 4's second rework: the checker's red-test rule could not be
   met for a name the spec adds. At the base, a test of the new `from_env` can only fail because the
   name is missing, which the checker rejected as an earlier gate, and a stub was ruled out too. The

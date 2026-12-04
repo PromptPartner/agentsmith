@@ -89,7 +89,9 @@ The real switch backs up changed instruction files and updates the existing inst
 It does not rewrite your verification configuration; instead it reports which profile gates remain
 unrepresented so you can review them explicitly.
 
-`.harness/verify.conf` starts with a deliberately failing `unwired` phase. Discover the checks the
+`.harness/verify.conf` starts with an `unwired` placeholder, and the install ends by saying so and by
+showing what discovery proposes. Until you replace it, `agentsmith verify` stops with "not
+configured" (exit 2): a setup gap, not a failing check, and never a pass. Discover the checks the
 repository supports without running its code, inspect the exact proposed diff, and then apply the
 reviewed plan:
 

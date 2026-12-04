@@ -545,7 +545,14 @@ fails closed.
 Claude role settings explicitly set `disableAllHooks: true`, exclude user/project setting sources,
 and supply an empty strict MCP configuration. A Claude role that may write gets an `Edit` allow rule
 for each of its write roots, because `--permission-mode dontAsk` denies any tool without one; deny
-rules for protected and hidden paths still take precedence. Excluding the project source also means a Claude role
+rules for protected and hidden paths still take precedence. Every Claude role also gets a `Bash`
+allow rule: without it, Claude Code denies many compound commands (pipes, loops, variables,
+heredocs) under `dontAsk`, even inside the sandbox. Each command still runs in the sandbox, which
+refuses network access and writes outside the role's allowed folders, and no command may run
+outside it (`allowUnsandboxedCommands: false`). `prepare` and `start` print a warning that names
+the Claude roles before the run starts. Live probes with Claude Code 2.1.336 (2026-12-04) confirmed
+both limits for a maker and a checker. `agentsmith evaluate` keeps its measured settings without
+the rule. Excluding the project source also means a Claude role
 does not load the project's CLAUDE.md, while a Codex role reads the project's AGENTS.md; the role
 prompts carry the run's contract either way (open item in `KNOWN-ISSUES.md`). The [Claude hook reference](https://code.claude.com/docs/en/hooks)
 documents the session override. Managed host policy remains part of the trusted native-client boundary;
