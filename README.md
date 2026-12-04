@@ -17,6 +17,11 @@
 > **State: December 2026.** Tuned for **Claude Opus 5.5** in Claude Code and **GPT-6.2** in Codex.
 > The default **lean** rules hold only what a frontier model cannot know or must not decide alone;
 > your project's checks enforce the rest. [What changed and why](docs/33-rule-tiers.md).
+>
+> **Why:** current frontier models already work the way most process rules asked. In a test fixed
+> before the run, the lean rules were not behind the full rules (Claude 29/30 against 30/30, Codex
+> 30/30 against 30/30) and cost 19% and 7% less. Older or smaller models keep the full rules with
+> `--tier guided`. [Results](compatibility/evaluations/head-to-head/2026-12-03-tiers-results.md).
 
 Your agent can do the work. AgentSmith makes it prove the result. It runs your project's own
 checks, records a receipt for each result, and in unattended runs keeps a separate checker between
