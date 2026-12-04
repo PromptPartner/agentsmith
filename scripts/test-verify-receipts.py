@@ -616,6 +616,67 @@ class EmptyVerificationTests(unittest.TestCase):
 
 
 
+class SetupGapTests(unittest.TestCase):
+    """A fresh install's verify.conf holds only the generated `unwired` placeholder. Verify must not
+    pass it, and must not report it as a failing project check either: in the 2026-12-03 rule-tier
+    head-to-head, agents ran it, saw "exit 1" and reported a failing check or spent steps on it."""
+
+    PLACEHOLDER = 'unwired :: echo "wire real verification phases in .harness/verify.conf" && exit 1\n'
+    LEGACY = "unwired :: python3 -c \"raise SystemExit('configure .harness/verify.conf')\"\n"
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(prefix="agentsmith setup gap ")
+        self.root = Path(self.temporary.name)
+        (self.root / ".harness").mkdir()
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def configure(self, text: str) -> None:
+        (self.root / ".harness" / "verify.conf").write_text(text, encoding="utf-8")
+
+    def verify(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(CORE), "verify", "--target", str(self.root), *arguments],
+            cwd=self.root, text=True, encoding="utf-8", errors="replace", capture_output=True, check=False,
+        )
+
+    def test_untouched_placeholder_is_a_setup_gap_not_a_failed_check(self) -> None:
+        self.configure("# Generated for profile(s): software-dev\n# test  :: npm test\n" + self.PLACEHOLDER)
+        result = self.verify()
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 2, output)
+        self.assertIn("not configured", output.casefold())
+        self.assertIn("not a failing check", output.casefold())
+        self.assertIn("verify discover", output)
+        self.assertNotIn("[1/1]", output, "the placeholder command itself must not run")
+
+    def test_the_earlier_placeholder_is_a_setup_gap_too(self) -> None:
+        self.configure(self.LEGACY)
+        result = self.verify()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("not configured", (result.stdout + result.stderr).casefold())
+
+    def test_a_setup_gap_writes_no_receipt(self) -> None:
+        self.configure(self.PLACEHOLDER)
+        receipt = self.root / "receipt"
+        result = self.verify("--record", str(receipt), "--tree-class", "disposable-fixture")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertFalse(receipt.exists())
+
+    def test_listing_the_placeholder_still_works(self) -> None:
+        self.configure(self.PLACEHOLDER)
+        result = self.verify("--list")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("unwired ::", result.stdout)
+
+    def test_a_placeholder_left_next_to_real_phases_still_runs_and_fails(self) -> None:
+        self.configure(f"tests :: {shell_command(sys.executable, '-c', 'pass')}\n" + self.PLACEHOLDER)
+        result = self.verify()
+        self.assertNotIn(result.returncode, (0, 2), result.stdout + result.stderr)
+        self.assertIn("[2/2] unwired", result.stdout)
+
+
 FIXTURE_PHASE = """import os, pathlib, subprocess, sys, tempfile
 # What a test fixture does: make a throwaway repository and commit to it.
 leaked = sorted(name for name in os.environ if name in {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"})

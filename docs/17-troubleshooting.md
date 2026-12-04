@@ -68,8 +68,8 @@ is exactly what the attempt cap (three, then escalate) is for — if it's not ca
 isn't persisting in the state file ([`06-your-first-loop.md`](06-your-first-loop.md)).
 
 **"It said 'done' but the work wasn't actually verified."** Almost always a stub `verify.conf`. A
-fresh install ships a deliberately failing `unwired` phase, so `agentsmith verify` stays red until
-you wire real checks. Save a discovery plan with
+fresh install ships an `unwired` placeholder, so `agentsmith verify` stops with "not configured"
+(exit 2) until you wire real checks. That is a setup gap, not a failing check. Save a discovery plan with
 `agentsmith verify discover --target . --save PLAN`, inspect it with
 `agentsmith verify apply --plan PLAN --target . --dry-run`, and explicitly
 apply the reviewed plan. If discovery cannot recommend the right command, replace `unwired`

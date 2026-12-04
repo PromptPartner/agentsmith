@@ -377,6 +377,46 @@ class ContainmentTests(InstallerFixture):
         self.assertTrue((dotfiles / "CLAUDE.md").is_file())
 
 
+class VerificationSetupTests(InstallerFixture):
+    """A fresh project install ends by saying that verification is not wired yet, with what
+    discovery proposes; it applies nothing (the 2026-12-03 head-to-head found agents reading the
+    unwired placeholder as a failing check)."""
+
+    def python_project(self) -> Path:
+        project = self.root / "project"
+        (project / "tests").mkdir(parents=True)
+        (project / "pyproject.toml").write_text('[project]\nname = "fixture"\n', encoding="utf-8")
+        (project / "tests" / "test_fixture.py").write_text(
+            "import unittest\n\n\nclass Fixture(unittest.TestCase):\n    def test_one(self):\n        pass\n",
+            encoding="utf-8")
+        return project
+
+    def install(self, project: Path) -> subprocess.CompletedProcess[str]:
+        return self.run_core("install", "--agent", "codex", "--profile", "software-dev", "--assemble-only",
+                             "--target", str(project))
+
+    def test_fresh_install_names_the_setup_gap_and_the_proposal_without_applying_it(self) -> None:
+        project = self.python_project()
+        result = self.install(project)
+        self.assert_ok(result)
+        output = result.stdout + result.stderr
+        self.assertIn("verification is not configured", output)
+        self.assertIn("tests :: python3 -m unittest discover -s tests", output)
+        self.assertIn("verify discover", output)
+        conf = (project / ".harness" / "verify.conf").read_text(encoding="utf-8")
+        self.assertIn("unwired ::", conf, "install proposes; the operator applies")
+        self.assertNotIn("\ntests ::", conf)
+
+    def test_a_wired_project_gets_no_setup_notice(self) -> None:
+        project = self.python_project()
+        (project / ".harness").mkdir()
+        (project / ".harness" / "verify.conf").write_text(
+            "tests :: python3 -m unittest discover -s tests\n", encoding="utf-8")
+        result = self.install(project)
+        self.assert_ok(result)
+        self.assertNotIn("not configured", result.stdout + result.stderr)
+
+
 class RulebookTests(InstallerFixture):
     """A project carries one managed rulebook: AGENTS.md. Claude's CLAUDE.md imports it."""
 

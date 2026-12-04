@@ -86,8 +86,10 @@ memory of the action that once made it true.
 
 `agentsmith verify` reads `.harness/verify.conf` — one `label :: command` per line, run in
 order, first failure stops — and is the gate for calling anything shippable. A fresh install starts
-with a deliberately failing `unwired` phase, so it cannot report a vacuous pass before real checks
-exist.
+with an `unwired` placeholder, so it cannot report a vacuous pass before real checks exist. While
+the placeholder is the only phase, `verify` does not run it: it stops with "not configured" (exit 2,
+like a missing configuration), so neither a person nor an agent reads it as a failing project
+check.
 
 `agentsmith verify discover --target <path> --save <plan>` inspects common software manifests,
 tests, the existing verification config, and untrusted continuous-integration hints without running
