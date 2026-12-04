@@ -6,7 +6,14 @@ the existing installation, and keep planning separate from applying.
 
 ## Current release and legacy blockers
 
-The current stable release is `v0.7.0`.
+The current stable release is `v0.7.1`.
+
+`v0.7.1` is a patch release. It fixes:
+- a fresh installation whose `.harness/verify.conf` holds only the `unwired` placeholder:
+  `agentsmith verify` now reports "not configured" (exit 2), a setup gap, not a failing check, and
+  `install` lists what `agentsmith verify discover` proposes without applying it;
+- Claude roles in autonomous runs, which may now run any shell command inside the sandbox;
+  `prepare` and `start` warn before the run starts. `evaluate` is unchanged.
 
 `v0.7.0` (State: December 2026) makes the **lean** rules the default, tuned for Claude Opus 5.5 and
 GPT-6.2. Lean keeps only what a frontier model cannot know or must not decide alone:
@@ -190,7 +197,7 @@ installation fingerprints. This ownership defect is fixed in `v0.2.4`.
 `v0.2.4` can still preserve a stale AgentSmith-owned `.claude/skills` adapter when its canonical
 `.agents/skills` source changes. Claude discovers the stale adapter, while strict Doctor can report
 it as healthy. This ownership defect is fixed in `v0.2.5`.
-Use `v0.7.0` for the complete legacy global update chain: foreign skill contents are preserved and
+Use `v0.7.1` for the complete legacy global update chain: foreign skill contents are preserved and
 ignored, canonical customizations are retained and mirrored to Claude, and symlinks escaping an
 owned inventory root remain rejected.
 
@@ -224,7 +231,7 @@ installation that does not have one yet.
 ```bash
 AGENTSMITH_BOOTSTRAP_DIR="$(mktemp -d)"
 
-git clone --depth 1 --branch v0.7.0 \
+git clone --depth 1 --branch v0.7.1 \
   https://github.com/PromptPartner/agentsmith.git \
   "$AGENTSMITH_BOOTSTRAP_DIR"
 
@@ -232,7 +239,7 @@ git -C "$AGENTSMITH_BOOTSTRAP_DIR" rev-parse HEAD
 git -C "$AGENTSMITH_BOOTSTRAP_DIR" describe --tags --exact-match
 ```
 
-The final command must print `v0.7.0`. This proves the bootstrap is the immutable release tag rather
+The final command must print `v0.7.1`. This proves the bootstrap is the immutable release tag rather
 than an unreviewed branch checkout.
 
 ## Update one project installation
@@ -242,13 +249,13 @@ but does not modify the target.
 
 ```bash
 AGENTSMITH_TARGET="/absolute/path/to/project"
-AGENTSMITH_PLAN="/tmp/agentsmith-project-name-v0.7.0-plan.json"
+AGENTSMITH_PLAN="/tmp/agentsmith-project-name-v0.7.1-plan.json"
 
 git -C "$AGENTSMITH_TARGET" status --short
 
 python3 "$AGENTSMITH_BOOTSTRAP_DIR/agentsmith.py" update plan \
   --target "$AGENTSMITH_TARGET" \
-  --version v0.7.0 \
+  --version v0.7.1 \
   --save "$AGENTSMITH_PLAN"
 
 python3 -m json.tool "$AGENTSMITH_PLAN" | less
@@ -282,11 +289,11 @@ python3 "$AGENTSMITH_TARGET/.agentsmith/agentsmith.py" doctor \
 Global scope is separate from every project scope. Create and inspect its own plan:
 
 ```bash
-AGENTSMITH_PLAN="/tmp/agentsmith-global-v0.7.0-plan.json"
+AGENTSMITH_PLAN="/tmp/agentsmith-global-v0.7.1-plan.json"
 
 python3 "$AGENTSMITH_BOOTSTRAP_DIR/agentsmith.py" update plan \
   --global \
-  --version v0.7.0 \
+  --version v0.7.1 \
   --save "$AGENTSMITH_PLAN"
 
 python3 -m json.tool "$AGENTSMITH_PLAN" | less
