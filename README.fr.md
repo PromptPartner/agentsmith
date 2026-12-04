@@ -18,6 +18,12 @@
 > Les règles **lean** par défaut ne contiennent que ce qu’un modèle de pointe ne peut pas savoir ou ne
 > doit pas décider seul ; les vérifications de votre projet s’occupent du reste.
 > [Ce qui a changé et pourquoi](docs/33-rule-tiers.md).
+>
+> **Pourquoi :** les modèles de pointe actuels travaillent déjà comme le demandaient la plupart des
+> règles de processus. Lors d’un test défini à l’avance, les règles légères n’ont pas fait moins bien
+> que les règles complètes (Claude 29/30 contre 30/30, Codex 30/30 contre 30/30) et ont coûté 19 % et
+> 7 % de moins. Les modèles plus anciens ou plus petits gardent les règles complètes avec
+> `--tier guided`. [Résultats](compatibility/evaluations/head-to-head/2026-12-03-tiers-results.md).
 
 Votre agent peut faire le travail. AgentSmith lui fait prouver le résultat. Il exécute les
 vérifications de votre projet, enregistre une preuve pour chaque résultat et, lors des exécutions sans

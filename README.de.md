@@ -18,6 +18,11 @@
 > Die schlanken Standardregeln (**lean**) enthalten nur, was ein aktuelles Spitzenmodell nicht wissen
 > kann oder nicht allein entscheiden darf; die Prüfungen deines Projekts erzwingen den Rest.
 > [Was sich geändert hat und warum](docs/33-rule-tiers.md).
+>
+> **Warum:** Aktuelle Spitzenmodelle arbeiten bereits so, wie es die meisten Prozessregeln verlangten.
+> In einem vorab festgelegten Test lagen die schlanken Regeln nicht hinter den vollständigen (Claude
+> 29/30 gegenüber 30/30, Codex 30/30 gegenüber 30/30) und kosteten 19 % bzw. 7 % weniger. Ältere oder
+> kleinere Modelle behalten mit `--tier guided` die vollständigen Regeln. [Ergebnisse](compatibility/evaluations/head-to-head/2026-12-03-tiers-results.md).
 
 Dein Agent kann die Arbeit erledigen. AgentSmith sorgt dafür, dass er das Ergebnis belegt. Es führt
 die Prüfungen deines Projekts aus, hält für jedes Ergebnis einen Beleg fest und setzt bei
