@@ -203,7 +203,8 @@ def parse_structured_output(receipt_path: Path | None, stdout: str, required: It
 
 def claude_sandbox_settings(cwd: Path, extra_write_dirs: Iterable[Path] = (), *, read_only: bool = False,
                             protected_write_paths: Iterable[Path] = (),
-                            hidden_read_paths: Iterable[Path] = ()) -> dict[str, Any]:
+                            hidden_read_paths: Iterable[Path] = (),
+                            allow_bash: bool = False) -> dict[str, Any]:
     extra_write_dirs = list(extra_write_dirs)
     writes = [] if read_only else [str(path) for path in extra_write_dirs]
     reads = [str(cwd), *[str(path) for path in extra_write_dirs]]
@@ -211,6 +212,10 @@ def claude_sandbox_settings(cwd: Path, extra_write_dirs: Iterable[Path] = (), *,
     # needs an Edit rule for its write roots or it cannot use Write or Edit at all. Deny rules
     # (protected and hidden paths) take precedence over these.
     edits = [] if read_only else [f"Edit(/{path.resolve()}/**)" for path in (cwd, *extra_write_dirs)]
+    # The sandbox's auto-allow refuses many compound commands (pipes, loops, variables, heredocs)
+    # under dontAsk. `allow_bash` lets every command through to the sandbox, which still decides:
+    # no network, writes only to the allowed folders, and nothing may run outside it.
+    shell = ["Bash"] if allow_bash else []
     protected = [str(path.resolve()) for path in protected_write_paths]
     hidden = [str(path.resolve()) for path in hidden_read_paths]
     return {
@@ -228,7 +233,7 @@ def claude_sandbox_settings(cwd: Path, extra_write_dirs: Iterable[Path] = (), *,
             "network": {"allowedDomains": [], "deniedDomains": ["*"]},
         },
         "permissions": {
-            "allow": edits,
+            "allow": shell + edits,
             "deny": ["WebFetch", "WebSearch", "mcp__*"]
             + (["Edit", "Write", "NotebookEdit"] if read_only else [])
             + [f"Edit(/{path})" for path in protected]

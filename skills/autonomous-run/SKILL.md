@@ -109,6 +109,9 @@ a path added and later removed still refuses the run. Add custom acceptance inpu
 protected inputs requires separate operator review outside this run. New regression tests remain
 allowed. Both roles receive trusted-path write restrictions through their native policies; Codex uses a
 strict named filesystem profile, and Claude combines Bash denyWrite with file-tool Edit denials.
+Claude roles may run any shell command inside their sandbox (no network, no writes outside their
+allowed folders); `prepare` and `start` print a warning about it, which you pass on to the operator
+before the run starts.
 Native clients and the host remain trusted. Checkers inspect the controller verifier evidence,
 and an accepting checker cites it per criterion as `criterion :: file[:line] :: excerpt`; an
 acceptance whose citations do not check out is a checker defect and the attempt is reworked.

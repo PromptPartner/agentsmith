@@ -32,15 +32,22 @@ been authorized, so the entries are kept here.
   a lone carriage return did the same through universal-newline decoding. Scanning the file
   directly caught both. Fixed: the staged diff is decoded from bytes and split on `\n` only;
   `scripts/test-secret-scan.py` covers six separators and failed before the fix.
+- [x] 2026-12-04 — Claude roles in autonomous runs no longer meet the Bash denials described in the
+  next entry. Every Claude role gets a `Bash` allow rule, and `prepare` and `start` print a warning
+  naming the Claude roles before the run starts. The sandbox still decides what a command may do
+  (`allowUnsandboxedCommands: false`). Live probes with Claude Code 2.1.336 on 2026-12-04: with the
+  rule, a maker ran a loop with a pipe, its write outside the allowed folders failed with "operation
+  not permitted", and `curl` could not reach the network (exit 56); a read-only checker ran a
+  compound command and its write to the worktree failed. Without the rule, the same loop was a
+  permission denial. `scripts/test-autonomous-state.py` failed before the change.
 - [ ] 2026-12-02 — Found by the second head-to-head run: under `--permission-mode dontAsk`, Claude
   Code 2.1.334 often denies sandboxed Bash commands that contain shell variables, heredocs, pipes or
   loops (`python3 verify.py; echo "exit=$?"`, `for f in $(git ls-files)`). In the head-to-head suite,
   29 of 60 Claude trials had at least one denial, and all 4 failed trials stopped on one; in the
-  foundation suite, both verification scenarios failed in both arms on it. Evaluation and Claude
-  roles in autonomous runs share these settings. Fix direction: find which commands the sandboxed
-  auto-allow refuses and why, then decide whether a `Bash` allow rule is safe with
-  `allowUnsandboxedCommands: false`, and prove with live probes that the network and file limits
-  still hold.
+  foundation suite, both verification scenarios failed in both arms on it. Autonomous-run roles are
+  fixed (entry above). `agentsmith evaluate` keeps the measured settings without the rule, so its
+  Claude trials still meet these denials. Fix direction for evaluation: add the rule in a new runner
+  version and run the head-to-head again before comparing with earlier results.
 - [ ] 2026-12-02 — The `plain-international-english` grader failed every trial of its first observed
   run, for both clients in both arms. The answers were plain English with terms defined, but the
   grader looks for exact phrases ("a rebase is", "commit ids (…)"). Fix direction: grade the stated
