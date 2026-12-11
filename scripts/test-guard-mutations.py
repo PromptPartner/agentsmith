@@ -161,6 +161,10 @@ MUTANTS: tuple[Mutant, ...] = (
            ((OFFICE, ("RecalculationTests.test_stale_cached_value_found_by_recalculation",)),)),
     Mutant("xlsx-outside-recalculated", XLSX, "if formulas:\n        if blocked:", "if formulas:\n        if False:",
            ((OFFICE, ("RecalculationTests.test_outside_fetching_workbooks_are_not_recalculated",)),)),
+    Mutant("xlsx-text-unredacted", XLSX, 'return redact("\\n".join(lines) + "\\n")', 'return "\\n".join(lines) + "\\n"',
+           ((OFFICE, ("CliTests.test_register_adds_xlsx_kind_and_redacts_what_it_prints",)),)),
+    Mutant("xlsx-json-unredacted", XLSX, '"message": redact(finding["message"])', '"message": finding["message"]',
+           ((OFFICE, ("CliTests.test_register_adds_xlsx_kind_and_redacts_what_it_prints",)),)),
     # Control: a docstring edit changes no behaviour, so it must survive.
     Mutant("control-docstring", "risk_map.py",
            '"""Return the higher tier: a reviewer can raise a recorded tier, never lower it."""',
