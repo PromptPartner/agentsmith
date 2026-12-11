@@ -3,6 +3,13 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-11 — Found while wiring the guard into uninstall, and reproduced on v0.7.1 (`cc44459`):
+  a project uninstall removes every AgentSmith hook from the user's `~/.claude/settings.json` and
+  `$CODEX_HOME/hooks.json`, including hooks that a `--global` install registered and that point at
+  `~/.agentsmith/`. Steps: `install --global --agent claude --with-handoff-hooks`, then install and
+  uninstall any project with `--agent claude`; the user-wide handoff hook is gone. A user-wide guard
+  is now kept (`keep=("guard",)`), but the other hooks are not. Fix direction: remove only hooks whose
+  command names this project's runtime.
 - [x] 2026-12-11 — Found while writing the guard's install tests: the guard's fail-closed message told
   the person to run `agentsmith install` to repair it, but a plain re-install does not re-pin an
   edited policy, so the call kept failing. Fixed: the message names `agentsmith install --with-guard`
