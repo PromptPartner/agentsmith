@@ -3,6 +3,19 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-10 — Found by checking every path in `config/verify-presets/*.conf` against the
+  repository and `scaffold_project`: the `software-dev`, `devops-setup` and `security-audit`
+  presets suggest `secrets :: ./scripts/secret-scan.sh --all`, but an install never creates
+  `scripts/secret-scan.sh` in a project. Only this repository has it. In a throwaway project
+  installed with those profiles and `--with-hooks`, the uncommented phase failed with
+  `./scripts/secret-scan.sh: No such file or directory` (exit 127), and
+  `./.agentsmith/agentsmith secret-scan --all` passed. The other missing paths are the project's
+  own: six say "(write this)" (`scripts/loop-state-check.sh`, `scripts/loop-budget-check.sh`,
+  `scripts/check-citations.sh`, `scripts/smoke.sh`, `scripts/check-exposed-ports.sh`,
+  `scripts/repro-findings.sh`), while `data-crunching` names `scripts/validate_schema.py`,
+  `scripts/reconcile_row_counts.py` and `pipeline.py` without that note. Fix direction: point the
+  `secrets` lines at the installed runtime (its launcher name differs on Windows), and mark the
+  `data-crunching` examples as the project's own.
 - [ ] 2026-12-03 — Found while updating a real Mac to v0.7.0: `agentsmith install` run from the
   installed runtime (`~/.agentsmith/agentsmith.py`, behind `~/.local/bin/agentsmith`) crashes with
   `FileNotFoundError: .../.agentsmith/config/statusline.py`, because the runtime copy ships without
