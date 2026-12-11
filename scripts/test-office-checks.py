@@ -490,7 +490,10 @@ class CliTests(Base):
         code, output = self.run_main(str(clean), str(broken), str(formulas), "--json", libreoffice="missing")
         self.assertEqual(code, 1)
         data = json.loads(output)
-        self.assertEqual((data["schema_version"], data["kind"], data["result"]), (1, "xlsx", "fail"))
+        self.assertEqual((data["schema_version"], data["check"], data["result"]), (1, "xlsx", "fail"))
+        self.assertEqual((data["passed"], data["complete"]), (False, False))
+        self.assertEqual([(item["passed"], item["complete"]) for item in data["files"]],
+                         [(True, True), (False, True), (False, False)])
         self.assertEqual([item["result"] for item in data["files"]], ["pass", "fail", "incomplete"])
         self.assertEqual(self.run_main(str(broken), str(bad))[0], 2)
 
@@ -523,18 +526,27 @@ class CliTests(Base):
                                  capture_output=True, text=True, timeout=120, check=False)
         self.assertEqual(missing.returncode, 2, missing.stdout + missing.stderr)
 
-    def test_register_adds_xlsx_kind(self) -> None:
+    def test_register_adds_xlsx_kind_and_redacts_what_it_prints(self) -> None:
+        # The `agentsmith check` contract: register(kinds, redact=...) and args.check_handler(args).
         import argparse
         parent = argparse.ArgumentParser(prog="agentsmith check")
         kinds = parent.add_subparsers(dest="check_kind", required=True)
-        office_checks.register(kinds)
-        book = build(self.tmp / "clean.xlsx", [("Data", '<c r="A1"><v>1</v></c>')])
-        args = parent.parse_args(["xlsx", str(book), "--json"])
+        office_checks.register(kinds, redact=lambda text: text.replace("Summary", "[REDACTED]"))
+        clean = build(self.tmp / "clean.xlsx", [("Data", '<c r="A1"><v>1</v></c>')])
+        args = parent.parse_args(["xlsx", str(clean), "--json"])
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout):
-            self.assertEqual(args.check_run(args), 0)
+            self.assertEqual(args.check_handler(args), 0)
         self.assertEqual(json.loads(stdout.getvalue())["result"], "pass")
-
+        broken = build(self.tmp / "Summary report.xlsx", [("Data", '<c r="A1"><f>Summary!B2</f><v>1</v></c>')])
+        for extra in ([], ["--json"]):
+            args = parent.parse_args(["xlsx", str(broken), *extra])
+            stdout = io.StringIO()
+            with mock.patch.object(office_checks, "find_libreoffice", return_value=None), \
+                    contextlib.redirect_stdout(stdout):
+                self.assertEqual(args.check_handler(args), 1)
+            self.assertNotIn("Summary", stdout.getvalue())
+            self.assertIn("[REDACTED]", stdout.getvalue())
 
 if __name__ == "__main__":
     unittest.main()

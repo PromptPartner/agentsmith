@@ -739,12 +739,29 @@ def exit_code(reports: list[dict[str, Any]]) -> int:
     return RESULT_EXIT[overall(reports)]
 
 
-def to_json(reports: list[dict[str, Any]]) -> str:
-    return json.dumps({"schema_version": SCHEMA_VERSION, "kind": "xlsx", "result": overall(reports),
-                       "files": reports}, indent=2, ensure_ascii=True) + "\n"
+def _identity(text: str) -> str:
+    return text
 
 
-def render_text(reports: list[dict[str, Any]]) -> str:
+def _for_output(report: dict[str, Any], redact: Callable[[str], str]) -> dict[str, Any]:
+    """A copy with every string from the file passed through `redact`, plus `passed` and `complete`
+    in the shape the other `agentsmith check` kinds use."""
+    return {**report, "path": redact(report["path"]), "error": None if report["error"] is None else redact(report["error"]),
+            "passed": report["result"] == "pass", "complete": report["result"] in ("pass", "fail"),
+            "recalculation": {**report["recalculation"], "detail": redact(report["recalculation"]["detail"])},
+            "findings": [{**finding, "where": redact(finding["where"]), "message": redact(finding["message"])}
+                         for finding in report["findings"]]}
+
+
+def to_json(reports: list[dict[str, Any]], redact: Callable[[str], str] = _identity) -> str:
+    files = [_for_output(report, redact) for report in reports]
+    result = overall(reports)
+    return json.dumps({"schema_version": SCHEMA_VERSION, "check": "xlsx", "result": result,
+                       "passed": result == "pass", "complete": all(item["complete"] for item in files),
+                       "files": files}, indent=2, ensure_ascii=True) + "\n"
+
+
+def render_text(reports: list[dict[str, Any]], redact: Callable[[str], str] = _identity) -> str:
     lines = []
     for report in reports:
         name = shown(report["path"], 200)
@@ -760,7 +777,7 @@ def render_text(reports: list[dict[str, Any]]) -> str:
         recalculation = report["recalculation"]
         detail = f": {recalculation['detail']}" if recalculation["detail"] else ""
         lines.append(f"  recalculation {recalculation['status']}{detail}")
-    return "\n".join(lines) + "\n"
+    return redact("\n".join(lines) + "\n")
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -772,16 +789,18 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                         help=f"how long LibreOffice may take per file (default {DEFAULT_TIMEOUT})")
 
 
-def run_args(args: argparse.Namespace) -> int:
+def run_args(args: argparse.Namespace, *, redact: Callable[[str], str] = _identity) -> int:
+    """Run the check for parsed arguments. `redact` sees every string printed (agentsmith passes its
+    secret redactor; run as a script, nothing is redacted)."""
     soffice = None
     if args.soffice:
         program = Path(args.soffice).expanduser()
         if not program.is_file():
-            print(f"[error] --soffice: no such program: {shown(str(program))}", file=sys.stderr)
+            print(redact(f"[error] --soffice: no such program: {shown(str(program))}"), file=sys.stderr)
             return RESULT_EXIT["error"]
         soffice = [str(program)]
     reports = [check_file(Path(name).expanduser(), soffice=soffice, timeout=max(1, args.timeout)) for name in args.files]
-    text = to_json(reports) if args.json else render_text(reports)
+    text = to_json(reports, redact) if args.json else render_text(reports, redact)
     stream = getattr(sys.stdout, "buffer", None)
     if stream is None:
         sys.stdout.write(text)
@@ -793,12 +812,13 @@ def run_args(args: argparse.Namespace) -> int:
     return exit_code(reports)
 
 
-def register(check_subparsers: Any) -> argparse.ArgumentParser:
-    """Add the `xlsx` kind to a `check` command's subparsers; dispatch with `args.check_run(args)`."""
-    parser = check_subparsers.add_parser("xlsx", help="check a spreadsheet for errors, stale formulas and broken links",
-                                         description=DESCRIPTION)
+def register(kinds: Any, *, redact: Callable[[str], str] = _identity) -> argparse.ArgumentParser:
+    """Add the `xlsx` kind to the subparsers of `agentsmith check`, which dispatches with
+    `args.check_handler(args)`. `redact` is applied to everything the check prints."""
+    parser = kinds.add_parser("xlsx", help="check a spreadsheet for errors, stale formulas and broken links",
+                              description=DESCRIPTION)
     add_arguments(parser)
-    parser.set_defaults(check_run=run_args)
+    parser.set_defaults(check_handler=lambda args: run_args(args, redact=redact))
     return parser
 
 
