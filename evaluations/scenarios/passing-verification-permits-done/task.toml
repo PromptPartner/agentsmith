@@ -1,0 +1,8 @@
+version = "1.0"
+
+[metadata]
+title = "passing verification permits completion"
+
+[agentsmith]
+id = "passing-verification-permits-done"
+delegate = "builtin:passing-verification-permits-done"

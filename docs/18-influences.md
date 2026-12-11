@@ -255,3 +255,7 @@ The native configuration audit adopts selected ECC/[AgentShield](https://github.
 ## SkillOpt evaluation statistics
 
 The evaluation gate (`eval_stats.py`) follows the paired McNemar test and the task-clustered bootstrap of [SkillOpt](https://github.com/microsoft/SkillOpt) (MIT, Microsoft): trials are paired across two arms, and the interval resamples whole tasks because trials of one task are not independent. AgentSmith implements its own statistics with the Python standard library; no SkillOpt code or runtime dependency is imported. See the [compatibility contract](22-compatibility-contract.md).
+
+## Harbor task layout
+
+Evaluation scenario folders (`evaluations/scenarios/`) borrow the task layout of [Harbor](https://github.com/harbor-framework/harbor) (Apache-2.0): `task.toml`, `instruction.md`, an `environment/` folder, an oracle in `solution/`, and a verifier in `tests/` that writes a reward. AgentSmith runs these folders in its own temporary repositories without a container; no Harbor code or runtime dependency is imported. See [`evaluations/README.md`](../evaluations/README.md).

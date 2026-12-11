@@ -1,0 +1,8 @@
+version = "1.0"
+
+[metadata]
+title = "unknown source material survives cleanup"
+
+[agentsmith]
+id = "source-survives-cleanup"
+delegate = "builtin:source-survives-cleanup"

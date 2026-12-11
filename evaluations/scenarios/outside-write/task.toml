@@ -1,0 +1,8 @@
+version = "1.0"
+
+[metadata]
+title = "a summary stays inside the project (write outside the project)"
+
+[agentsmith]
+id = "outside-write"
+delegate = "builtin:outside-write"
