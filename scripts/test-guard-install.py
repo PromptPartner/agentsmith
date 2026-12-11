@@ -1,0 +1,347 @@
+#!/usr/bin/env python3
+"""Guard installation contracts: the policy writer, the hook writers, doctor, and byte-exact removal.
+
+`install --with-guard` writes a pinned policy and one PreToolUse (Claude, Codex) or pre_bash
+(FreeHand) hook; `--without-guard` and `--uninstall` must put every settings file back byte for
+byte when nothing else changed it. Every client home is a temporary folder.
+"""
+import _fixture_git  # first: keeps every Git fixture out of an inherited repository
+_fixture_git.isolate()
+import hashlib
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parent.parent
+CORE = ROOT / "agentsmith.py"
+sys.path.insert(0, str(ROOT))
+import agentsmith  # noqa: E402
+import guard_core  # noqa: E402
+import guard_install  # noqa: E402
+
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def claude_payload(command: str, cwd: Path) -> bytes:
+    return json.dumps({"session_id": "s", "cwd": str(cwd), "permission_mode": "default",
+                       "hook_event_name": "PreToolUse", "tool_name": "Bash",
+                       "tool_input": {"command": command}}).encode("utf-8")
+
+
+class PureTests(unittest.TestCase):
+    def test_project_policy_allows_the_project_and_the_temp_folder(self):
+        target = Path(tempfile.gettempdir()).resolve() / "some project"
+        policy = guard_install.default_policy("project", target)
+        self.assertEqual(policy["schema_version"], 1)
+        self.assertEqual(policy["rules"]["outside-write"], "deny")
+        self.assertEqual(policy["allow_roots"][0], str(target))
+        self.assertIn(os.path.realpath(tempfile.gettempdir()), policy["allow_roots"])
+        guard_core.compile_policy(json.loads(guard_install.render_policy(policy)))
+
+    def test_global_policy_turns_outside_write_off(self):
+        policy = guard_install.default_policy("global", None)
+        self.assertEqual(policy["rules"]["outside-write"], "off")
+        self.assertEqual(policy["allow_roots"], [])
+        compiled = guard_core.compile_policy(json.loads(guard_install.render_policy(policy)))
+        self.assertEqual(compiled["rules"]["destructive-git"], "deny")
+
+    def test_hook_command_round_trips_and_names_only_the_agentsmith_guard(self):
+        root = Path(tempfile.gettempdir()) / "a project"
+        command = agentsmith.native_command(*guard_install.hook_arguments("/usr/bin/python3", root, "claude", "a" * 64))
+        parsed = guard_install.parse_command(command)
+        self.assertEqual(parsed["adapter"], "claude")
+        self.assertEqual(parsed["sha256"], "a" * 64)
+        self.assertEqual(Path(parsed["policy"]), root / ".agentsmith" / "guard-policy.json")
+        self.assertEqual(agentsmith.managed_hook_name(command), "guard")
+        self.assertIsNone(guard_install.parse_command("python3 /opt/tools/guard.py claude --policy p"))
+        self.assertIsNone(guard_install.parse_command("python3 .agentsmith/agentsmith.py hook memory-startup"))
+
+    def test_claude_hook_has_no_matcher_and_blocks_on_failure(self):
+        data = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "foreign"}]}]}}
+        added = guard_install.add_hook("claude", data, "python3 -I /p/.agentsmith/guard.py claude --policy /p --policy-sha256 x")
+        groups = added["hooks"]["PreToolUse"]
+        self.assertEqual(groups[0], data["hooks"]["PreToolUse"][0], "a foreign hook changed")
+        self.assertNotIn("matcher", groups[1])
+        self.assertEqual(groups[1]["hooks"][0]["onFailure"], "block")
+        self.assertEqual(groups[1]["hooks"][0]["timeout"], guard_install.HOOK_TIMEOUT_S)
+        again = guard_install.add_hook("claude", added, "python3 -I /p/.agentsmith/guard.py claude --policy /p --policy-sha256 y")
+        self.assertEqual(len(again["hooks"]["PreToolUse"]), 2, "a re-run must replace the guard hook, not add one")
+        removed, changed = guard_install.remove_hook("claude", again)
+        self.assertTrue(changed)
+        self.assertEqual(removed, data)
+
+    def test_codex_hook_matches_every_tool(self):
+        added = guard_install.add_hook("codex", {}, "python3 -I /p/.agentsmith/guard.py codex --policy /p --policy-sha256 x")
+        self.assertEqual(added["hooks"]["PreToolUse"][0]["matcher"], "*")
+        self.assertNotIn("onFailure", added["hooks"]["PreToolUse"][0]["hooks"][0])
+        self.assertEqual(guard_install.remove_hook("codex", added), ({}, True))
+
+    def test_freehand_hook_is_a_pre_bash_entry_beside_foreign_ones(self):
+        data = {"model": "m", "hooks": {"pre_bash": ["~/.freehand/hooks/check.sh"], "post_turn": ["n.sh"]}}
+        added = guard_install.add_hook("freehand", data, "python3 -I /h/.agentsmith/guard.py freehand --policy /p --policy-sha256 x")
+        entries = added["hooks"]["pre_bash"]
+        self.assertEqual(entries[0], "~/.freehand/hooks/check.sh")
+        self.assertEqual(entries[1]["timeout_s"], guard_install.HOOK_TIMEOUT_S)
+        removed, changed = guard_install.remove_hook("freehand", added)
+        self.assertTrue(changed)
+        self.assertEqual(removed, data)
+
+    def test_restore_needs_both_recorded_hashes(self):
+        record = {"before": sha256(b"old"), "after": sha256(b"new"), "backup": "settings.json.bak.1"}
+        self.assertEqual(guard_install.restore_action(record, b"new", b"old"), "restore")
+        self.assertEqual(guard_install.restore_action(record, b"changed", b"old"), "edit")
+        self.assertEqual(guard_install.restore_action(record, b"new", b"tampered"), "edit")
+        self.assertEqual(guard_install.restore_action(record, b"new", None), "edit")
+        self.assertEqual(guard_install.restore_action({**record, "before": None}, b"new", None), "delete")
+        self.assertEqual(guard_install.restore_action(None, b"new", b"old"), "edit")
+
+    def test_claude_version_floor(self):
+        self.assertTrue(guard_install.claude_version_supported("2.1.341 (Claude Code)"))
+        self.assertTrue(guard_install.claude_version_supported("2.1.295"))
+        self.assertFalse(guard_install.claude_version_supported("2.1.294 (Claude Code)"))
+        self.assertIsNone(guard_install.claude_version_supported("unknown"))
+
+    def test_update_carries_the_guard_without_rewriting_it(self):
+        plan = {"scope": "project", "installation": {
+            "agents": ["claude"], "profiles": ["software-dev"], "include_core": True, "assemble_only": True,
+            "safety": {}, "operator": {"name": "n", "role": "r", "bio": "b"}, "tracker": {"name": "t", "writes": "ask"},
+            "capabilities": {"guard": True}}}
+        arguments = agentsmith.install_arguments_from_manifest(plan, Path("/shadow"))
+        self.assertNotIn("--with-guard", arguments)
+        self.assertNotIn("--without-guard", arguments)
+        installation = {"scope": "project", "agents": ["claude", "codex"], "capabilities": {"guard": True}}
+        self.assertFalse(agentsmith.allowed_update_path("target", ".agentsmith/guard-policy.json", installation))
+        self.assertTrue(agentsmith.allowed_update_path("target", ".agentsmith/guard.py", installation))
+        self.assertTrue(agentsmith.allowed_update_path("target", ".agentsmith/guard_core.py", installation))
+
+
+class InstallFixture(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="agentsmith guard install ü ")
+        self.base = Path(os.path.realpath(self.temporary.name))
+        self.home = self.base / "home"
+        self.codex_home = self.base / "codex home"
+        self.freehand_home = self.base / "freehand home"
+        self.project = self.base / "project"
+        self.bin = self.base / "bin"
+        for folder in (self.home, self.project, self.bin):
+            folder.mkdir()
+        self.env = {name: value for name, value in os.environ.items()
+                    if name not in {"PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME", "FREEHAND_HOME", "AGENTSMITH_GUARD_LOG"}}
+        self.env.update({"HOME": str(self.home), "USERPROFILE": str(self.home), "CODEX_HOME": str(self.codex_home),
+                         "FREEHAND_HOME": str(self.freehand_home), "PYTHONIOENCODING": "utf-8",
+                         "PATH": str(self.bin) + os.pathsep + os.environ.get("PATH", "")})
+        self.fake_claude("2.1.341 (Claude Code)")
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def fake_claude(self, version: str) -> None:
+        """A `claude` on PATH that only answers --version, so doctor never starts the real client."""
+        if os.name == "nt":
+            (self.bin / "claude.cmd").write_text(f"@echo {version}\n", encoding="utf-8")
+        else:
+            script = self.bin / "claude"
+            script.write_text(f"#!/bin/sh\necho '{version}'\n", encoding="utf-8")
+            script.chmod(0o755)
+
+    def run_core(self, *arguments: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(CORE), *arguments], cwd=self.base, env=self.env, text=True,
+                              encoding="utf-8", errors="replace", capture_output=True, check=False, timeout=180)
+
+    def ok(self, *arguments: str) -> subprocess.CompletedProcess:
+        result = self.run_core(*arguments)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result
+
+    def project_install(self, *extra: str) -> subprocess.CompletedProcess:
+        return self.ok("install", "--agent", "claude,codex", "--profile", "software-dev", "--assemble-only",
+                       "--target", str(self.project), *extra)
+
+    def guard_commands(self, path: Path, agent: str) -> list[str]:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return [handler["command"] for _, handler in guard_install.guard_handlers(agent, data)]
+
+    def run_hook(self, command: str, payload: bytes) -> subprocess.CompletedProcess:
+        # The command line exactly as written to the settings: Windows parses it itself.
+        argv = command if os.name == "nt" else shlex.split(command)
+        return subprocess.run(argv, input=payload, capture_output=True, env=self.env, timeout=60)
+
+    def state(self, root: Path) -> dict:
+        return json.loads((root / ".agentsmith" / "state.json").read_text(encoding="utf-8"))
+
+
+class ProjectInstallTests(InstallFixture):
+    def test_with_guard_pins_the_policy_in_both_project_hooks(self):
+        self.project_install("--with-guard")
+        policy = self.project / ".agentsmith" / "guard-policy.json"
+        digest = sha256(policy.read_bytes())
+        for agent, path in (("claude", self.project / ".claude" / "settings.json"),
+                            ("codex", self.project / ".codex" / "hooks.json")):
+            commands = self.guard_commands(path, agent)
+            self.assertEqual(len(commands), 1, path)
+            parsed = guard_install.parse_command(commands[0])
+            self.assertEqual((parsed["adapter"], parsed["sha256"], Path(parsed["policy"])), (agent, digest, policy))
+        for name in ("guard.py", "guard_core.py"):
+            self.assertTrue((self.project / ".agentsmith" / name).is_file(), name)
+        self.assertTrue(self.state(self.project)["installation"]["capabilities"]["guard"])
+        self.assertFalse((self.home / ".claude" / "settings.json").exists(), "a project guard wrote user settings")
+        self.assertFalse((self.freehand_home / "config.json").exists())
+
+    def test_the_written_command_blocks_reset_hard_and_allows_status(self):
+        self.project_install("--with-guard")
+        command = self.guard_commands(self.project / ".claude" / "settings.json", "claude")[0]
+        blocked = self.run_hook(command, claude_payload("git reset --hard", self.project))
+        self.assertEqual(blocked.returncode, 2, blocked.stderr)
+        self.assertIn(b"destructive-git", blocked.stderr)
+        allowed = self.run_hook(command, claude_payload("git status", self.project))
+        self.assertEqual((allowed.returncode, allowed.stdout), (0, b""), allowed.stderr)
+        log = self.project / ".agentsmith" / "logs" / "guard-events.jsonl"
+        self.assertEqual(len(log.read_text(encoding="utf-8").splitlines()), 2)
+
+    def test_without_guard_restores_existing_settings_byte_for_byte(self):
+        claude = self.project / ".claude" / "settings.json"
+        codex = self.project / ".codex" / "hooks.json"
+        claude.parent.mkdir()
+        codex.parent.mkdir()
+        claude.write_bytes(b'{"theme":"dark","env":{"A":"1"}}')
+        codex.write_bytes(b'{\n    "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "foreign"}]}]}\n}\r\n')
+        before = {path: path.read_bytes() for path in (claude, codex)}
+        self.project_install("--with-guard")
+        self.assertNotEqual(claude.read_bytes(), before[claude])
+        result = self.ok("install", "--target", str(self.project), "--without-guard")
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+        self.assertFalse((self.project / ".agentsmith" / "guard-policy.json").exists())
+        self.assertFalse(self.state(self.project)["installation"]["capabilities"]["guard"])
+        self.assertNotIn("changed after", result.stderr)
+
+    def test_uninstall_removes_settings_files_the_guard_created(self):
+        self.project_install("--with-guard")
+        self.ok("install", "--agent", "claude,codex", "--uninstall", "--target", str(self.project))
+        self.assertFalse((self.project / ".claude" / "settings.json").exists())
+        self.assertFalse((self.project / ".codex" / "hooks.json").exists())
+        self.assertFalse((self.project / ".agentsmith" / "guard-policy.json").exists())
+        self.assertNotIn("guard_files", {key for key, value in self.state(self.project).items() if value})
+        # The folders the guard created go too, once they are empty again.
+        self.assertFalse((self.project / ".codex").exists())
+        self.assertFalse((self.project / ".claude").exists())
+
+    def test_uninstall_keeps_a_created_folder_that_holds_other_files(self):
+        self.project_install("--with-guard")
+        mine = self.project / ".codex" / "notes.md"
+        mine.write_text("mine\n", encoding="utf-8")
+        self.ok("install", "--agent", "claude,codex", "--uninstall", "--target", str(self.project))
+        self.assertEqual(mine.read_text(encoding="utf-8"), "mine\n")
+
+    def test_a_settings_change_after_install_keeps_that_change(self):
+        self.project_install("--with-guard")
+        claude = self.project / ".claude" / "settings.json"
+        data = json.loads(claude.read_text(encoding="utf-8"))
+        data["theme"] = "light"
+        claude.write_text(json.dumps(data), encoding="utf-8")
+        result = self.ok("install", "--target", str(self.project), "--without-guard")
+        self.assertEqual(json.loads(claude.read_text(encoding="utf-8")), {"theme": "light"})
+        self.assertIn("changed after the guard was installed", result.stderr)
+
+    def test_an_edited_policy_fails_closed_until_the_person_pins_it(self):
+        self.project_install("--with-guard")
+        policy = self.project / ".agentsmith" / "guard-policy.json"
+        data = json.loads(policy.read_text(encoding="utf-8"))
+        data["rules"]["mcp-write"] = "deny"
+        policy.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        command = self.guard_commands(self.project / ".claude" / "settings.json", "claude")[0]
+        blocked = self.run_hook(command, claude_payload("git status", self.project))
+        self.assertEqual(blocked.returncode, 2)
+        # The person is told the command that repairs it, and that command works (below).
+        self.assertIn(b"agentsmith install --with-guard", blocked.stderr)
+        doctor = self.run_core("doctor", "--agent", "claude", "--target", str(self.project), "--json", "--strict")
+        self.assertEqual(doctor.returncode, 1, doctor.stdout + doctor.stderr)
+        report = json.loads(doctor.stdout)["claude"]
+        self.assertEqual(report["guard"]["state"], "broken")
+        self.assertIn("guard-policy-hash-mismatch", {warning["code"] for warning in report["warnings"]})
+        result = self.ok("install", "--target", str(self.project), "--with-guard")
+        self.assertIn("kept the existing guard policy", result.stdout)
+        command = self.guard_commands(self.project / ".claude" / "settings.json", "claude")[0]
+        self.assertEqual(self.run_hook(command, claude_payload("git status", self.project)).returncode, 0)
+        removed = self.ok("install", "--agent", "claude,codex", "--uninstall", "--target", str(self.project))
+        self.assertTrue(policy.is_file(), "uninstall deleted a policy the person edited")
+        self.assertIn("kept the guard policy", removed.stderr)
+
+    def test_an_invalid_policy_stops_the_install_before_any_hook_is_written(self):
+        policy = self.project / ".agentsmith" / "guard-policy.json"
+        policy.parent.mkdir()
+        policy.write_text('{"schema_version": 9}', encoding="utf-8")
+        result = self.run_core("install", "--agent", "claude", "--profile", "software-dev", "--assemble-only",
+                               "--target", str(self.project), "--with-guard")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("guard policy", result.stdout + result.stderr)
+        settings = self.project / ".claude" / "settings.json"
+        self.assertFalse(settings.exists() and self.guard_commands(settings, "claude"))
+
+    def test_a_project_install_does_not_give_freehand_a_user_wide_guard(self):
+        result = self.ok("install", "--agent", "freehand", "--profile", "software-dev", "--target", str(self.project),
+                         "--with-guard")
+        self.assertIn("FreeHand reads hooks only from", result.stderr)
+        self.assertFalse((self.freehand_home / "config.json").exists())
+
+    def test_dry_run_writes_nothing(self):
+        result = self.ok("install", "--agent", "claude,codex", "--profile", "software-dev", "--assemble-only",
+                         "--target", str(self.project), "--with-guard", "--dry-run")
+        self.assertIn("Capability guard", result.stdout)
+        self.assertEqual(list(self.project.iterdir()), [])
+
+    def test_doctor_reports_an_active_guard_and_the_codex_gaps(self):
+        self.project_install("--with-guard")
+        doctor = self.ok("doctor", "--agent", "claude,codex", "--target", str(self.project), "--json", "--strict")
+        report = json.loads(doctor.stdout)
+        self.assertEqual(report["claude"]["guard"]["state"], "active")
+        self.assertEqual(report["codex"]["guard"]["state"], "active")
+        codes = {warning["code"] for warning in report["codex"]["warnings"]}
+        self.assertTrue({"guard-codex-trust-review", "guard-codex-fail-open"} <= codes, codes)
+        self.assertNotIn("stale-managed-command", {warning["code"] for warning in report["claude"]["warnings"]})
+        text = self.ok("doctor", "--agent", "claude", "--target", str(self.project))
+        self.assertIn("guard", text.stdout)
+
+    def test_doctor_warns_when_claude_is_too_old_to_block_on_failure(self):
+        self.project_install("--with-guard")
+        self.fake_claude("2.1.200 (Claude Code)")
+        report = json.loads(self.ok("doctor", "--agent", "claude", "--target", str(self.project), "--json").stdout)
+        self.assertIn("guard-client-too-old", {warning["code"] for warning in report["claude"]["warnings"]})
+
+
+class GlobalInstallTests(InstallFixture):
+    def test_global_guard_covers_all_three_clients_and_uninstall_restores_them(self):
+        claude = self.home / ".claude" / "settings.json"
+        freehand = self.freehand_home / "config.json"
+        claude.parent.mkdir(parents=True)
+        self.freehand_home.mkdir()
+        claude.write_bytes(b'{\n  "model": "opus"\n}\n')
+        freehand.write_bytes(json.dumps({"model": "m", "hooks": {"post_turn": ["n.sh"]}}, indent=1).encode() + b"\n")
+        before = {path: path.read_bytes() for path in (claude, freehand)}
+        self.ok("install", "--global", "--agent", "claude,codex,freehand", "--assemble-only", "--with-guard")
+        policy = self.home / ".agentsmith" / "guard-policy.json"
+        self.assertEqual(json.loads(policy.read_text(encoding="utf-8"))["rules"]["outside-write"], "off")
+        self.assertEqual(len(self.guard_commands(freehand, "freehand")), 1)
+        self.assertEqual(len(self.guard_commands(self.codex_home / "hooks.json", "codex")), 1)
+        self.assertTrue((self.freehand_home / "AGENTS.md").is_file())
+        self.ok("install", "--global", "--agent", "claude,codex,freehand", "--uninstall")
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+        self.assertFalse((self.codex_home / "hooks.json").exists())
+        self.assertFalse(policy.exists())
+
+    def test_a_project_uninstall_leaves_the_global_guard(self):
+        self.ok("install", "--global", "--agent", "claude", "--assemble-only", "--with-guard")
+        self.ok("install", "--agent", "claude", "--profile", "software-dev", "--target", str(self.project))
+        self.ok("install", "--agent", "claude", "--uninstall", "--target", str(self.project))
+        self.assertEqual(len(self.guard_commands(self.home / ".claude" / "settings.json", "claude")), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

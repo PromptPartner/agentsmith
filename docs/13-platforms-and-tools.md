@@ -110,6 +110,9 @@ its own working directory.
 - FreeHand reads `$FREEHAND_HOME/AGENTS.md`, then each folder from the repository root down to the
   working folder. In each folder it reads `AGENTS.md`, or `CLAUDE.md` when no `AGENTS.md` exists.
   It reads project files and project skills only in a folder you have trusted.
+- FreeHand reads hooks only from `$FREEHAND_HOME/config.json`, never from a repository. The tool-call
+  guard therefore reaches FreeHand only through `install --global --agent freehand --with-guard`
+  (see [the guard](../hooks/README.md#tool-call-guard)).
 - FreeHand runs on macOS and Linux (and Linux under WSL2). Its certification is pending: the evidence
   so far is fixture tests, not a recorded FreeHand session.
 

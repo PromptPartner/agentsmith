@@ -3,6 +3,11 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-11 — Found while writing the guard's install tests: the guard's fail-closed message told
+  the person to run `agentsmith install` to repair it, but a plain re-install does not re-pin an
+  edited policy, so the call kept failing. Fixed: the message names `agentsmith install --with-guard`
+  (with `--global` for a user-wide guard), and a test runs the named command and checks that the
+  hook allows calls again.
 - [ ] 2026-12-10 — Found while building the tool-call guard: the advisory config audit
   (`config_audit._shell_commands`) misses a download-and-execute or an unpinned launcher that
   follows a newline or a `#` inside a word. `shlex` treats a newline as plain whitespace, so

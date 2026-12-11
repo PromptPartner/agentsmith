@@ -1425,7 +1425,7 @@
         {
           "artifact": null,
           "client_version": null,
-          "scope": "registry contract and global instruction lifecycle",
+          "scope": "registry contract, global instruction lifecycle and guard hook",
           "type": "fixture",
           "verified_at": null
         }
@@ -1454,12 +1454,12 @@
         "doctor": {
           "agentsmith_management": "native",
           "client_support": "supported",
-          "notes": "Instruction discovery is inspected from disk."
+          "notes": "Instruction discovery and the guard hook are inspected from disk."
         },
         "hooks": {
-          "agentsmith_management": "none",
+          "agentsmith_management": "native",
           "client_support": "supported",
-          "notes": "Hooks live only in $FREEHAND_HOME/config.json, never in a repository. A pre_bash hook sees every shell call (the only tool FreeHand gives the model); any non-zero exit blocks the call."
+          "notes": "Hooks live only in $FREEHAND_HOME/config.json, never in a repository. install --global --with-guard adds the guard as a pre_bash hook, which sees every shell call (the only tool FreeHand gives the model); any non-zero exit blocks the call."
         },
         "lifecycle": {
           "agentsmith_management": "planned",

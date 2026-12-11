@@ -2,7 +2,8 @@
 
 Two kinds live here:
 - **Claude Code and Codex session hooks** (this file, below) — handoff automation and UI reminders,
-  installed globally for the selected runtime.
+  installed globally for the selected runtime, and the optional
+  [tool-call guard](#tool-call-guard) (`guard.py`), which also covers FreeHand.
 - **Git guardrails** (`hooks/git/`) — pre-commit / commit-msg / pre-push checks, installed per repo
   via `scripts/install-git-hooks.sh`. See the **Git guardrails** section at the bottom.
 
@@ -145,6 +146,64 @@ Non-regression tests: `bash scripts/test-handoff-on-keyword.sh`,
 `bash scripts/test-context-budget-nudge.sh`, and `bash scripts/test-ui-design-reminder.sh`. They
 exercise both runtime schemas, fail-open and threshold behavior, once-per-session behavior, and
 Codex add/update/delete/multi-file patches.
+
+## Tool-call guard
+
+The guard checks each tool call before it runs and blocks the risky ones. It is off by default.
+
+```bash
+agentsmith install --profile software-dev --with-guard     # a new project install with the guard
+agentsmith install --with-guard                            # add it to a project already installed
+agentsmith install --global --agent claude,codex,freehand --with-guard   # every session of these clients
+agentsmith install --without-guard                         # take it out again; add --global for the user-wide one
+```
+
+**It is a tripwire, not a boundary.** The guard reads the command or file path that an agent is about
+to use and compares it with a few rules. A command it cannot see through, such as a script written to
+disk and then run, passes. The client's sandbox or a container is the boundary, and it stops what the
+guard misses ([safety model](../docs/15-safety-model.md)).
+
+The rules live in `.agentsmith/guard-policy.json` (`~/.agentsmith/` for `--global`):
+
+| Rule set | Default | What it blocks |
+|---|---|---|
+| `destructive-git` | deny | `reset --hard`, `clean`, forced or deleting pushes, `branch -D`, history rewrites, checkouts that throw work away |
+| `outside-write` | deny in a project, off for `--global` | edits and shell writes outside the project folder and the temporary folder |
+| `secret-exposure` | deny | reading `.env` files, private keys, `~/.ssh/`, cloud and GitHub credentials; dumping the environment |
+| `mcp-write` | ask | MCP tools the policy marks as write tools (Claude asks the person, Codex blocks); tools marked destructive are blocked |
+| `guard-integrity` | always on | changes to the policy, the hook files and the guard, and agent calls of `--with-guard`, `--without-guard`, uninstall, `update apply` and `update rollback` |
+
+How the guard is wired:
+
+| Client | Where | Shape |
+|---|---|---|
+| Claude Code | `.claude/settings.json` (`~/.claude/` for `--global`) | `PreToolUse`, no matcher, so every tool including MCP tools; `"onFailure": "block"` |
+| Codex | `.codex/hooks.json` (`$CODEX_HOME/hooks.json` for `--global`) | `PreToolUse`, matcher `*`: shell, `apply_patch` and MCP tools |
+| FreeHand | `$FREEHAND_HOME/config.json`, `--global` only | `pre_bash`; FreeHand's only tool is bash |
+
+The hook command carries the policy's SHA-256. If the policy changes after install, the guard blocks
+every call until you pin the new policy with `agentsmith install --with-guard` from a terminal. The
+guard also blocks when it cannot read its policy, its input or itself. Every decision adds one line to
+`.agentsmith/logs/guard-events.jsonl` with the rule and the action, never the command text.
+
+Know these limits before you rely on it:
+
+- Claude Code needs version 2.1.295 or newer for `onFailure`. With an older version, a guard that
+  cannot start lets the call through. `agentsmith doctor` warns (`guard-client-too-old`).
+- Codex reads a project's `.codex/hooks.json` only in a project you trust, and runs a hook only
+  after you approve it in `/hooks`; until then the guard does nothing. Codex lets the call through
+  when a hook fails. Its hooks do not see hosted tools such as web search. `agentsmith doctor` lists these as `guard-codex-trust-review` and
+  `guard-codex-fail-open`.
+- FreeHand reads hooks only from its user configuration, so a project install cannot guard it.
+
+`install --without-guard` and uninstall remove only what the guard wrote. A settings file that has not
+changed since the install goes back to its exact earlier bytes, and a file the guard created is
+deleted. If you changed the file in between, only the guard's entry is removed and your change stays.
+An edited policy is kept. `agentsmith doctor` shows a `guard` row per client and reports a missing
+runtime, a policy that no longer matches its hash, or a hook that does not block on failure.
+
+Tests: `python3 scripts/test-guard.py` (rules and the fail-closed matrix) and
+`python3 scripts/test-guard-install.py` (install, doctor and removal).
 
 ---
 

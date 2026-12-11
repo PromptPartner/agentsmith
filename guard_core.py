@@ -73,7 +73,8 @@ MAX_NESTING = 4
 
 ASK_PERSON = "If it is intended, ask the person to run it themselves or to change the guard policy."
 APPROVE_ONLY_IF = "Approve it only if it is intended."
-GUARD_RECOVERY = "To change the guard, the person runs `agentsmith install --without-guard` from a terminal."
+GUARD_RECOVERY = ("To change the guard, the person runs `agentsmith install --with-guard` or `--without-guard` "
+                  "from a terminal.")
 
 _SEVERITY = {"allow": 0, "ask": 1, "deny": 2}
 _PRIORITY = (INTEGRITY, *RULE_SETS)  # breaks ties between equally severe hits

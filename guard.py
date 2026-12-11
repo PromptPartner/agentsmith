@@ -45,8 +45,8 @@ MAX_POLICY_BYTES = 256 * 1024
 MAX_LOG_BYTES = 2 * 1024 * 1024
 LOG_ENV = "AGENTSMITH_GUARD_LOG"
 HERE = os.path.dirname(os.path.abspath(__file__))
-FAILURE_STEP = ("Ask the person to repair the guard (run `agentsmith install` again) or to remove it "
-                "(`agentsmith install --without-guard`) from a terminal.")
+FAILURE_STEP = ("Ask the person to repair the guard (`agentsmith install --with-guard`) or to remove it "
+                "(`agentsmith install --without-guard`) from a terminal, with --global for a user-wide guard.")
 CLAUDE_SHELL_TOOLS = ("Bash", "PowerShell")
 # Codex reports shell and unified exec (exec_command) as "Bash" (developers.openai.com/codex/hooks,
 # read 2026-12-10); the other names are older or internal spellings, checked as shell to be safe.
