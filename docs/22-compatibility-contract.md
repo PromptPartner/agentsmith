@@ -28,7 +28,7 @@ claim.
 
 Claude Code and Codex are the native-tier targets. The certified-tier matrix contains GitHub
 Copilot, Cursor, Gemini CLI, Windsurf/Devin, Cline, Roo Code, Aider, Continue, OpenHands, Goose,
-OpenCode, JetBrains Junie, Zed, Jules, and Pi. Tabby and LM Studio are not agent targets: they are
+OpenCode, JetBrains Junie, Zed, Jules, Pi, and FreeHand. Tabby and LM Studio are not agent targets: they are
 model backends. LM Studio, Ollama, and other local providers are reported only as part of a
 client-plus-model scenario.
 

@@ -19,8 +19,8 @@ read [the compatibility contract](22-compatibility-contract.md).
 
 `AGENTS.md` is canonical. Claude receives a generated `CLAUDE.md` that imports `AGENTS.md` (Claude Code reads `AGENTS.md` by itself only when no `CLAUDE.md` exists in the folder chain). Gemini CLI selects
 `AGENTS.md`; Aider, Continue, and Goose get minimal managed pointers. Copilot, Cursor,
-Windsurf/Devin, Cline, Roo Code, OpenHands, OpenCode, Junie, Zed, Jules, and Pi use the direct
-adapter.
+Windsurf/Devin, Cline, Roo Code, OpenHands, OpenCode, Junie, Zed, Jules, Pi, and FreeHand use the
+direct adapter.
 
 There are no instruction symlinks, imports other than Claude's `@AGENTS.md`, or independently
 editable duplicated cores. Shared Agent Skills live in `.agents/skills`; only Claude gets a required runtime copy.
@@ -29,7 +29,7 @@ editable duplicated cores. Shared Agent Skills live in `.agents/skills`; only Cl
 
 - **Native:** Claude Code and Codex.
 - **Certified targets:** GitHub Copilot, Cursor, Gemini CLI, Windsurf/Devin, Cline, Roo Code,
-  Aider, Continue, OpenHands, Goose, OpenCode, JetBrains Junie, Zed, Jules, and Pi.
+  Aider, Continue, OpenHands, Goose, OpenCode, JetBrains Junie, Zed, Jules, Pi, and FreeHand.
 - **Community-compatible:** expected to consume `AGENTS.md`, but not tested by this project.
 
 “Certified target” names the intended tier, not a passed claim. Unsupported and unverified remain
@@ -64,20 +64,22 @@ hook or MCP surface to make the matrix look complete.
 | Codex | `$CODEX_HOME/AGENTS.md` | `CODEX_HOME`, default `~/.codex` |
 | OpenCode | `~/.config/opencode/AGENTS.md` | none; see the `XDG_CONFIG_HOME` note |
 | Pi | `$PI_CODING_AGENT_DIR/AGENTS.md` | `PI_CODING_AGENT_DIR`, default `~/.pi/agent`; a leading `~` is expanded |
+| FreeHand | `$FREEHAND_HOME/AGENTS.md` | `FREEHAND_HOME`, default `~/.freehand`; must be absolute, because FreeHand does not expand `~` |
 
 Other agents have no user-level file that AgentSmith manages. A global install warns for each of
 them, writes nothing for them, and leaves them out of its "installed for" line. Install those agents
 per project with `--target`. A global install, `update plan`, `update apply`, and a global
 `--uninstall` refuse an agent whose file is another agent's rules file, selected or not, for
 example when `CODEX_HOME` points at `~/.config/opencode`. They also refuse a file in the root of a
-project installation. Uninstall checks this before it removes anything. It also leaves Pi's file in
-place when the global installation record does not list Pi, because `PI_CODING_AGENT_DIR` can point
-anywhere.
+project installation. Uninstall checks this before it removes anything. It also leaves Pi's and
+FreeHand's files in place when the global installation record does not list that agent, because
+`PI_CODING_AGENT_DIR` and `FREEHAND_HOME` can point anywhere.
 
 These destinations are fixed in code, not read from `config/agents.json`. A staged update reads the
 candidate release's registry, so registry data must not decide where the trusted updater writes.
-For a global install with Pi, plans and rollback receipts record `PI_CODING_AGENT_DIR`; run
-`update apply` and `update rollback` with the same value that `update plan` saw. The value must be
+For a global install with Pi or FreeHand, plans and rollback receipts record `PI_CODING_AGENT_DIR`
+or `FREEHAND_HOME`; run `update apply` and `update rollback` with the same value that `update plan`
+saw. An update never rewrites `$FREEHAND_HOME/config.json`. The value must be
 absolute or start with `~/`. AgentSmith refuses a relative value, because Pi resolves it against
 its own working directory.
 
@@ -102,6 +104,14 @@ its own working directory.
   non-interactive runs skip them without notice. Use `install --global --with-skills` for Pi.
 - Pi loads one context file per folder and checks `AGENTS.override.md` first. If the agent folder
   contains `AGENTS.override.md`, Pi ignores the managed `AGENTS.md`.
+
+**FreeHand notes**
+
+- FreeHand reads `$FREEHAND_HOME/AGENTS.md`, then each folder from the repository root down to the
+  working folder. In each folder it reads `AGENTS.md`, or `CLAUDE.md` when no `AGENTS.md` exists.
+  It reads project files and project skills only in a folder you have trusted.
+- FreeHand runs on macOS and Linux (and Linux under WSL2). Its certification is pending: the evidence
+  so far is fixture tests, not a recorded FreeHand session.
 
 ## Operating systems and evidence
 

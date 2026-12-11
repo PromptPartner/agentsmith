@@ -59,7 +59,7 @@ TRACKER_ALLOWED = (
 )
 AGENT_IDS = (
     "claude", "codex", "github-copilot", "cursor", "gemini-cli", "windsurf-devin", "cline", "roo-code", "aider",
-    "continue", "openhands", "goose", "opencode", "jetbrains-junie", "zed", "jules", "pi",
+    "continue", "openhands", "goose", "opencode", "jetbrains-junie", "zed", "jules", "pi", "freehand",
 )
 GROUPS = {
     "native": ("claude", "codex"),
@@ -76,6 +76,7 @@ GLOBAL_INSTRUCTION_TARGETS: dict[str, tuple[str, str]] = {
     "claude": ("home", ".claude/CLAUDE.md"),
     "opencode": ("home", ".config/opencode/AGENTS.md"),
     "pi": ("pi_home", "AGENTS.md"),
+    "freehand": ("freehand_home", "AGENTS.md"),
 }
 SAFETY_MODES = ("cautious", "trusted", "container")
 # The native settings each safety mode writes. Container keeps human approval but turns off the
@@ -265,8 +266,26 @@ def absolute_pi_home() -> Path:
     return path
 
 
+def freehand_home() -> Path:
+    # FreeHand's folder. FreeHand does not expand "~" in FREEHAND_HOME, so AgentSmith does not either.
+    configured = os.environ.get("FREEHAND_HOME")
+    return Path(configured) if configured else home_dir() / ".freehand"
+
+
+def absolute_freehand_home() -> Path:
+    """FreeHand's folder for a managed write or update; a relative setting is refused."""
+    path = freehand_home()
+    if not path.is_absolute():
+        raise CliError(
+            f"FREEHAND_HOME is a relative path ({os.environ.get('FREEHAND_HOME')!r}); FreeHand resolves it against "
+            "its own working directory and does not expand ~, so AgentSmith cannot know where FreeHand reads its "
+            "rules and hooks. Set an absolute path and rerun."
+        )
+    return path
+
+
 def global_roots() -> dict[str, Path]:
-    return {"home": home_dir(), "codex_home": codex_home(), "pi_home": pi_home()}
+    return {"home": home_dir(), "codex_home": codex_home(), "pi_home": pi_home(), "freehand_home": freehand_home()}
 
 
 def update_roots(target: Path, installation: dict[str, Any]) -> dict[str, Path]:
@@ -274,6 +293,8 @@ def update_roots(target: Path, installation: dict[str, Any]) -> dict[str, Path]:
     roots = {"target": target, "home": home_dir().resolve(), "codex_home": codex_home().resolve()}
     if installation["scope"] == "global" and "pi" in installation["agents"]:
         roots["pi_home"] = absolute_pi_home().resolve()
+    if installation["scope"] == "global" and "freehand" in installation["agents"]:
+        roots["freehand_home"] = absolute_freehand_home().resolve()
     return roots
 
 
@@ -298,6 +319,8 @@ def global_instruction_destinations(agents: Iterable[str]) -> dict[str, Path]:
     selected = [agent_id for agent_id in GLOBAL_INSTRUCTION_TARGETS if agent_id in agents]
     if "pi" in selected:
         roots["pi_home"] = absolute_pi_home()
+    if "freehand" in selected:
+        roots["freehand_home"] = absolute_freehand_home()
     destinations: dict[str, Path] = {}
     for agent_id in selected:
         root_name, relative = GLOBAL_INSTRUCTION_TARGETS[agent_id]
@@ -311,7 +334,8 @@ def global_instruction_destinations(agents: Iterable[str]) -> dict[str, Path]:
             ):
                 raise CliError(
                     f"{agent_id} and {other} resolve to the same instruction file {path}; give each its own "
-                    "location (for example a different CODEX_HOME or PI_CODING_AGENT_DIR) or install them separately"
+                    "location (for example a different CODEX_HOME, PI_CODING_AGENT_DIR or FREEHAND_HOME) or install them "
+                    "separately"
                 )
         if project_installation_at(path.parent):
             raise CliError(
@@ -3127,7 +3151,9 @@ def validated_plan(path: Path) -> dict[str, Any]:
         raise CliError("Plan scope and installation manifest disagree")
     expected_roots = {name: str(root) for name, root in update_roots(expected_target, installation).items()}
     if plan["roots"] != expected_roots or Path(plan["target"]).resolve() != expected_target:
-        raise CliError("Plan roots do not match the current target, HOME, CODEX_HOME, and PI_CODING_AGENT_DIR")
+        raise CliError(
+            "Plan roots do not match the current target, HOME, CODEX_HOME, PI_CODING_AGENT_DIR, and FREEHAND_HOME"
+        )
     if plan["scope"] == "global":
         global_instruction_destinations(installation["agents"])
     if not isinstance(plan["fingerprints"], list):
@@ -3223,7 +3249,8 @@ def recheck_plan_fingerprints(plan: dict[str, Any]) -> None:
 
 
 def copy_plan_inputs_to_shadow(plan: dict[str, Any], shadow_roots: dict[str, Path]) -> None:
-    current = {"target": Path(plan["target"]), "home": home_dir(), "codex_home": codex_home(), "pi_home": pi_home()}
+    current = {"target": Path(plan["target"]), "home": home_dir(), "codex_home": codex_home(), "pi_home": pi_home(),
+               "freehand_home": freehand_home()}
     # Installed files spell roots as configured, so translate that spelling too, but only for a
     # planned root and only when it is absolute: a relative setting such as "." is not a path in text.
     live_roots = {
@@ -3557,6 +3584,9 @@ def allowed_update_path(root_name: str, relative: str, installation: dict[str, A
         return relative in {"AGENTS.md", "config.toml", "hooks.json"}
     if root_name == "pi_home":
         return relative == "AGENTS.md" and selected_global_agent("pi", installation)
+    if root_name == "freehand_home":
+        # config.json holds the person's own FreeHand settings; an update never rewrites it.
+        return relative == "AGENTS.md" and selected_global_agent("freehand", installation)
     return False
 
 
@@ -3604,6 +3634,7 @@ def stage_planned_update(
         "home": temporary_root / "home",
         "codex_home": temporary_root / "codex-home",
         "pi_home": temporary_root / "pi-home",
+        "freehand_home": temporary_root / "freehand-home",
     }
     for root in shadow_roots.values():
         root.mkdir(parents=True, exist_ok=True)
@@ -3615,8 +3646,9 @@ def stage_planned_update(
         "HOME": str(shadow_roots["home"]),
         "USERPROFILE": str(shadow_roots["home"]),
         "CODEX_HOME": str(shadow_roots["codex_home"]),
-        # Without this, a staged install would write the user's real Pi agent folder.
+        # Without these, a staged install would write the user's real Pi or FreeHand folder.
         "PI_CODING_AGENT_DIR": str(shadow_roots["pi_home"]),
+        "FREEHAND_HOME": str(shadow_roots["freehand_home"]),
         "GIT_TERMINAL_PROMPT": "0",
     }
     install_arguments = install_arguments_from_manifest(plan, shadow_roots["target"])
@@ -4067,6 +4099,8 @@ def cmd_update_rollback(args: argparse.Namespace) -> int:
     # Receipts written before Pi support carry no pi_home root and cannot name one in a change.
     if "pi_home" in receipt["roots"] and receipt["roots"]["pi_home"] != str(pi_home().resolve()):
         raise CliError("Rollback receipt does not match the current PI_CODING_AGENT_DIR")
+    if "freehand_home" in receipt["roots"] and receipt["roots"]["freehand_home"] != str(freehand_home().resolve()):
+        raise CliError("Rollback receipt does not match the current FREEHAND_HOME")
     if receipt["scope"] == "global" and receipt["roots"].get("target") != expected_home:
         raise CliError("Global rollback receipt target does not match HOME")
     for change in receipt["changes"]:
@@ -4602,16 +4636,18 @@ def remove_owned_skills(
 def uninstall(args: argparse.Namespace, agents: list[str], target: Path) -> int:
     ownership = load_state(home_dir() if args.global_mode else target)
     if args.global_mode:
-        # PI_CODING_AGENT_DIR can point anywhere, so Pi's file is removed only when the global
-        # record says AgentSmith installed Pi. Claude, Codex and OpenCode keep their existing
-        # behaviour: every global install replaces the record, which would block valid uninstalls.
+        # PI_CODING_AGENT_DIR and FREEHAND_HOME can point anywhere, so their files are removed only
+        # when the global record says AgentSmith installed that agent. Claude, Codex and OpenCode keep
+        # their existing behaviour: every global install replaces the record, which would block valid
+        # uninstalls.
         record = ownership.get("installation")
-        if "pi" in agents and isinstance(record, dict) and "pi" not in record.get("agents", []):
-            warn(
-                "The global installation record does not list pi, so its rules file is left in place. If "
-                "AgentSmith installed it, run install --global --agent pi first, then uninstall."
-            )
-            agents = [agent_id for agent_id in agents if agent_id != "pi"]
+        for movable in ("pi", "freehand"):
+            if movable in agents and isinstance(record, dict) and movable not in record.get("agents", []):
+                warn(
+                    f"The global installation record does not list {movable}, so its rules file is left in place. "
+                    f"If AgentSmith installed it, run install --global --agent {movable} first, then uninstall."
+                )
+                agents = [agent_id for agent_id in agents if agent_id != movable]
         global_instruction_destinations(agents)  # refuse before anything is removed
     remove_default_statuslines(agents, target, args.global_mode, dry_run=args.dry_run)
     canonical, generated = instruction_paths(target, agents, args.global_mode)
@@ -4712,7 +4748,8 @@ def install_destinations(target: Path, agents: list[str], profiles: list[str], a
         paths.extend((root, root / relative) for relative in relatives)
 
     if args.global_mode:
-        roots = {**global_roots(), **({"pi_home": absolute_pi_home()} if "pi" in agents else {})}
+        roots = {**global_roots(), **({"pi_home": absolute_pi_home()} if "pi" in agents else {}),
+                 **({"freehand_home": absolute_freehand_home()} if "freehand" in agents else {})}
         for agent_id, path in global_instruction_destinations(agents).items():
             paths.append((roots[GLOBAL_INSTRUCTION_TARGETS[agent_id][0]], path))
         add(home, ".agentsmith/state.json")
@@ -5059,6 +5096,8 @@ def resolve_doctor_path(value: str, base: Path | None = None) -> Path:
     for marker, destination in (
         ("${PI_CODING_AGENT_DIR}", pi_home()),
         ("$PI_CODING_AGENT_DIR", pi_home()),
+        ("${FREEHAND_HOME}", freehand_home()),
+        ("$FREEHAND_HOME", freehand_home()),
         ("${CODEX_HOME}", codex_home()),
         ("$CODEX_HOME", codex_home()),
         ("${HOME}", runtime_home),
