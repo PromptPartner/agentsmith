@@ -16,7 +16,8 @@ note) but the writing does not. The same levers make each one predictable, so th
 same *process* every run rather than producing the same output.
 
 When the document is a harness surface — a `core/` rule, a profile, a skill, a hook — read
-[`HARNESS-SURFACES.md`](HARNESS-SURFACES.md) for where it goes and what it costs.
+[`HARNESS-SURFACES.md`](HARNESS-SURFACES.md) for where it goes, what it costs, and what a core line
+or a skill body must contain.
 
 ## Instruction vocabulary
 `AGENTS.md` is the canonical portable instruction file. Never infer the active agent from this

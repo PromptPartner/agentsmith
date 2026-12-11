@@ -6,6 +6,7 @@ from __future__ import annotations
 import _fixture_git  # first: keeps every Git fixture out of an inherited repository
 _fixture_git.isolate()
 import builtins
+import faulthandler
 import hashlib
 import importlib.util
 import json
@@ -30,6 +31,36 @@ CHILD_EXIT = re.compile(
     r"\Achild process exit=(-?[0-9]{1,5}) in (prepared|making|checking|retrying|resuming|accepted|escalated|interrupted|unknown); "
     r"exception=([A-Za-z_][A-Za-z0-9_.]{0,63}); location=(autonomous-run\.py:[1-9][0-9]{0,5}|unknown)\Z"
 )
+GRAPH_CALL_TIMEOUT = 180
+# A graph call has stalled past its timeout on Windows CI (KNOWN-ISSUES.md, 2026-11-25). Well
+# before the timeout kills the graph, this process and each fixture process under it dump the
+# stack of every thread, so the next stall shows where each one waits.
+HANG_DUMP_SECONDS = 150
+# Prepended to each fixture launcher. The dump goes to hang-<launcher>-<pid>.txt beside it, not to
+# stderr: a child that stalls on a full stderr pipe would block on its own dump too.
+HANG_DUMP_PREAMBLE = textwrap.dedent('''\
+    import faulthandler as _faulthandler, os as _os, time as _time
+    if __name__ == "__main__" and _os.environ.get("AGENTSMITH_HANG_DUMP_AT"):
+        _left = float(_os.environ["AGENTSMITH_HANG_DUMP_AT"]) - _time.time()
+        if _left > 0:
+            _name = "hang-%s-%d.txt" % (_os.path.basename(__file__)[:-3], _os.getpid())
+            _hang_file = open(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), _name),
+                              "w", encoding="utf-8")
+            _faulthandler.dump_traceback_later(_left, exit=False, file=_hang_file)
+    ''')
+
+
+def hang_dumps(folder: Path) -> str:
+    """The stacks that fixture processes dumped before a call's timeout, one block per process."""
+    blocks = []
+    for path in sorted(folder.glob("hang-*.txt")):
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            continue
+        if text:
+            blocks.append(f"{path.stem}:\n{text[-6000:]}")
+    return "\n".join(blocks)
 
 
 def failed_node_diagnostics(events_path: Path, child_root: Path) -> str:
@@ -126,7 +157,7 @@ class GraphDispatchTests(unittest.TestCase):
         # Test-only launchers keep fake-client lifecycle coverage independent of
         # native role support. Real Git and the platform verifier still execute.
         self.controller_cli = fake / "controller.py"
-        self.controller_cli.write_text(textwrap.dedent(f'''\
+        self.controller_cli.write_text(HANG_DUMP_PREAMBLE + textwrap.dedent(f'''\
             import importlib.util
             from pathlib import Path
             import sys
@@ -199,7 +230,7 @@ class GraphDispatchTests(unittest.TestCase):
                 raise SystemExit(controller.main())
             '''), encoding="utf-8")
         self.graph_cli = fake / "graph.py"
-        self.graph_cli.write_text(textwrap.dedent(f'''\
+        self.graph_cli.write_text(HANG_DUMP_PREAMBLE + textwrap.dedent(f'''\
             import sys
             from pathlib import Path
             sys.path.insert(0, {str(ROOT)!r})
@@ -426,12 +457,27 @@ class GraphDispatchTests(unittest.TestCase):
         self.assertTrue(done(), f"{failure} within {window:.1f} s of the graph's verifier probe\n"
                                 f"{self.timeline()}")
 
+    def timeout_report(self, action: str, stalled: subprocess.TimeoutExpired) -> str:
+        """A stalled call's partial output, timeline and the stacks its processes dumped."""
+        partial = stalled.stderr or b""
+        partial = partial.decode("utf-8", errors="replace") if isinstance(partial, bytes) else partial
+        return (f"graph {action} did not finish within {stalled.timeout:g} s\n"
+                f"graph stderr so far:\n{partial[-4000:]}\n{self.timeline()}\n"
+                f"stack dumps:\n{hang_dumps(self.fake_client.parent) or 'none'}")
+
     def invoke(self, action: str, *, diagnose_unexpected: bool = True) -> subprocess.CompletedProcess[str]:
-        result = subprocess.run(
-            [sys.executable, str(self.graph_cli), "graph", action, "--graph", self.graph_path,
-             "--target", str(self.repo), "--json"], cwd=self.repo, env=self.environment,
-            text=True, capture_output=True, check=False, timeout=180,
-        )
+        faulthandler.dump_traceback_later(HANG_DUMP_SECONDS, exit=False)
+        environment = {**self.environment, "AGENTSMITH_HANG_DUMP_AT": f"{time.time() + HANG_DUMP_SECONDS:.3f}"}
+        try:
+            result = subprocess.run(
+                [sys.executable, str(self.graph_cli), "graph", action, "--graph", self.graph_path,
+                 "--target", str(self.repo), "--json"], cwd=self.repo, env=environment,
+                text=True, capture_output=True, check=False, timeout=GRAPH_CALL_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired as stalled:
+            raise AssertionError(self.timeout_report(action, stalled)) from stalled
+        finally:
+            faulthandler.cancel_dump_traceback_later()
         if diagnose_unexpected and action in {"start", "resume"} and result.returncode:
             events = self.repo / ".git/agentsmith-graphs/dispatch-fixture/events.jsonl"
             if events.is_file():
@@ -465,6 +511,40 @@ class GraphDispatchTests(unittest.TestCase):
         self.assertIn("no supported fail-closed trusted-state sandbox", probe.stderr)
         self.assertFalse((self.repo / ".git/agentsmith-runs").exists())
         self.assertFalse((self.fake_client.parent / "starts.log").exists())
+
+    def test_fixture_process_dumps_its_stack_before_the_call_times_out(self) -> None:
+        folder = self.fake_client.parent
+        for launcher in (self.controller_cli, self.graph_cli):
+            self.assertTrue(launcher.read_text(encoding="utf-8").startswith(HANG_DUMP_PREAMBLE), launcher.name)
+        waiter = folder / "waiter.py"
+        waiter.write_text(HANG_DUMP_PREAMBLE + textwrap.dedent('''\
+            import time
+            def wait_in_the_stalled_step():
+                time.sleep(3)
+            if __name__ == "__main__":
+                wait_in_the_stalled_step()
+            '''), encoding="utf-8")
+        subprocess.run([sys.executable, str(waiter)], env=self.environment, check=True, timeout=30)
+        self.assertEqual(list(folder.glob("hang-*.txt")), [], "no dump is armed without the variable")
+        armed = {**self.environment, "AGENTSMITH_HANG_DUMP_AT": f"{time.time() + 0.5:.3f}"}
+        subprocess.run([sys.executable, str(waiter)], env=armed, check=True, timeout=30)
+        dumps = hang_dumps(folder)
+        self.assertIn("hang-waiter-", dumps)
+        self.assertIn("wait_in_the_stalled_step", dumps)
+
+    def test_timeout_report_carries_partial_output_and_stack_dumps(self) -> None:
+        (self.fake_client.parent / "hang-graph-4242.txt").write_text(
+            'Thread 0x1 (most recent call first):\n  File "graph.py", line 9 in stalled_step\n',
+            encoding="utf-8")
+        (self.fake_client.parent / "hang-controller-4343.txt").write_text("", encoding="utf-8")
+        stalled = subprocess.TimeoutExpired(["graph", "start"], GRAPH_CALL_TIMEOUT, stderr=b"partial graph output")
+        report = self.timeout_report("start", stalled)
+        self.assertIn(f"graph start did not finish within {GRAPH_CALL_TIMEOUT} s", report)
+        self.assertIn("partial graph output", report)
+        self.assertIn("hang-graph-4242:", report)
+        self.assertIn("stalled_step", report)
+        self.assertNotIn("hang-controller-4343", report, "an unfired dump file adds nothing")
+        self.assertIn("maker starts: none", report)
 
     def test_autonomy_pause_refuses_graph_start_before_any_state(self) -> None:
         (self.repo / ".harness/AUTONOMY_PAUSED").write_text("paused for review\n", encoding="utf-8")

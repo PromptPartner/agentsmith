@@ -153,6 +153,14 @@ large or uncertain to plan in one pass. Agentsmith adapts those concepts to a re
 terminal spec and retains its own external-write consent and decision/implementation ticket split.
 → [the upstream skill](https://github.com/mattpocock/skills/blob/main/skills/engineering/wayfinder/SKILL.md)
 
+**SkillLens** (Huang et al., Microsoft, 2026; MIT) — a study of which agent skills actually help.
+Three qualities predicted a skill's value best: it names the specific way agents fail in that
+domain, it gives steps concrete enough to run, and it lists tempting actions to avoid, each with
+its reason. Asking a model to judge skill text without such criteria did no better than chance.
+`writing-rules` adapts the three as a review check for `SKILL.md` files. Idea adapted, no text
+copied.
+→ [arXiv 2605.23899](https://arxiv.org/abs/2605.23899) · [the rubric](https://github.com/microsoft/SkillLens/blob/main/data/meta_skills/quality_rubric_3dim.md)
+
 **Cobus Greyling — *Loop Engineering*** (MIT, 2026) — the source for `profiles/autonomous-loops.md`.
 Its framing draws the line this harness sits on: **`Harness = single session setup` / `Loop = harness
 + schedule + state + verification chain`** — Agentsmith is the harness, the profile governs the layer
@@ -219,6 +227,16 @@ and quoted Green on agents in separate sandboxes passing instructions through a 
 cache. Hence budgets that refuse to start when missing, and private temporary and cache folders for
 the verifier and checker.
 → [hard budget caps](https://simonwillison.net/2026/Oct/3/default-hard-budget-caps/) (3 Oct) · [Matthew Green](https://simonwillison.net/2026/Oct/1/matthew-green/) (1 Oct)
+
+## The rule tiers
+
+**Freehand** (Zeng et al., Microsoft, December 2026) — a minimal harness that beat each frontier
+model's own harness at lower cost, while weaker models still did better with theirs. AgentSmith
+cites it as outside evidence for lean rules on frontier models and for keeping `guided` for
+smaller ones. It tested whole harnesses, not instruction files or safety rules, and most of its
+single comparisons are underpowered; [Rule tiers](33-rule-tiers.md) gives the numbers and the
+limits. No code or text was taken.
+→ [arXiv 2612.02442](https://arxiv.org/abs/2612.02442) · [code](https://github.com/microsoft/FreeHand)
 
 ## Complementary work (not influences)
 
