@@ -7159,8 +7159,10 @@ def verification_phase_categories(label: str, command: str) -> list[str]:
     executable = arguments[0] if arguments else ""
     tail = arguments[1:]
     python_module = tail[1] if executable in {"python", "python3", "py"} and len(tail) >= 2 and tail[0] == "-m" else ""
-    # `secret-scan` counts through any launcher: on PATH or the project's own.
+    # `agentsmith check <kind>` and `secret-scan` count through any launcher: on PATH or the project's own.
     launcher = executable.replace("\\", "/").rsplit("/", 1)[-1]
+    checks = import_check_module("checks")
+    data_check = checks.CHECK_CATEGORIES.get(checks.check_kind(arguments) or "")
     categories: list[str] = []
     if label_tokens & {"build", "compile"} or (
         executable in {"go", "cargo"} and tail[:1] == ["build"]
@@ -7172,11 +7174,13 @@ def verification_phase_categories(label: str, command: str) -> list[str]:
         categories.append("type_check")
     if label_tokens & {"lint", "static", "syntax"} or executable in {"ruff", "flake8", "shellcheck"} or python_module in {"ruff", "flake8"} or (
         executable == "cargo" and tail[:1] == ["clippy"]
-    ) or (executable == "go" and tail[:1] == ["vet"]) or (executable == "bash" and tail[:1] == ["-n"]):
+    ) or (executable == "go" and tail[:1] == ["vet"]) or (executable == "bash" and tail[:1] == ["-n"]) or (
+        data_check == "lint_static_analysis"
+    ):
         categories.append("lint_static_analysis")
     if label_tokens & {"test", "tests", "unit", "integration"} or executable == "pytest" or python_module in {"unittest", "pytest"} or (
         executable in {"npm", "go", "cargo"} and tail[:1] == ["test"]
-    ):
+    ) or data_check == "unit_integration_tests":
         categories.append("unit_integration_tests")
     if label_tokens & {"audit", "vulnerability", "vulnerabilities", "dependency", "dependencies"} or executable in {"pip-audit", "govulncheck"} or python_module == "pip_audit" or (
         executable in {"cargo", "npm"} and tail[:1] == ["audit"]
@@ -7186,7 +7190,7 @@ def verification_phase_categories(label: str, command: str) -> list[str]:
         launcher in {"agentsmith", "agentsmith.cmd", "agentsmith.exe"} and tail[:1] == ["secret-scan"]
     ):
         categories.append("secret_scan")
-    if label_tokens & {"exercise", "e2e", "smoke"} or "end-to-end" in label.lower():
+    if label_tokens & {"exercise", "e2e", "smoke"} or "end-to-end" in label.lower() or data_check == "real_path_exercise":
         categories.append("real_path_exercise")
     if label_tokens & {"evaluation", "rubric", "review", "judgment"}:
         categories.append("judgment_evaluation")
@@ -7450,6 +7454,14 @@ def build_verification_plan(target: Path) -> dict[str, Any]:
         for path in files:
             if path.suffix == ".sh":
                 evidence.append({"kind": "source", "path": relative[path], "detail": "shell source file"})
+    # Data work is seen by file names alone: discovery reads no data bytes, and data files can run to
+    # gigabytes, so they are evidence (a new or removed one still makes a saved plan stale) but are
+    # left out of the content fingerprint.
+    checks = import_check_module("checks")
+    hashed_paths = {item["path"] for item in evidence}
+    data = checks.discover_data(target)
+    for path, detail in data["signals"]:
+        evidence.append({"kind": "source", "path": path, "detail": detail})
 
     unresolved: list[dict[str, Any]] = []
     software_stacks = [item for item in detected_stacks if item["name"] in {"python", "node", "go", "rust"}]
@@ -7564,6 +7576,14 @@ def build_verification_plan(target: Path) -> dict[str, Any]:
                         "lint_static_analysis", "shell-syntax", command, "shell-bash-syntax", shell_sources[0],
                         "Shell source files can be parsed without executing them.",
                     ))
+        if data["roots"]:
+            proposed.append(verification_proposal(
+                "lint_static_analysis", "data-structure",
+                checks.launcher_command(target, "check", "schema", *data["roots"]),
+                "data-files-structure", data["tabular"][0],
+                "Data files are present; the check parses them and names any row that does not fit its header.",
+                confidence="medium", requires_review=True,
+            ))
 
     proposed.sort(key=lambda item: (VERIFICATION_CATEGORIES.index(item["category"]), item["label"], item["source_path"]))
     existing_commands = {label: command for _, label, command, _ in existing_runtime}
@@ -7608,6 +7628,21 @@ def build_verification_plan(target: Path) -> dict[str, Any]:
         warnings.append({
             "code": "tool-unavailable",
             "message": f"Tool '{tool}' required by phase '{label}' is not available on PATH; the phase remains unverified.",
+        })
+    if data["total"] > len(data["signals"]):
+        warnings.append({
+            "code": "data-evidence-truncated",
+            "message": f"{data['total']} data files were found; the first {len(data['signals'])} are listed as evidence.",
+        })
+    configured_checks = {checks.command_check_kind(command) for _, _, command, _ in existing_runtime}
+    if data["total"] and not configured_checks & checks.HAND_WRITTEN_KINDS:
+        warnings.append({
+            "code": "data-checks-by-hand",
+            "message": (
+                "Data files were found. Discovery cannot tell which output reconciles to which input, which "
+                "column is a key, or what the control total is, so add reconcile, totals, keys and "
+                "traced-record phases yourself; 'agentsmith check <kind> --help' explains each."
+            ),
         })
     proposed_by_category = {
         category: [phase["source_path"] for phase in proposed if phase["category"] == category]
@@ -7662,7 +7697,7 @@ def build_verification_plan(target: Path) -> dict[str, Any]:
         if coverage["build"]["state"] == "missing":
             coverage["build"] = {"state": "not-applicable", "evidence": ["No build artifact was detected."], "gap": None}
 
-    input_paths = sorted({item["path"] for item in evidence})
+    input_paths = sorted(hashed_paths)
     fingerprint_files = [
         {"path": path, "sha256": file_sha256(safe_update_path(target, path))}
         for path in input_paths
@@ -7987,6 +8022,8 @@ def cmd_verify_discover(args: argparse.Namespace) -> int:
     if plan["unresolved"]:
         for item in plan["unresolved"]:
             print(f"Unresolved [{item['code']}]: {item['message']}")
+    for item in plan["warnings"]:
+        print(f"Warning [{item['code']}]: {item['message']}")
     print("Discovery did not run repository commands and does not prove the configured checks pass.")
     if args.save:
         print(f"Saved the reviewable plan to {destination}")

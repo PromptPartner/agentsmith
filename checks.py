@@ -16,7 +16,7 @@ Each check module registers its kinds with `register(kinds, redact=...)`: one pa
 `check_handler` set to a function that takes the parsed arguments and returns the exit code.
 `agentsmith.py` calls every module's `register` from `register_check_kinds`.
 
-This module also writes the project's launcher into verify presets (`preset_for_target`).
+This module also serves verification discovery (`discover_data`) and the preset launcher rewrite.
 """
 
 from __future__ import annotations
@@ -851,3 +851,94 @@ def preset_for_target(text: str, target: Path, *, windows: bool | None = None) -
     """Presets name the POSIX Python-install launcher; write the one this target and platform can run."""
     launcher = project_launcher(target, windows=windows)
     return text if launcher == POSIX_LAUNCHER else text.replace(POSIX_LAUNCHER + " ", launcher + " ")
+
+
+# ── verification discovery ───────────────────────────────────────────────────────────────────────
+
+CHECK_CATEGORIES = {
+    "schema": "lint_static_analysis",
+    "reconcile": "unit_integration_tests",
+    "totals": "unit_integration_tests",
+    "keys": "unit_integration_tests",
+    "traced-record": "real_path_exercise",
+}
+HAND_WRITTEN_KINDS = {"reconcile", "totals", "keys", "traced-record"}
+DATA_FOLDER_NAMES = {"data", "datasets", "dataset", "raw", "processed", "staging", "output", "outputs",
+                     "exports", "export", "input", "inputs", "warehouse"}
+BINARY_SUFFIXES = {".parquet": "Parquet", ".feather": "Feather", ".arrow": "Arrow", ".avro": "Avro", ".orc": "ORC"}
+DATA_EVIDENCE_LIMIT = 50
+PROPOSAL_ROOT_LIMIT = 10
+
+
+def check_kind(arguments: list[str]) -> str | None:
+    """The kind when a command runs `agentsmith check <kind>` through any AgentSmith launcher."""
+    if len(arguments) < 3:
+        return None
+    program = arguments[0].strip('"').replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if program not in {"agentsmith", "agentsmith.cmd", "agentsmith.exe"} or arguments[1].lower() != "check":
+        return None
+    kind = arguments[2].lower()
+    return kind if kind in CHECK_CATEGORIES else None
+
+
+def command_check_kind(command: str, *, posix: bool | None = None) -> str | None:
+    posix = os.name != "nt" if posix is None else posix
+    try:
+        arguments = [item.strip('"') for item in shlex.split(command, posix=posix)]
+    except ValueError:
+        return None
+    return check_kind(arguments)
+
+
+def data_signal(relative: Path) -> str | None:
+    """Describe a file that marks data work, or None. Discovery reads no bytes of these files."""
+    name = relative.name.lower()
+    suffix = relative.suffix.lower()
+    if name == "dbt_project.yml":
+        return "dbt project file (not run by discovery)"
+    if suffix in {".csv", ".tsv", ".tab"}:
+        return "delimited data file (rows not read by discovery)"
+    if suffix in {".jsonl", ".ndjson"}:
+        return "JSON Lines data file (rows not read by discovery)"
+    if suffix == ".json" and any(part.lower() in DATA_FOLDER_NAMES for part in relative.parts[:-1]):
+        return "JSON file in a data folder (check it by name: check schema FILE)"
+    if suffix in BINARY_SUFFIXES:
+        return f"{BINARY_SUFFIXES[suffix]} data file (not inspected: no standard-library reader)"
+    if suffix == ".ipynb":
+        return "notebook (not run by discovery)"
+    if suffix == ".sql":
+        return "SQL source (not run by discovery)"
+    return None
+
+
+def discover_data(target: Path) -> dict[str, Any]:
+    """Data signals under the target, the tabular files among them, and the roots a structure check covers."""
+    signals: list[tuple[str, str]] = []
+    tabular: list[str] = []
+    for directory, names, files in os.walk(target, followlinks=False):
+        current = Path(directory)
+        names[:] = sorted(name for name in names
+                          if not name.startswith(".") and name.lower() not in SKIPPED_FOLDERS
+                          and not (current / name).is_symlink())
+        for name in sorted(files):
+            path = current / name
+            if name.startswith(".") or path.is_symlink() or not path.is_file():
+                continue
+            relative = path.relative_to(target)
+            detail = data_signal(relative)
+            if detail is None:
+                continue
+            signals.append((relative.as_posix(), detail))
+            if relative.suffix.lower() in WALKED_SUFFIXES:
+                tabular.append(relative.as_posix())
+    signals.sort()
+    tabular.sort()
+    roots = sorted({path.split("/", 1)[0] for path in tabular})
+    if len(roots) > PROPOSAL_ROOT_LIMIT:
+        roots = ["."]
+    return {
+        "signals": signals[:DATA_EVIDENCE_LIMIT],
+        "total": len(signals),
+        "tabular": tabular,
+        "roots": roots,
+    }

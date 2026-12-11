@@ -471,5 +471,120 @@ class PresetTests(Fixture):
         self.assertNotIn("tool-unavailable", {item["code"] for item in plan["warnings"]})
 
 
+class DiscoveryTests(Fixture):
+    def data_project(self) -> Path:
+        project = self.root / "data project"
+        project.mkdir()
+        result = self.cli("install", "--agent", "codex", "--profile", "data-crunching", "--assemble-only",
+                          "--target", str(project))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.write("data/raw/orders.csv", ORDERS, base=project)
+        self.write("data/out/summary.jsonl", '{"customer_id": 10, "revenue": 125.25}\n', base=project)
+        self.write("report.tsv", "a\tb\n1\t2\n", base=project)
+        self.write("data/meta.json", '{"source": "export"}', base=project)
+        self.write("data/lake/orders.parquet", "PAR1", base=project)
+        self.write("notebooks/explore.ipynb", "{}", base=project)
+        self.write("models/orders.sql", "select 1\n", base=project)
+        self.write("dbt_project.yml", "name: shop\n", base=project)
+        self.write("tests/fixtures/sample.csv", "a,b\n1\n", base=project)
+        return project
+
+    def discover(self, project: Path, *extra: str, cwd: Path | None = None) -> dict:
+        result = self.cli("verify", "discover", "--target", str(project), "--json", *extra, cwd=cwd)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return json.loads(result.stdout)
+
+    def assert_plan_v1(self, plan: dict) -> None:
+        schema = json.loads(PLAN_SCHEMA.read_text(encoding="utf-8"))
+        properties = schema["properties"]
+        stacks = properties["detected_stacks"]["items"]["properties"]["name"]["enum"]
+        kinds = properties["evidence"]["items"]["properties"]["kind"]["enum"]
+        categories = schema["$defs"]["category"]["enum"]
+        self.assertTrue({item["name"] for item in plan["detected_stacks"]} <= set(stacks))
+        self.assertTrue({item["kind"] for item in plan["evidence"]} <= set(kinds))
+        self.assertTrue({item["category"] for item in plan["proposed_phases"]} <= set(categories))
+        self.assertEqual(set(plan["coverage"]), set(schema["$defs"]["coverage"]["required"]))
+        load_core().validate_verification_plan(plan)
+
+    def test_a_data_project_is_spotted_without_changing_the_plan_schema(self) -> None:
+        project = self.data_project()
+        plan = self.discover(project)
+        self.assert_plan_v1(plan)
+        evidence = {item["path"]: item["detail"] for item in plan["evidence"]}
+        for path in ("data/raw/orders.csv", "data/out/summary.jsonl", "report.tsv", "data/meta.json",
+                     "data/lake/orders.parquet", "notebooks/explore.ipynb", "models/orders.sql", "dbt_project.yml"):
+            self.assertIn(path, evidence)
+        self.assertNotIn("tests/fixtures/sample.csv", evidence)
+        fingerprinted = {item["path"] for item in plan["input_fingerprint"]["files"]}
+        self.assertFalse(fingerprinted & {"data/raw/orders.csv", "data/lake/orders.parquet"})
+        proposals = {item["label"]: item for item in plan["proposed_phases"]}
+        self.assertIn("data-structure", proposals)
+        self.assertEqual(proposals["data-structure"]["command"], f"{LAUNCHER} check schema data report.tsv")
+        self.assertEqual(proposals["data-structure"]["category"], "lint_static_analysis")
+        self.assertTrue(proposals["data-structure"]["requires_review"])
+        self.assertEqual(plan["coverage"]["lint_static_analysis"]["state"], "recommended")
+        warnings = {item["code"]: item["message"] for item in plan["warnings"]}
+        self.assertIn("data-checks-by-hand", warnings)
+        self.assertNotIn("tool-unavailable", warnings, "the project launcher is resolved against the target")
+        text = self.cli("verify", "discover", "--target", str(project))
+        self.assertIn("data-checks-by-hand", text.stdout)
+
+    def test_apply_then_verify_passes_and_a_planted_ragged_row_fails(self) -> None:
+        project = self.data_project()
+        plan = self.root / "plan.json"
+        self.discover(project, "--save", str(plan), cwd=self.home)
+        applied = self.cli("verify", "apply", "--target", str(project), "--plan", str(plan))
+        self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+        conf = (project / ".harness" / "verify.conf").read_text(encoding="utf-8")
+        self.assertIn(f"data-structure :: {LAUNCHER} check schema data report.tsv", conf)
+        green = self.cli("verify", "--target", str(project))
+        self.assertEqual(green.returncode, 0, green.stdout + green.stderr)
+        after = self.discover(project)
+        self.assertEqual(after["coverage"]["lint_static_analysis"]["state"], "configured")
+        self.write("data/out/broken.csv", "id,amount\n1\n", base=project)
+        red = self.cli("verify", "--target", str(project))
+        self.assertNotEqual(red.returncode, 0)
+        self.assertIn("ragged-row", red.stdout + red.stderr)
+
+    def test_editing_data_keeps_a_saved_plan_fresh_and_a_new_data_file_stales_it(self) -> None:
+        project = self.data_project()
+        plan = self.root / "plan.json"
+        self.discover(project, "--save", str(plan))
+        self.write("data/raw/orders.csv", ORDERS + "4,11,1.00\n", base=project)
+        dry = self.cli("verify", "apply", "--target", str(project), "--plan", str(plan), "--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+        self.write("data/raw/more.csv", ORDERS, base=project)
+        stale = self.cli("verify", "apply", "--target", str(project), "--plan", str(plan), "--dry-run")
+        self.assertNotEqual(stale.returncode, 0)
+        self.assertIn("stale", (stale.stdout + stale.stderr).lower())
+
+    def test_configured_check_phases_count_toward_coverage_and_silence_the_hint(self) -> None:
+        project = self.data_project()
+        (project / ".harness" / "verify.conf").write_text(
+            f"counts :: {LAUNCHER} check reconcile data/raw/orders.csv data/raw/orders.csv\n"
+            f"trace :: {LAUNCHER} check traced-record data/raw/orders.csv --key order_id --value 1\n"
+            f"shape :: {LAUNCHER} check schema data\n",
+            encoding="utf-8",
+        )
+        plan = self.discover(project)
+        self.assertEqual(plan["coverage"]["unit_integration_tests"]["state"], "configured")
+        self.assertEqual(plan["coverage"]["real_path_exercise"]["state"], "configured")
+        self.assertEqual(plan["coverage"]["lint_static_analysis"]["state"], "configured")
+        self.assertNotIn("data-checks-by-hand", {item["code"] for item in plan["warnings"]})
+        green = self.cli("verify", "--target", str(project))
+        self.assertEqual(green.returncode, 0, green.stdout + green.stderr)
+
+    def test_a_project_without_data_gets_no_data_proposal_or_hint(self) -> None:
+        project = self.root / "plain project"
+        self.write(".harness/verify.conf", "unwired :: python3 -c \"raise SystemExit('configure .harness/verify.conf')\"\n",
+                   base=project)
+        self.write("README.md", "# Plain\n", base=project)
+        self.write("tests/fixtures/sample.csv", "a,b\n1,2\n", base=project)
+        self.write("package.json", "{}\n", base=project)
+        plan = self.discover(project)
+        self.assertNotIn("data-structure", {item["label"] for item in plan["proposed_phases"]})
+        self.assertNotIn("data-checks-by-hand", {item["code"] for item in plan["warnings"]})
+
+
 if __name__ == "__main__":
     unittest.main()

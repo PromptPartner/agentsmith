@@ -52,3 +52,14 @@ commented lines for each kind:
 Replace the file names, columns and figures with your own, then remove the `#`. The lines call the
 project's own launcher. On Windows the install writes `.agentsmith\agentsmith.cmd` instead. When a
 project has no launcher (a standalone install), the lines call `agentsmith` on your `PATH`.
+
+## Discovery
+
+`agentsmith verify discover` lists data files (tabular files, Parquet and similar files, notebooks,
+SQL files and `dbt_project.yml`) as evidence. It reads no bytes of them. When tabular files exist,
+it proposes one phase, `data-structure`, which runs `check schema` on the folders that hold them.
+Review it before you apply it. Discovery cannot know which output reconciles to which input, which
+column is a key, or what the control total is, so it warns until a `reconcile`, `totals`, `keys` or
+`traced-record` phase exists. In the coverage map, `check schema` counts as static analysis,
+`reconcile`, `totals` and `keys` count as tests, and `traced-record` counts as the real-path
+exercise.
