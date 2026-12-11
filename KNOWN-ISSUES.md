@@ -3,6 +3,13 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-10 — Found while building the tool-call guard: the advisory config audit
+  (`config_audit._shell_commands`) misses a download-and-execute or an unpinned launcher that
+  follows a newline or a `#` inside a word. `shlex` treats a newline as plain whitespace, so
+  `true` + newline + `curl … | bash` reads as one command named `true`; and `shlex` starts a comment
+  at any `#`, so `echo a#b; curl … | bash` loses everything after the `#`. Both return no finding
+  today; `curl … | bash` alone is found. Fix direction: the guard's recognizer in `guard_core.py`
+  (newline as a separator, no comment stripping), or share it once the guard ships.
 - [x] 2026-12-10 — Found while adding the guard's mutants: `scripts/test-guard-mutations.py` copied
   only tracked files, so a new guard and its tests could not be swept before their first commit
   (the mutant's file was missing from the copy). Fixed: the sweep copies what `git add -A` would
