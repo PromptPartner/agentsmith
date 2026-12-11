@@ -6,7 +6,12 @@ the existing installation, and keep planning separate from applying.
 
 ## Current release and legacy blockers
 
-The current stable release is `v0.7.1`.
+The current stable release is `v0.7.2`.
+
+`v0.7.2` is a documentation and diagnosis release. It changes no rule text and no installer
+behaviour. AgentSmith now calls itself the open-source agent harness; the docs cite the Freehand
+harness study with its limits; `CONTRIBUTING.md` says what core text may contain; the
+`writing-rules` skill reviews a skill body; and a Windows test stall now leaves stack dumps.
 
 `v0.7.1` is a patch release. It fixes:
 - a fresh installation whose `.harness/verify.conf` holds only the `unwired` placeholder:
@@ -197,7 +202,7 @@ installation fingerprints. This ownership defect is fixed in `v0.2.4`.
 `v0.2.4` can still preserve a stale AgentSmith-owned `.claude/skills` adapter when its canonical
 `.agents/skills` source changes. Claude discovers the stale adapter, while strict Doctor can report
 it as healthy. This ownership defect is fixed in `v0.2.5`.
-Use `v0.7.1` for the complete legacy global update chain: foreign skill contents are preserved and
+Use `v0.7.2` for the complete legacy global update chain: foreign skill contents are preserved and
 ignored, canonical customizations are retained and mirrored to Claude, and symlinks escaping an
 owned inventory root remain rejected.
 
@@ -231,7 +236,7 @@ installation that does not have one yet.
 ```bash
 AGENTSMITH_BOOTSTRAP_DIR="$(mktemp -d)"
 
-git clone --depth 1 --branch v0.7.1 \
+git clone --depth 1 --branch v0.7.2 \
   https://github.com/PromptPartner/agentsmith.git \
   "$AGENTSMITH_BOOTSTRAP_DIR"
 
@@ -239,7 +244,7 @@ git -C "$AGENTSMITH_BOOTSTRAP_DIR" rev-parse HEAD
 git -C "$AGENTSMITH_BOOTSTRAP_DIR" describe --tags --exact-match
 ```
 
-The final command must print `v0.7.1`. This proves the bootstrap is the immutable release tag rather
+The final command must print `v0.7.2`. This proves the bootstrap is the immutable release tag rather
 than an unreviewed branch checkout.
 
 ## Update one project installation
@@ -249,13 +254,13 @@ but does not modify the target.
 
 ```bash
 AGENTSMITH_TARGET="/absolute/path/to/project"
-AGENTSMITH_PLAN="/tmp/agentsmith-project-name-v0.7.1-plan.json"
+AGENTSMITH_PLAN="/tmp/agentsmith-project-name-v0.7.2-plan.json"
 
 git -C "$AGENTSMITH_TARGET" status --short
 
 python3 "$AGENTSMITH_BOOTSTRAP_DIR/agentsmith.py" update plan \
   --target "$AGENTSMITH_TARGET" \
-  --version v0.7.1 \
+  --version v0.7.2 \
   --save "$AGENTSMITH_PLAN"
 
 python3 -m json.tool "$AGENTSMITH_PLAN" | less
@@ -289,11 +294,11 @@ python3 "$AGENTSMITH_TARGET/.agentsmith/agentsmith.py" doctor \
 Global scope is separate from every project scope. Create and inspect its own plan:
 
 ```bash
-AGENTSMITH_PLAN="/tmp/agentsmith-global-v0.7.1-plan.json"
+AGENTSMITH_PLAN="/tmp/agentsmith-global-v0.7.2-plan.json"
 
 python3 "$AGENTSMITH_BOOTSTRAP_DIR/agentsmith.py" update plan \
   --global \
-  --version v0.7.1 \
+  --version v0.7.2 \
   --save "$AGENTSMITH_PLAN"
 
 python3 -m json.tool "$AGENTSMITH_PLAN" | less
