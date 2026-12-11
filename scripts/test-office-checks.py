@@ -8,6 +8,8 @@ that records how it was called; one test uses the real LibreOffice when it is in
 
 from __future__ import annotations
 
+import _fixture_git  # first: keeps every Git fixture out of an inherited repository
+_fixture_git.isolate()
 import contextlib
 import hashlib
 import io
