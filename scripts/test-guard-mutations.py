@@ -121,7 +121,10 @@ MUTANTS: tuple[Mutant, ...] = (
 
 
 def tracked_files(root: Path) -> list[str]:
-    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, text=True, check=False)
+    """The files `git add -A` would stage: tracked ones plus untracked ones Git does not ignore, so a
+    new guard and its tests are swept before their first commit."""
+    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                            capture_output=True, text=True, check=False)
     if listed.returncode == 0 and listed.stdout:
         return [name for name in listed.stdout.split("\0") if name]
     return [str(path.relative_to(root)) for path in root.rglob("*")
@@ -129,7 +132,7 @@ def tracked_files(root: Path) -> list[str]:
 
 
 def copy_tree(root: Path, destination: Path) -> None:
-    """Copy the tracked files into a fresh one-commit repository: several guards and their tests
+    """Copy the working files into a fresh one-commit repository: several guards and their tests
     read Git (the tracked-tree secret scan, the run state root), so a plain folder is not enough."""
     for name in tracked_files(root):
         source = root / name

@@ -3,6 +3,10 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-10 — Found while adding the guard's mutants: `scripts/test-guard-mutations.py` copied
+  only tracked files, so a new guard and its tests could not be swept before their first commit
+  (the mutant's file was missing from the copy). Fixed: the sweep copies what `git add -A` would
+  stage, tracked files plus untracked files Git does not ignore.
 - [ ] 2026-12-03 — Found while updating a real Mac to v0.7.0: `agentsmith install` run from the
   installed runtime (`~/.agentsmith/agentsmith.py`, behind `~/.local/bin/agentsmith`) crashes with
   `FileNotFoundError: .../.agentsmith/config/statusline.py`, because the runtime copy ships without
