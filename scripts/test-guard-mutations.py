@@ -32,6 +32,8 @@ STATE = "scripts/test-autonomous-state.py"
 SHAPE = "scripts/test-run-shape.py"
 HIDDEN = "scripts/test-hidden-and-rework.py"
 DELIVER = "scripts/test-deliver.py"
+OFFICE = "scripts/test-office-checks.py"
+XLSX = "office_checks.py"
 
 
 @dataclass(frozen=True)
@@ -112,6 +114,53 @@ MUTANTS: tuple[Mutant, ...] = (
            ((DELIVER, ("DeliverTests.test_a_body_over_github_s_limit_refuses_the_delivery",)),)),
     Mutant("package-missing-exists", RUN, "elif answer == 200:", "elif answer in (200, 404):",
            ((DELIVER, ("PackageExistenceTests.test_new_packages_are_looked_up_and_an_invented_one_refuses",)),)),
+    # Spreadsheet checks (office_checks.py): every gating check, the hostile-input limits, and
+    # "incomplete, never pass" when LibreOffice is missing.
+    Mutant("xlsx-error-value", XLSX, 'if cell.type == "e" or (cell.type != "str" and cell.value in ERROR_VALUES):',
+           "if False:", ((OFFICE, ("CachedValueTests.test_planted_ref_error_fails",)),)),
+    Mutant("xlsx-empty-cached-value", XLSX, 'if cell.value is None or (cell.value == "" and cell.type != "str"):',
+           "if cell.value is None:", ((OFFICE, ("CachedValueTests.test_formula_without_cached_value_fails",)),)),
+    Mutant("xlsx-missing-sheet", XLSX, "if part.casefold() not in book.sheet_names:\n                    report.add(",
+           "if False:\n                    report.add(",
+           ((OFFICE, ("ReferenceTests.test_reference_to_missing_sheet_fails",)),)),
+    Mutant("xlsx-ref-in-formula", XLSX,
+           'if "#REF!" in without_strings(text).upper():\n            report.add("broken-reference"',
+           'if False:\n            report.add("broken-reference"',
+           ((OFFICE, ("ReferenceTests.test_ref_error_in_formula_text_fails",)),)),
+    Mutant("xlsx-broken-name", XLSX, 'if problems:\n            report.add("broken-name"',
+           'if False:\n            report.add("broken-name"',
+           ((OFFICE, ("ReferenceTests.test_broken_defined_names_fail",)),)),
+    Mutant("xlsx-external-part", XLSX, "for part, target in book.external_parts():", "for part, target in []:",
+           ((OFFICE, ("ReferenceTests.test_external_links_fail_and_show_the_target",)),)),
+    Mutant("xlsx-dde-link", XLSX, "if is_dde(text):", "if False:",
+           ((OFFICE, ("ReferenceTests.test_external_links_fail_and_show_the_target",)),)),
+    Mutant("xlsx-workbook-dtd", XLSX,
+           "class _TreeTarget(ET.TreeBuilder):\n    def doctype(self, name: str, pubid: str, system: str) -> None:\n"
+           "        raise _DoctypeRefused()",
+           "class _TreeTarget(ET.TreeBuilder):\n    def doctype(self, name: str, pubid: str, system: str) -> None:\n"
+           "        return None",
+           ((OFFICE, ("HostileArchiveTests.test_dtd_and_entities_are_refused",)),)),
+    Mutant("xlsx-sheet-dtd", XLSX, "        raise _DoctypeRefused()\n\n    def close(self) -> None:",
+           "        return None\n\n    def close(self) -> None:",
+           ((OFFICE, ("HostileArchiveTests.test_dtd_and_entities_are_refused",)),)),
+    Mutant("xlsx-ratio-cap", XLSX,
+           "if info.file_size > RATIO_GRACE_BYTES and info.file_size > MAX_RATIO * max(info.compress_size, 1):",
+           "if False:", ((OFFICE, ("HostileArchiveTests.test_compression_ratio_bomb_is_refused",)),)),
+    Mutant("xlsx-entry-cap", XLSX, "if len(infos) > MAX_ENTRIES:", "if False:",
+           ((OFFICE, ("HostileArchiveTests.test_entry_count_and_declared_size_caps",)),)),
+    Mutant("xlsx-duplicate-entry", XLSX, "if folded in self.names:", "if False:",
+           ((OFFICE, ("HostileArchiveTests.test_duplicate_encrypted_cfb_and_non_zip_are_refused",)),)),
+    Mutant("xlsx-missing-libreoffice-passes", XLSX,
+           'elif formulas and self.recalculation["status"] != "done":', "elif False:",
+           ((OFFICE, ("RecalculationTests.test_libreoffice_missing_makes_a_formula_workbook_incomplete_never_pass",)),)),
+    Mutant("xlsx-keep-stale-on-load", XLSX, '"OOXMLRecalcMode", "0"),', '"OOXMLRecalcMode", "1"),',
+           ((OFFICE, ("RecalculationTests.test_recalculation_runs_on_a_copy_with_a_locked_down_profile",)),)),
+    Mutant("xlsx-error-after-recalc", XLSX, "if old is None or not same_value(old, new):", "if False:",
+           ((OFFICE, ("RecalculationTests.test_error_after_recalculation_fails",)),)),
+    Mutant("xlsx-stale-value", XLSX, "severity = ADVISORY if volatile else GATING", "severity = ADVISORY",
+           ((OFFICE, ("RecalculationTests.test_stale_cached_value_found_by_recalculation",)),)),
+    Mutant("xlsx-outside-recalculated", XLSX, "if formulas:\n        if blocked:", "if formulas:\n        if False:",
+           ((OFFICE, ("RecalculationTests.test_outside_fetching_workbooks_are_not_recalculated",)),)),
     # Control: a docstring edit changes no behaviour, so it must survive.
     Mutant("control-docstring", "risk_map.py",
            '"""Return the higher tier: a reviewer can raise a recorded tier, never lower it."""',
