@@ -22,14 +22,19 @@ some condition fires? Only the first answer earns `core/`.
 
 ## Before adding a line to `core/`
 
-1. **Check the budget** — `bash scripts/lint-leanness.sh <assembled-file>`.
+1. **Check what kind of line it is.** A default (lean) `core/` line says what the agent *may* do
+   (authority, consent, secrets, identity) or what counts as *done*. A line that says *how* to do
+   the work fails: a capable model already knows how, so the line is paid every turn and changes
+   nothing. Move it to a skill or a doc, or delete it. A process rule that a weaker model
+   measurably needs goes in a `<!-- guided -->` block.
+2. **Check the budget** — `bash scripts/lint-leanness.sh <assembled-file>`.
    Never quote a budget figure from memory or from a doc; the numbers drift and stale numbers have
    already misled once. Run the command.
-2. **Apply the no-op test** (`SKILL.md`). A `core/` line that doesn't change behaviour is the most
+3. **Apply the no-op test** (`SKILL.md`). A `core/` line that doesn't change behaviour is the most
    expensive kind of nothing in the repo.
-3. **Try the ladder first.** `docs/08` and `docs/09` both route new rules toward a profile, a skill
+4. **Try the ladder first.** `docs/08` and `docs/09` both route new rules toward a profile, a skill
    or a doc before `core/`. Static context is the last resort, not the default.
-4. **Prefer the guard.** `core/60`: a harness edit isn't done until a check fails if the mistake
+5. **Prefer the guard.** `core/60`: a harness edit isn't done until a check fails if the mistake
    recurs. If you find yourself writing a rule in capitals, what you want is a hook (`docs/04`).
 
 Adding to `core/` usually means **finding a line to remove**, not finding room.
@@ -90,6 +95,32 @@ The `description` is a **context pointer** and the only part of a skill that is 
 it gets the harshest pruning in the repo. One trigger per branch, leading word first, and cut the
 identity the body already carries. If the skill only ever fires because a human typed its name, it
 does not need trigger branches at all.
+
+## Reviewing a skill body
+
+A skill earns its description line by what it knows about one kind of task that the agent does
+not. Fluent, well-organised text is no evidence of that: judged on how it reads, a skill that makes
+agents worse can look as good as one that helps. Check the body for three things, and quote the
+line that meets each:
+
+1. **The failure it prevents.** A specific way agents go wrong in this domain, with the chain from
+   cause to failed task. *"`git stash` leaves untracked files in place, so they follow the agent
+   onto the next branch and land in its commit"* meets it; *"keep the working tree clean"* does
+   not.
+2. **Steps an agent can run.** Each step names the command, file, field or tool, concretely enough
+   to act on without interpretation. *"Run `agentsmith verify` and read the first phase that
+   failed"* meets it; *"test the change thoroughly"* does not.
+3. **The traps, with their reasons.** A short list of moves that look right and reliably fail, each
+   with why it fails and what to do instead. *"`git worktree remove --force` deletes uncommitted
+   notes along with the worktree; commit or move them first"* meets it; *"think before deleting
+   anything"* does not. This is the hard-guardrail case under **Negation** in `SKILL.md`: a named
+   trap, its reason, and the positive target.
+
+Cut what fails the same test: advice that fits any domain (*"double-check your work"*), which the
+model and the core already carry, so it is a **no-op**; and long lists of rare cases, where the few
+failures that actually happen are what count. One real failure written down with its fix is worth
+more than a tidy page of general advice. If no line meets check 1, the skill has not earned its
+description line.
 
 ## Writing a subagent prompt
 

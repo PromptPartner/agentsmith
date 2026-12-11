@@ -153,6 +153,14 @@ large or uncertain to plan in one pass. Agentsmith adapts those concepts to a re
 terminal spec and retains its own external-write consent and decision/implementation ticket split.
 → [the upstream skill](https://github.com/mattpocock/skills/blob/main/skills/engineering/wayfinder/SKILL.md)
 
+**SkillLens** (Huang et al., Microsoft, 2026; MIT) — a study of which agent skills actually help.
+Three qualities predicted a skill's value best: it names the specific way agents fail in that
+domain, it gives steps concrete enough to run, and it lists tempting actions to avoid, each with
+its reason. Asking a model to judge skill text without such criteria did no better than chance.
+`writing-rules` adapts the three as a review check for `SKILL.md` files. Idea adapted, no text
+copied.
+→ [arXiv 2605.23899](https://arxiv.org/abs/2605.23899) · [the rubric](https://github.com/microsoft/SkillLens/blob/main/data/meta_skills/quality_rubric_3dim.md)
+
 **Cobus Greyling — *Loop Engineering*** (MIT, 2026) — the source for `profiles/autonomous-loops.md`.
 Its framing draws the line this harness sits on: **`Harness = single session setup` / `Loop = harness
 + schedule + state + verification chain`** — Agentsmith is the harness, the profile governs the layer
