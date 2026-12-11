@@ -1,0 +1,1025 @@
+"""AgentSmith guard core: a fail-closed policy decision for one agent tool call (standard library only).
+
+The guard sits in front of an agent's tool calls (Claude Code and Codex PreToolUse, FreeHand pre_bash)
+and answers allow, ask or deny. This module is the decision; guard.py holds the runtime adapters and
+the fail-closed process contract. It imports nothing from agentsmith, so it can be copied into
+another runtime on its own.
+
+Policy, JSON, schema_version 1 (unknown keys or values are refused, omitted ones take the default)::
+
+    {
+      "schema_version": 1,
+      "mode": "enforce",              # or "observe": decide and record, but allow
+      "rules": {                      # each "off", "ask" or "deny"
+        "destructive-git": "deny",    # reset --hard, clean, force/delete/mirror push, filter-branch,
+                                      # filter-repo, branch -D, checkout/restore/switch that discard work,
+                                      # stash drop/clear, update-ref -d, reflog expire, rebase of a
+                                      # default branch or --root
+        "outside-write": "deny",      # Edit/Write outside allow_roots; shell > >> tee to a path outside
+        "secret-exposure": "deny",    # reading .env*, *.pem, *.key, *_key, id_* keys, ~/.ssh/,
+                                      # ~/.aws/credentials, ~/.config/gh/hosts.yml; env/printenv dumps
+        "mcp-write": "ask"            # MCP tools classed "write" get this level; "destructive" ones
+                                      # and deny-list matches are denied
+      },
+      "allow_roots": ["/abs/project"],  # absolute or ~; required while outside-write is on
+      "mcp": {
+        "default": "allow",             # unlisted MCP tools: allow, ask or deny
+        "tools": {"github/create_issue": "write", "github/get_*": "read"},  # "server/tool" globs
+        "deny": ["*/delete_*"]
+      }
+    }
+
+guard-integrity is always on and cannot be switched off or softened, in observe mode too. It denies
+writes to the policy file; to the hook configuration: .claude/settings*.json, the Codex hooks.json,
+config.toml and requirements.toml (in .codex or /etc/codex), and .freehand/config.json; and to the
+guard, state and runtime files in .agentsmith/ (the folder itself, its top-level files, config/,
+update-backups/, update-receipts/, anything named guard*, and any other folder not left open).
+profiles/, logs/, evaluations/ and templates/ stay writable, because people author profiles there.
+Shell writes count: redirections, tee, rm, mv, cp, install, ln, chmod, chown, truncate, patch,
+sed -i, perl -i, git checkout/restore/rm/mv, and the PowerShell and cmd equivalents (Set-Content,
+Remove-Item, del, copy, ...). It also denies AgentSmith calls that remove or replace the guard:
+--without-guard, install --uninstall or uninstall, including the unique prefixes argparse accepts
+(--uninst), and update apply or update rollback (update plan and update check stay allowed).
+
+How far to trust it: static shell analysis can be evaded. Variables, aliases, eval of built strings,
+scripts written to disk and then run, git aliases and remote shells all hide a command from it.
+Inline interpreter code (python -c, node -e, perl -e, or a script fed on standard input) is only
+searched for a protected path written out literally; a name built from pieces passes. Text with a
+backslash is read twice, once as POSIX shell and once with the backslash as a folder separator
+(PowerShell, cmd), and the stricter reading wins. This is a tripwire that stops the common, accidental destructive
+call and tells the person why; the boundary is the sandbox the runtime provides. Text that cannot be
+parsed is denied when it contains a trigger word of an enabled rule, and allowed otherwise.
+"""
+from __future__ import annotations
+
+import fnmatch
+import os
+import re
+import shlex
+from typing import Any, Iterable, NamedTuple
+
+SCHEMA_VERSION = 1
+MODES = ("enforce", "observe")
+LEVELS = ("off", "ask", "deny")
+RULE_SETS = ("destructive-git", "outside-write", "secret-exposure", "mcp-write")
+INTEGRITY = "guard-integrity"
+DEFAULT_RULES = {"destructive-git": "deny", "outside-write": "deny", "secret-exposure": "deny", "mcp-write": "ask"}
+MCP_DEFAULTS = ("allow", "ask", "deny")
+MCP_CLASSES = ("read", "write", "destructive")
+EVENT_KINDS = ("shell", "edit", "write", "read", "mcp", "other")
+MAX_NESTING = 4
+
+ASK_PERSON = "If it is intended, ask the person to run it themselves or to change the guard policy."
+APPROVE_ONLY_IF = "Approve it only if it is intended."
+GUARD_RECOVERY = "To change the guard, the person runs `agentsmith install --without-guard` from a terminal."
+
+_SEVERITY = {"allow": 0, "ask": 1, "deny": 2}
+_PRIORITY = (INTEGRITY, *RULE_SETS)  # breaks ties between equally severe hits
+_POLICY_KEYS = {"schema_version", "mode", "rules", "allow_roots", "mcp"}
+_MCP_KEYS = {"default", "tools", "deny"}
+_MCP_NAME = re.compile(r"[^/\s]+/[^/\s]+")
+
+
+class PolicyError(ValueError):
+    """The policy is not one this version understands; the guard denies until it is fixed."""
+
+    category = "policy-invalid"
+
+
+class ShellParseError(ValueError):
+    """The command text could not be split into simple commands."""
+
+
+class Decision(NamedTuple):
+    action: str  # allow, ask or deny
+    rule_id: str | None  # the rule set that decided; None for a plain allow
+    reason: str  # short, for the model and the person; empty for a plain allow
+    observed: str | None = None  # observe mode: what enforce mode would have done
+    detail: str = ""  # what the rule found, without the recovery step
+
+
+# --- policy -----------------------------------------------------------------------------------------
+
+def compile_policy(raw: Any, *, protected_paths: Iterable[str] = ()) -> dict[str, Any]:
+    """Validate a policy strictly and return its normalised form.
+
+    protected_paths are extra files guard-integrity protects, such as the policy file and the event
+    log; the adapter knows them, the policy does not."""
+    if not isinstance(raw, dict):
+        raise PolicyError("the policy must be a JSON object")
+    unknown = sorted(map(str, set(raw) - _POLICY_KEYS))
+    if unknown:
+        raise PolicyError(f"unknown policy key(s): {', '.join(unknown)}")
+    version = raw.get("schema_version")
+    if type(version) is not int or version != SCHEMA_VERSION:
+        raise PolicyError(f"unsupported schema_version {version!r}; this guard reads {SCHEMA_VERSION}")
+    mode = raw.get("mode", "enforce")
+    if mode not in MODES:
+        raise PolicyError(f"mode must be one of: {', '.join(MODES)}")
+    rules_raw = raw.get("rules", {})
+    if not isinstance(rules_raw, dict):
+        raise PolicyError("rules must be an object")
+    rules = dict(DEFAULT_RULES)
+    for name, level in rules_raw.items():
+        if name == INTEGRITY:
+            if level != "deny":
+                raise PolicyError("guard-integrity is always deny and cannot be changed")
+            continue
+        if name not in DEFAULT_RULES:
+            raise PolicyError(f"unknown rule set {name!r}")
+        if level not in LEVELS:
+            raise PolicyError(f"rule {name} must be one of: {', '.join(LEVELS)}")
+        rules[name] = level
+    rules[INTEGRITY] = "deny"
+    roots_raw = raw.get("allow_roots", [])
+    if not isinstance(roots_raw, list) or not all(isinstance(root, str) and root.strip() for root in roots_raw):
+        raise PolicyError("allow_roots must be a list of paths")
+    roots = []
+    for root in roots_raw:
+        expanded = os.path.expanduser(root)
+        if not os.path.isabs(expanded):
+            raise PolicyError(f"allow_roots entries must be absolute or start with ~: {root!r}")
+        roots.append(os.path.realpath(expanded))
+    if rules["outside-write"] != "off" and not roots:
+        raise PolicyError("outside-write needs at least one allow_roots entry, or set it to off")
+    protected = sorted({os.path.realpath(os.path.expanduser(path)) for path in protected_paths if path})
+    return {"schema_version": SCHEMA_VERSION, "mode": mode, "rules": rules, "allow_roots": roots,
+            "mcp": _compile_mcp(raw.get("mcp", {})), "protected_paths": protected}
+
+
+def _compile_mcp(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise PolicyError("mcp must be an object")
+    unknown = sorted(map(str, set(raw) - _MCP_KEYS))
+    if unknown:
+        raise PolicyError(f"unknown mcp key(s): {', '.join(unknown)}")
+    default = raw.get("default", "allow")
+    if default not in MCP_DEFAULTS:
+        raise PolicyError(f"mcp.default must be one of: {', '.join(MCP_DEFAULTS)}")
+    tools = raw.get("tools", {})
+    if not isinstance(tools, dict):
+        raise PolicyError("mcp.tools must be an object")
+    for name, kind in tools.items():
+        if not _MCP_NAME.fullmatch(name):
+            raise PolicyError(f"mcp.tools keys are server/tool names or globs: {name!r}")
+        if kind not in MCP_CLASSES:
+            raise PolicyError(f"mcp.tools values must be one of: {', '.join(MCP_CLASSES)}")
+    deny = raw.get("deny", [])
+    if not isinstance(deny, list) or not all(isinstance(name, str) and _MCP_NAME.fullmatch(name) for name in deny):
+        raise PolicyError("mcp.deny must be a list of server/tool names or globs")
+    return {"default": default, "tools": dict(tools), "deny": list(deny)}
+
+
+# --- decision ---------------------------------------------------------------------------------------
+
+def decide(policy: dict[str, Any], event: Any) -> Decision:
+    """Decide one normalised event. No side effects; it reads only path metadata (symlinks).
+
+    event: {"kind": "shell"|"edit"|"write"|"read"|"mcp"|"other", "command"?, "path"?,
+            "mcp_server"?, "mcp_tool"?, "cwd"}"""
+    kind, cwd = _check_event(event)
+    rules = policy["rules"]
+    hits: list[tuple[str, str, str]] = []  # (rule_id, action, detail)
+    if kind == "shell":
+        hits = _shell_hits(policy, event["command"], cwd)
+    elif kind in ("edit", "write"):
+        hits = _write_hits(policy, event["path"], cwd)
+    elif kind == "read" and rules["secret-exposure"] != "off":
+        label = _secret_label(event["path"], cwd)
+        if label:
+            hits = [("secret-exposure", rules["secret-exposure"], f"it reads {label}")]
+    elif kind == "mcp" and rules["mcp-write"] != "off":
+        hit = _mcp_hit(policy, event["mcp_server"], event["mcp_tool"])
+        hits = [hit] if hit else []
+    return _choose(policy, hits)
+
+
+def decide_all(policy: dict[str, Any], events: Iterable[Any]) -> Decision:
+    """The most severe decision over several events (one call that touches several files)."""
+    decisions = [decide(policy, event) for event in events]
+    if not decisions:
+        raise ValueError("no events to decide")
+    return max(decisions, key=lambda d: (_SEVERITY[d.action], _SEVERITY[d.observed or "allow"]))
+
+
+def _check_event(event: Any) -> tuple[str, str | None]:
+    if not isinstance(event, dict):
+        raise ValueError("an event must be an object")
+    kind = event.get("kind")
+    if kind not in EVENT_KINDS:
+        raise ValueError(f"unknown event kind {kind!r}")
+    required = {"shell": ("command",), "edit": ("path",), "write": ("path",), "read": ("path",),
+                "mcp": ("mcp_server", "mcp_tool")}
+    for field in required.get(kind, ()):
+        if not isinstance(event.get(field), str):
+            raise ValueError(f"a {kind} event needs a text {field}")
+    cwd = event.get("cwd")
+    if cwd is not None and not isinstance(cwd, str):
+        raise ValueError("cwd must be text or null")
+    return kind, (cwd if cwd and os.path.isabs(cwd) else None)
+
+
+def _choose(policy: dict[str, Any], hits: list[tuple[str, str, str]]) -> Decision:
+    if not hits:
+        return Decision("allow", None, "")
+    rule_id, action, detail = max(hits, key=lambda hit: (_SEVERITY[hit[1]], -_PRIORITY.index(hit[0])))
+    reason = _reason(rule_id, action, detail)
+    if policy["mode"] == "observe" and rule_id != INTEGRITY:
+        return Decision("allow", rule_id, f"Observe mode, not enforced. {reason}", observed=action, detail=detail)
+    return Decision(action, rule_id, reason, detail=detail)
+
+
+def _reason(rule_id: str, action: str, detail: str) -> str:
+    if action == "ask":
+        return f"AgentSmith guard asks the person to approve this call [{rule_id}]: {detail}. {APPROVE_ONLY_IF}"
+    step = GUARD_RECOVERY if rule_id == INTEGRITY else ASK_PERSON
+    return f"AgentSmith guard blocked this call [{rule_id}]: {detail}. {step}"
+
+
+def deny_without_prompt(decision: Decision) -> Decision:
+    """An "ask" for a runtime that cannot ask: deny, and say why."""
+    detail = f"{decision.detail}, and this runtime cannot ask the person here"
+    return decision._replace(action="deny", reason=_reason(decision.rule_id or "guard", "deny", detail), detail=detail)
+
+
+# --- paths ------------------------------------------------------------------------------------------
+
+_SEPARATORS = re.compile(r"[\\/]+")
+_HOOK_FOLDERS = {".claude", ".codex", ".freehand", ".agentsmith"}
+# Codex reads hooks from hooks.json and config.toml ([hooks], or [features] hooks = false), and
+# managed hooks from requirements.toml; /etc/codex is the system layer.
+_CODEX_HOOK_FILES = {"hooks.json", "config.toml", "requirements.toml"}
+# Folders in .agentsmith/ that hold what people and evaluations author, not the guard, the state or
+# the runtime. Everything else there is protected, so a new runtime folder is protected by default.
+_AGENTSMITH_OPEN = {"profiles", "logs", "evaluations", "templates"}
+_ENV_TEMPLATES = {".env.example", ".env.sample", ".env.template", ".env.dist", ".env.defaults", ".env.schema"}
+_DEVICES = {"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty", "nul", "-"}
+
+
+def _parts(path: str) -> list[str]:
+    return [part.casefold() for part in _SEPARATORS.split(path) if part not in ("", ".")]
+
+
+def _resolve(path: str, cwd: str | None) -> str | None:
+    """Absolute, symlink-resolved path; None when a relative path has no working folder."""
+    if not path or "\x00" in path:
+        return None
+    expanded = os.path.expanduser(path)
+    if not os.path.isabs(expanded):
+        if cwd is None:
+            return None
+        expanded = os.path.join(cwd, expanded)
+    try:
+        return os.path.realpath(expanded)
+    except (OSError, ValueError):
+        return None
+
+
+def _inside(path: str, root: str) -> bool:
+    path, root = os.path.normcase(path), os.path.normcase(root)
+    return path == root or path.startswith(root.rstrip("\\/") + os.sep)
+
+
+def _outside_roots(path: str, cwd: str | None, roots: list[str]) -> bool:
+    resolved = _resolve(path, cwd)
+    return resolved is None or not any(_inside(resolved, root) for root in roots)
+
+
+def _protected_label(path: str, cwd: str | None, policy: dict[str, Any]) -> str | None:
+    """What guard-integrity protects at this path, or None. Names compare without case, because the
+    default macOS and Windows file systems ignore it."""
+    candidates = [path]
+    resolved = _resolve(path, cwd)
+    if resolved:
+        candidates.append(resolved)
+    protected = {os.path.normcase(item).casefold() for item in policy["protected_paths"]}
+    for candidate in candidates:
+        if os.path.normcase(candidate).casefold() in protected:
+            return "the guard's own policy or log"
+        parts = _parts(candidate)
+        if not parts:
+            continue
+        name, parent = parts[-1], (parts[-2] if len(parts) > 1 else "")
+        if _agentsmith_protected(parts):
+            return "AgentSmith's guard, state or runtime files in .agentsmith"
+        if parent == ".claude" and fnmatch.fnmatchcase(name, "settings*.json"):
+            return "Claude Code settings, which hold the hook configuration"
+        if (parent == ".codex" or parts[-3:-1] == ["etc", "codex"]) and name in _CODEX_HOOK_FILES:
+            return "the Codex configuration, which holds or switches off its hooks"
+        if parent == ".freehand" and name == "config.json":
+            return "the FreeHand configuration, which holds its hooks"
+        if name in _HOOK_FOLDERS:
+            return f"the {name} folder, which holds hook configuration"
+    return None
+
+
+def _agentsmith_protected(parts: list[str]) -> bool:
+    """A path below .agentsmith/ that holds the guard, the state or the runtime. A ".." there is
+    protected, because where it lands is not known without the file system."""
+    for index, part in enumerate(parts):
+        rest = parts[index + 1:]
+        if part != ".agentsmith" or not rest:
+            continue
+        if rest[0] not in _AGENTSMITH_OPEN or ".." in rest or any(item.startswith("guard") for item in rest):
+            return True
+    return False
+
+
+def _secret_label_of(path: str) -> str | None:
+    parts = _parts(path)
+    if not parts:
+        return None
+    name = parts[-1]
+    if name.startswith(".env") and name not in _ENV_TEMPLATES:
+        return "an environment file (.env)"
+    if name.endswith((".pem", ".key", "_key")):
+        return "a private key file"
+    if re.fullmatch(r"id_[a-z0-9_]+", name):
+        return "an SSH private key"
+    if ".ssh" in parts[:-1]:
+        return "a file in ~/.ssh"
+    if parts[-2:] == [".aws", "credentials"]:
+        return "AWS credentials"
+    if parts[-3:] == [".config", "gh", "hosts.yml"]:
+        return "GitHub CLI credentials"
+    if name in (".netrc", "_netrc"):
+        return "a .netrc credentials file"
+    if name == "environ" and "proc" in parts:
+        return "a process environment"
+    return None
+
+
+def _secret_label(path: str, cwd: str | None) -> str | None:
+    label = _secret_label_of(path)
+    if label is None:
+        resolved = _resolve(path, cwd)
+        label = _secret_label_of(resolved) if resolved else None
+    return label
+
+
+def _write_hits(policy: dict[str, Any], path: str, cwd: str | None) -> list[tuple[str, str, str]]:
+    hits = []
+    label = _protected_label(path, cwd, policy)
+    if label:
+        hits.append((INTEGRITY, "deny", f"it writes to {label}"))
+    level = policy["rules"]["outside-write"]
+    if level != "off" and _outside_roots(path, cwd, policy["allow_roots"]):
+        hits.append(("outside-write", level, "it writes outside the allowed folders"))
+    return hits
+
+
+# --- MCP --------------------------------------------------------------------------------------------
+
+def _mcp_hit(policy: dict[str, Any], server: str, tool: str) -> tuple[str, str, str] | None:
+    name = f"{server}/{tool}"
+    mcp = policy["mcp"]
+    if any(fnmatch.fnmatchcase(name, pattern) for pattern in mcp["deny"]):
+        return ("mcp-write", "deny", f"MCP tool {name} is on the policy's deny list")
+    classes = [kind for pattern, kind in mcp["tools"].items() if fnmatch.fnmatchcase(name, pattern)]
+    if classes:
+        kind = max(classes, key=MCP_CLASSES.index)
+        if kind == "destructive":
+            return ("mcp-write", "deny", f"MCP tool {name} is classed destructive")
+        if kind == "write":
+            return ("mcp-write", policy["rules"]["mcp-write"], f"MCP tool {name} is classed write")
+        return None
+    if mcp["default"] != "allow":
+        return ("mcp-write", mcp["default"], f"MCP tool {name} is not classed in the policy")
+    return None
+
+
+# --- shell ------------------------------------------------------------------------------------------
+
+_PUNCTUATION = ";&|<>()\n"
+_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
+_RESERVED = {"{", "}", "!", "if", "then", "else", "elif", "fi", "do", "done", "while", "until"}
+_HEREDOC = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([A-Za-z0-9_.-]+))")
+_SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish", "powershell", "pwsh", "cmd"}
+_WRAPPERS = {"sudo", "doas", "command", "builtin", "exec", "nohup", "time", "nice", "ionice", "stdbuf",
+             "timeout", "xargs", "find", "watch", "setsid", "caffeinate", "chronic", "unbuffer", "flock"}
+_READERS = {"cat", "tac", "less", "more", "most", "head", "tail", "bat", "batcat", "nl", "strings", "xxd", "od",
+            "hexdump", "base64", "base32", "grep", "egrep", "fgrep", "rg", "ag", "ack", "awk", "gawk", "mawk",
+            "sed", "sort", "uniq", "cut", "paste", "column", "diff", "cmp", "jq", "yq", "cp", "scp", "rsync",
+            "curl", "wget", "nc", "ncat", "source", ".", "open", "xdg-open", "vi", "vim", "nvim", "view", "nano",
+            "emacs", "code", "pbcopy", "tar", "zip", "gzip", "7z", "dotenv", "get-content", "gc", "type",
+            "select-string", "sls", "format-hex"}
+_WRITERS = {"cp", "mv", "rm", "rmdir", "ln", "install", "rsync", "touch", "truncate", "chmod", "chown", "chgrp",
+            "chflags", "chattr", "unlink", "shred", "dd", "trash", "srm", "patch", "rename",
+            # PowerShell cmdlets and aliases, and cmd built-ins
+            "set-content", "add-content", "out-file", "clear-content", "remove-item", "move-item", "copy-item",
+            "new-item", "rename-item", "set-item", "clear-item", "set-acl", "sc", "ac", "ri", "mi", "cpi", "ni",
+            "rni", "del", "erase", "rd", "move", "copy", "ren", "xcopy", "robocopy", "attrib", "icacls", "takeown",
+            "mklink"}
+# Interpreters, and the short options whose value (or the rest of the option word) is program text.
+_INTERPRETERS = ((re.compile(r"python[0-9.]*|py|pypy[0-9.]*"), "c", ()),
+                 (re.compile(r"node(?:js)?|bun"), "ep", ("--eval", "--print")),
+                 (re.compile(r"perl[0-9.]*|ruby[0-9.]*|lua[0-9.]*|luajit|osascript|rscript"), "eE", ()),
+                 (re.compile(r"php[0-9.]*"), "r", ()))
+_CODE_SPLIT = re.compile(r"[\s'\"`(),;=+\[\]{}<>|&!*?$]+")
+_AGENTSMITH = {"agentsmith", "agentsmith.py", "setup.sh", "setup.ps1"}
+_COPIERS = {"cp", "scp", "rsync"}  # the last operand is the destination, not something read
+_PATTERN_FIRST = {"grep", "egrep", "fgrep", "rg", "ag", "ack", "awk", "gawk", "mawk", "sed", "jq", "yq"}
+_PATTERN_OPTIONS = {"-e", "--regexp", "-f", "--file", "--expression"}
+_INTERESTING = ({"git", "git-filter-repo", "eval", "env", "printenv", "set", "export", "declare", "typeset", "tee",
+                 "perl", "ruby", "python", "python3", "node", "deno", "bun", "php"} | _SHELLS | _READERS | _WRITERS
+                | _AGENTSMITH)
+_GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
+_DEFAULT_BRANCHES = {"main", "master", "trunk", "develop", "production"}
+_GIT_TRIGGERS = {"--hard", "clean", "--force", "-f", "--force-with-lease", "--mirror", "--delete", "filter-branch",
+                 "filter-repo", "-D", "drop", "clear", "update-ref", "checkout", "restore", "switch", "rebase",
+                 "reflog"}
+_SECRET_VARIABLE = re.compile(r"(?i)token|secret|passw|api_?key|private|credential|auth")
+
+
+class Simple(NamedTuple):
+    """One simple command: its words, the files its redirections write and read, and text that an
+    interpreter here reads as its program from standard input."""
+    argv: tuple[str, ...]
+    writes: tuple[str, ...]
+    reads: tuple[str, ...]
+    code: tuple[str, ...] = ()
+
+
+def _exe(word: str) -> str:
+    name = _SEPARATORS.split(word)[-1].casefold()
+    for suffix in (".exe", ".cmd", ".bat"):
+        if name.endswith(suffix):
+            return name[: -len(suffix)]
+    return name
+
+
+def parse_shell(command: str, depth: int = 0, escapes: bool = True) -> list[Simple]:
+    """Split shell text into simple commands, following sh -c, eval, wrappers, command substitution
+    and here-documents that feed a shell. A bounded static recognizer, not a shell. With escapes
+    off, a backslash is a plain character, as in a PowerShell or cmd path."""
+    if depth > MAX_NESTING:
+        raise ShellParseError("shell nesting exceeds the inspection limit")
+    text = command.replace("\\\r\n", "").replace("\\\n", "")
+    text, bodies = _cut_heredocs(text)
+    commands: list[Simple] = []
+    # Backticks run their text even inside double quotes. Quote context is not tracked here, so a
+    # backtick inside single quotes is parsed too: the tripwire errs toward a deny.
+    for inner in text.split("`")[1::2]:
+        if inner.strip():
+            commands.extend(parse_shell(inner, depth + 1, escapes))
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=_PUNCTUATION)
+    if not escapes:
+        lexer.escape = ""
+    lexer.whitespace = " \t\r"  # a newline separates commands, so it is punctuation here
+    lexer.whitespace_split = True
+    lexer.commenters = ""  # shlex would end a comment at any '#'; bash only at a word start
+    try:
+        tokens = list(lexer)
+    except ValueError as exc:
+        raise ShellParseError(str(exc)) from exc
+    groups, here_strings = _group(tokens)
+    for words, writes, reads in groups:
+        for word in (*words, *writes, *reads):
+            for inner in _substitutions(word):
+                commands.extend(parse_shell(inner, depth + 1, escapes))
+        commands.extend(_expand(words, tuple(writes), tuple(reads), depth, escapes))
+    # Here-document text is data, unless something here runs a shell that reads its script from stdin.
+    if any(simple.argv and _exe(simple.argv[0]) in _SHELLS and _command_flag(simple.argv) is None
+           for simple in commands):
+        for body in (*bodies, *here_strings):
+            commands.extend(parse_shell(body, depth + 1, escapes))
+    # An interpreter that reads its program from stdin may get it from a here-document, a here-string
+    # or another command in the pipeline: all of that text is possible program text.
+    if any((_interpreter_program(simple.argv) or ("", []))[0] == "stdin" for simple in commands):
+        words_here = [word for simple in commands for word in simple.argv]
+        commands.append(Simple((), (), (), (*bodies, *here_strings, *words_here)))
+    return commands
+
+
+def _cut_heredocs(text: str) -> tuple[str, list[str]]:
+    """Remove here-document bodies (returned separately). Quote-aware, so `echo "a <<b"` is no heredoc."""
+    if "<<" not in text:
+        return text, []
+    out: list[str] = []
+    bodies: list[str] = []
+    pending: list[tuple[str, bool]] = []
+    stack = ["u"]  # u: unquoted, s: single quotes, d: double quotes, a: arithmetic
+    i, size = 0, len(text)
+    while i < size:
+        char, top = text[i], stack[-1]
+        if char == "\n" and pending:
+            out.append(char)
+            i += 1
+            for delimiter, strip_tabs in pending:
+                body = []
+                while i < size:
+                    end = text.find("\n", i)
+                    line = text[i:] if end < 0 else text[i:end]
+                    i = size if end < 0 else end + 1
+                    if (line.lstrip("\t") if strip_tabs else line) == delimiter:
+                        break
+                    body.append(line)
+                bodies.append("\n".join(body))
+            pending = []
+            continue
+        if top == "s":
+            if char == "'":
+                stack.pop()
+        elif top == "a":
+            if text.startswith("))", i):
+                stack.pop()
+                out.append("))")
+                i += 2
+                continue
+        elif char == "\\":
+            out.append(text[i:i + 2])
+            i += 2
+            continue
+        elif top == "d" and char == '"':
+            stack.pop()
+        elif text.startswith("$((", i) or (top == "u" and text.startswith("((", i)):
+            stack.append("a")
+        elif text.startswith("$(", i):
+            stack.append("u")
+            out.append("$(")
+            i += 2
+            continue
+        elif top == "u":
+            if char == "'":
+                stack.append("s")
+            elif char == '"':
+                stack.append("d")
+            elif char == "(":
+                stack.append("u")
+            elif char == ")" and len(stack) > 1:
+                stack.pop()
+            elif text.startswith("<<<", i):
+                out.append("<<<")
+                i += 3
+                continue
+            elif text.startswith("<<", i):
+                match = _HEREDOC.match(text, i)
+                if match:
+                    delimiter = next(group for group in match.groups()[1:] if group is not None)
+                    pending.append((delimiter, match.group(1) == "-"))
+                    out.append(" ")
+                    i = match.end()
+                    continue
+        out.append(char)
+        i += 1
+    return "".join(out), bodies
+
+
+def _group(tokens: list[str]) -> tuple[list[tuple[list[str], list[str], list[str]]], list[str]]:
+    """Group tokens into simple commands, collecting redirection targets and here-strings."""
+    groups: list[tuple[list[str], list[str], list[str]]] = []
+    here_strings: list[str] = []
+    words: list[str] = []
+    writes: list[str] = []
+    reads: list[str] = []
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if token and all(char in _PUNCTUATION for char in token):
+            if ("<" in token or ">" in token) and not any(char in token for char in "()\n"):
+                target = tokens[i + 1] if i + 1 < len(tokens) else ""
+                if target and not all(char in _PUNCTUATION for char in target):
+                    i += 1
+                else:
+                    target = ""
+                if token == "<<<":
+                    here_strings.append(target)
+                elif token.startswith("<<"):
+                    pass  # a here-document delimiter; _cut_heredocs took the body
+                elif ">" in token:
+                    if target and not (token.endswith("&") and re.fullmatch(r"\d+-?|-", target)):
+                        writes.append(target)
+                    if "<" in token and target:
+                        reads.append(target)
+                elif token == "<" and target:
+                    reads.append(target)
+            else:
+                if words or writes or reads:
+                    groups.append((words, writes, reads))
+                words, writes, reads = [], [], []
+        else:
+            words.append(token)
+        i += 1
+    if words or writes or reads:
+        groups.append((words, writes, reads))
+    return groups, here_strings
+
+
+def _substitutions(word: str) -> list[str]:
+    """$(...) command substitutions still inside one word, as in a double-quoted string."""
+    found = []
+    start = word.find("$(")
+    while start >= 0:
+        depth, j = 1, start + 2
+        while j < len(word) and depth:
+            depth += {"(": 1, ")": -1}.get(word[j], 0)
+            j += 1
+        found.append(word[start + 2: j - 1 if depth == 0 else j])
+        start = word.find("$(", j)
+    return [inner for inner in found if inner.strip()]
+
+
+def _command_flag(argv: tuple[str, ...] | list[str]) -> int | None:
+    """Index of the -c style flag whose next word is a command string, or None."""
+    if _exe(argv[0]) in ("powershell", "pwsh", "cmd"):
+        for index, flag in enumerate(argv[1:], 1):
+            if flag.casefold() in ("-c", "-command", "-commandwithargs", "-cwa", "/c", "/k"):
+                return index
+        return None
+    index = 1
+    while index < len(argv):
+        flag = argv[index]
+        if flag in ("-o", "+o", "-O", "+O", "--rcfile", "--init-file"):
+            index += 2
+            continue
+        if flag == "--command" or re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", flag):
+            return index
+        if not flag.startswith(("-", "+")):
+            return None  # a script path: what follows are its arguments
+        index += 1
+    return None
+
+
+def _expand(words: list[str], writes: tuple[str, ...], reads: tuple[str, ...], depth: int,
+            escapes: bool = True) -> list[Simple]:
+    """The command(s) a simple command really runs: past assignments, env, wrappers, sh -c and eval."""
+    argv = list(words)
+    if argv and argv[0] == "function":  # function name { body; }: the body starts after the brace
+        argv = argv[argv.index("{") + 1:] if "{" in argv else []
+    while argv and (argv[0] in _RESERVED or _ASSIGNMENT.match(argv[0])):
+        argv.pop(0)
+    if not argv:
+        return [Simple((), writes, reads)] if writes or reads else []
+    name = _exe(argv[0])
+    if name in _SHELLS:
+        index = _command_flag(argv)
+        if index is not None and index + 1 < len(argv):
+            # sh -c takes one word (later words are $0, $1, ...); cmd /c and PowerShell take the rest.
+            whole_rest = name in ("powershell", "pwsh", "cmd")
+            script = " ".join(argv[index + 1:]) if whole_rest else argv[index + 1]
+            return [*parse_shell(script, depth + 1, escapes), Simple((argv[0],), writes, reads)]
+        return [Simple(tuple(argv), writes, reads)]
+    if name == "eval":
+        return [*parse_shell(" ".join(argv[1:]), depth + 1, escapes), Simple(("eval",), writes, reads)]
+    if name == "env":
+        index = 1
+        while index < len(argv):
+            word = argv[index]
+            if word in ("-S", "--split-string"):
+                return [*parse_shell(" ".join(argv[index + 1:]), depth + 1, escapes),
+                        Simple(("env", "-S"), writes, reads)]
+            if word in ("-u", "--unset", "-C", "--chdir"):
+                index += 2
+            elif word.startswith("-") or _ASSIGNMENT.match(word):
+                index += 1
+            else:
+                return _expand(argv[index:], writes, reads, depth, escapes)
+        return [Simple(("env",), writes, reads)]  # no command: env prints the environment
+    if name in _WRAPPERS:
+        for index in range(1, len(argv)):
+            if _exe(argv[index]) in _INTERESTING or _interpreter_program(argv[index:]):
+                return _expand(argv[index:], writes, reads, depth, escapes)
+    return [Simple(tuple(argv), writes, reads)]
+
+
+def _value_candidates(argument: str) -> list[str]:
+    """An argument and the file names it may carry: of=FILE, --data=@FILE, @FILE."""
+    candidates = [argument]
+    if "=" in argument:
+        candidates.append(argument.split("=", 1)[1])
+    candidates.extend(candidate[1:] for candidate in list(candidates) if candidate.startswith("@"))
+    return [candidate for candidate in candidates if candidate]
+
+
+def _git_call(argv: tuple[str, ...]) -> tuple[str, list[str]] | None:
+    """(subcommand, its arguments) for a git invocation, past git's own options."""
+    if not argv:
+        return None
+    name = _exe(argv[0])
+    if name == "git-filter-repo":
+        return "filter-repo", list(argv[1:])
+    if name != "git":
+        return None
+    index = 1
+    while index < len(argv) and argv[index].startswith("-"):
+        index += 2 if argv[index] in _GIT_VALUE_OPTIONS else 1
+    if index >= len(argv):
+        return None
+    return argv[index], list(argv[index + 1:])
+
+
+def _options(args: list[str]) -> tuple[set[str], set[str], list[str], bool]:
+    """Long options, short option letters, positionals and whether `--` was given."""
+    longs: set[str] = set()
+    shorts: set[str] = set()
+    positionals: list[str] = []
+    dashdash = False
+    for arg in args:
+        if dashdash:
+            positionals.append(arg)
+        elif arg == "--":
+            dashdash = True
+        elif arg.startswith("--"):
+            longs.add(arg.split("=", 1)[0])
+        elif arg.startswith("-") and len(arg) > 1:
+            shorts.update(arg[1:])
+        else:
+            positionals.append(arg)
+    return longs, shorts, positionals, dashdash
+
+
+def _rebase_targets(args: list[str]) -> list[str]:
+    bare, skip = [], False
+    for arg in args:
+        if skip:
+            skip = False
+        elif arg in ("--onto", "-s", "--strategy", "-X", "--strategy-option", "-x", "--exec"):
+            skip = True
+        elif not arg.startswith("-"):
+            bare.append(arg)
+    return bare
+
+
+def _git_labels(argv: tuple[str, ...]) -> list[str]:
+    call = _git_call(argv)
+    if call is None:
+        return []
+    sub, args = call
+    longs, shorts, positionals, dashdash = _options(args)
+    labels = []
+    if sub == "reset" and "--hard" in longs:
+        labels.append("git reset --hard discards uncommitted work")
+    elif sub == "clean" and not ("n" in shorts or "--dry-run" in longs):
+        labels.append("git clean deletes untracked files")
+    elif sub == "push":
+        if ({"--force", "--force-with-lease", "--force-if-includes"} & longs or "f" in shorts
+                or any(spec.startswith("+") for spec in positionals[1:])):
+            labels.append("git push --force overwrites published history")
+        if ({"--delete", "--mirror", "--prune"} & longs or "d" in shorts
+                or any(spec.startswith(":") for spec in positionals[1:])):
+            labels.append("git push deletes or overwrites remote branches")
+    elif sub in ("filter-branch", "filter-repo"):
+        labels.append(f"git {sub} rewrites the whole history")
+    elif sub == "rebase":
+        targets = _rebase_targets(args)
+        if "--root" in longs or (len(targets) >= 2 and targets[-1] in _DEFAULT_BRANCHES):
+            labels.append("git rebase rewrites published history")
+    elif sub == "branch":
+        if "D" in shorts or "M" in shorts or (("d" in shorts or "--delete" in longs)
+                                                and ("f" in shorts or "--force" in longs)):
+            labels.append("git branch -D deletes a branch with unmerged work")
+    elif sub == "checkout":
+        if (dashdash or "." in positionals or "f" in shorts or "--force" in longs
+                or (len(positionals) >= 2 and not ({"b", "B"} & shorts or "--orphan" in longs))):
+            labels.append("git checkout of paths discards uncommitted changes")
+    elif sub == "switch":
+        if "f" in shorts or {"--force", "--discard-changes"} & longs:
+            labels.append("git switch --discard-changes discards uncommitted changes")
+    elif sub == "restore":
+        staged_only = ("S" in shorts or "--staged" in longs) and not ("W" in shorts or "--worktree" in longs)
+        if not staged_only:
+            labels.append("git restore discards uncommitted changes")
+    elif sub == "stash" and positionals[:1] in (["drop"], ["clear"]):
+        labels.append(f"git stash {positionals[0]} deletes stashed work")
+    elif sub == "update-ref" and ("d" in shorts or "--delete" in longs):
+        labels.append("git update-ref -d deletes a reference")
+    elif sub == "reflog" and positionals[:1] in (["expire"], ["delete"]):
+        labels.append("git reflog expire removes the record that makes recovery possible")
+    return labels
+
+
+def _option_prefix(word: str, option: str) -> bool:
+    """True when argparse would read word as option: the option itself or a prefix of it."""
+    flag = word.split("=", 1)[0]
+    return len(flag) >= 3 and flag.startswith("--") and option.startswith(flag)
+
+
+def _removes_guard(words: Iterable[str]) -> str | None:
+    """Why a call that may be AgentSmith would remove or replace the guard, or None. A command name
+    held in a variable may be AgentSmith too."""
+    words = list(words)
+    if not words or not (words[0].startswith(("$", "%")) or any(_exe(word) in _AGENTSMITH for word in words)):
+        return None
+    if any(_option_prefix(word, "--without-guard") for word in words):
+        return "it would remove the guard from inside the session"
+    if "uninstall" in words[1:] or any(_option_prefix(word, "--uninstall") for word in words):
+        return "it would uninstall AgentSmith, and with it the guard, from inside the session"
+    start = next((index for index, word in enumerate(words) if _exe(word) in _AGENTSMITH), 0)
+    command = [word for word in words[start + 1:] if not word.startswith("-")][:2]
+    if (len(command) == 2 and _word_prefix(command[0], "update")
+            and (_word_prefix(command[1], "apply") or _word_prefix(command[1], "rollback"))):
+        return ("it would apply or roll back an AgentSmith update, which replaces the guard's runtime; "
+                "a person runs it from a terminal")
+    return None
+
+
+def _word_prefix(word: str, name: str) -> bool:
+    """True when word is name or a prefix of it (update plan and update check never match)."""
+    return bool(word) and name.startswith(word.casefold())
+
+
+def _interpreter_program(argv: tuple[str, ...] | list[str]) -> tuple[str, list[str]] | None:
+    """For an interpreter: ("inline", program texts), ("stdin", []) or ("file", []). None otherwise."""
+    if not argv:
+        return None
+    name = _exe(argv[0])
+    if name == "deno":
+        return ("inline", list(argv[2:3])) if list(argv[1:2]) == ["eval"] else ("file", [])
+    found = next(((letters, longs) for pattern, letters, longs in _INTERPRETERS if pattern.fullmatch(name)), None)
+    if found is None:
+        return None
+    letters, longs = found
+    code: list[str] = []
+    source = "stdin"
+    args = list(argv[1:])
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "-" or arg == "--":
+            source = "stdin" if arg == "-" else "file"
+            break
+        if arg in ("--version", "--help", "-V", "-h"):
+            source = "file"  # prints and exits: no program is read
+            break
+        if arg.startswith("--"):
+            flag, equals, value = arg.partition("=")
+            if flag in longs:
+                if equals:
+                    code.append(value)
+                elif index + 1 < len(args):
+                    code.append(args[index + 1])
+                    index += 1
+        elif arg.startswith("-") and len(arg) > 1:
+            hit = next((position for position, char in enumerate(arg[1:]) if char in letters), None)
+            if hit is not None:
+                rest = arg[hit + 2:]
+                if rest:
+                    code.append(rest)
+                elif index + 1 < len(args):
+                    code.append(args[index + 1])
+                    index += 1
+        else:
+            source = "file"  # a script path: what follows are its arguments
+            break
+        index += 1
+    return ("inline", code) if code else (source, [])
+
+
+def _integrity_shell(policy: dict[str, Any], simple: Simple, cwd: str | None) -> list[tuple[str, str, str]]:
+    argv = simple.argv
+    if "--without-guard" in argv:
+        return [(INTEGRITY, "deny", "it would remove the guard from inside the session")]
+    removal = _removes_guard(argv)
+    if removal:
+        return [(INTEGRITY, "deny", removal)]
+    targets = list(simple.writes)
+    if argv:
+        name = _exe(argv[0])
+        git = _git_call(argv)
+        in_place = any(re.match(r"-[A-Za-z]*i", arg) or arg.startswith("--in-place") for arg in argv[1:])
+        if (name == "tee" or name in _WRITERS or (name in ("sed", "perl", "ruby") and in_place)
+                or (git is not None and git[0] in ("rm", "mv", "checkout", "restore"))):
+            targets.extend(candidate for arg in argv[1:] for candidate in _value_candidates(arg))
+        if name == "ln":
+            targets.extend(_link_targets(argv[1:]))
+    for target in targets:
+        label = _protected_label(target, cwd, policy)
+        if label:
+            return [(INTEGRITY, "deny", f"it writes to {label}")]
+    program = _interpreter_program(argv)
+    texts = [*simple.code, *(program[1] if program else [])]
+    for token in (token for text in texts for token in _CODE_SPLIT.split(text) if token):
+        label = _protected_label(token, cwd, policy)
+        if label:
+            return [(INTEGRITY, "deny", f"its program text names {label}")]
+    return []
+
+
+def _link_targets(args: tuple[str, ...]) -> list[str]:
+    """Where ln's link targets land: a relative target is read from the link's folder, not from here."""
+    operands, folder, skip = [], None, False
+    for index, arg in enumerate(args):
+        if skip:
+            skip = False
+        elif arg in ("-t", "--target-directory"):
+            folder, skip = (args[index + 1] if index + 1 < len(args) else None), True
+        elif arg.startswith("--target-directory="):
+            folder = arg.split("=", 1)[1]
+        elif not arg.startswith("-"):
+            operands.append(arg)
+    if folder is None:
+        if len(operands) < 2:
+            return []
+        folder, operands = os.path.dirname(operands[-1]), operands[:-1]
+    return [os.path.join(folder, target) for target in operands if not os.path.isabs(target)]
+
+
+def _secret_shell(simple: Simple, cwd: str | None) -> list[str]:
+    labels = [f"it reads {label}" for label in (_secret_label(source, cwd) for source in simple.reads) if label]
+    argv = simple.argv
+    if not argv:
+        return labels
+    name, args = _exe(argv[0]), argv[1:]
+    if name == "env" and not args:
+        labels.append("env prints every environment variable")
+    elif name == "printenv":
+        names = [arg for arg in args if not arg.startswith("-")]
+        if not names:
+            labels.append("printenv prints every environment variable")
+        elif any(_SECRET_VARIABLE.search(variable) for variable in names):
+            labels.append("printenv prints a secret-named variable")
+    elif (name == "set" and not args) or (name in ("export", "declare", "typeset")
+                                          and all(arg in ("-p", "-x", "-px", "-xp") for arg in args)):
+        labels.append(f"{name} prints the environment")
+    elif name in _READERS:
+        for arg in _read_operands(name, args):
+            label = next(filter(None, (_secret_label(candidate, cwd) for candidate in _value_candidates(arg))), None)
+            if label:
+                labels.append(f"{name} reads {label}")
+                break
+    return labels
+
+
+def _read_operands(name: str, args: tuple[str, ...]) -> list[str]:
+    """The arguments a reader may read as files. A copy's destination is written, not read, and the
+    first operand of grep, awk, sed or jq is a pattern or program unless -e or -f supplied it."""
+    operands, skip, pattern_given = [], False, False
+    for arg in args:
+        if skip:
+            skip = False
+        elif arg in _PATTERN_OPTIONS and name in _PATTERN_FIRST:
+            skip = pattern_given = True
+        elif arg.startswith(("--regexp=", "--file=", "--expression=")):
+            pattern_given = True
+        else:
+            operands.append(arg)
+    if name in _COPIERS:
+        files = [arg for arg in operands if not arg.startswith("-")]
+        return files[:-1] if len(files) > 1 else files
+    if name in _PATTERN_FIRST and not pattern_given:
+        first = next((index for index, arg in enumerate(operands) if not arg.startswith("-")), None)
+        if first is not None:
+            operands.pop(first)
+    return operands
+
+
+def _outside_shell(policy: dict[str, Any], simple: Simple, cwd: str | None) -> list[str]:
+    targets = list(simple.writes)
+    if simple.argv and _exe(simple.argv[0]) == "tee":
+        targets.extend(arg for arg in simple.argv[1:] if not arg.startswith("-"))
+    for target in targets:
+        if not target or target.casefold() in _DEVICES or target.startswith("/dev/fd/") or "$" in target:
+            continue  # a device, or a variable this static check cannot resolve
+        if not (os.path.isabs(os.path.expanduser(target)) or cwd):
+            continue
+        if _outside_roots(target, cwd, policy["allow_roots"]):
+            return ["it writes outside the allowed folders"]
+    return []
+
+
+def _shell_hits(policy: dict[str, Any], command: str, cwd: str | None) -> list[tuple[str, str, str]]:
+    rules = policy["rules"]
+    try:
+        commands = parse_shell(command)
+    except (ShellParseError, RecursionError):
+        return _fallback_hits(policy, command, cwd)
+    if "\\" in command:
+        # PowerShell and cmd read a backslash as a folder separator, not an escape. A text that only
+        # parses as POSIX shell keeps its POSIX reading.
+        try:
+            commands = [*commands, *parse_shell(command, escapes=False)]
+        except (ShellParseError, RecursionError):
+            pass
+    hits: list[tuple[str, str, str]] = []
+    for simple in commands:
+        hits.extend(_integrity_shell(policy, simple, cwd))
+        checks = (("destructive-git", lambda: _git_labels(simple.argv)),
+                  ("secret-exposure", lambda: _secret_shell(simple, cwd)),
+                  ("outside-write", lambda: _outside_shell(policy, simple, cwd)))
+        for rule_id, labels in checks:
+            if rules[rule_id] != "off":
+                hits.extend((rule_id, rules[rule_id], label) for label in labels())
+    return hits
+
+
+def _fallback_hits(policy: dict[str, Any], command: str, cwd: str | None) -> list[tuple[str, str, str]]:
+    """Text that does not parse: deny when an enabled rule's trigger words appear, allow otherwise."""
+    rules = policy["rules"]
+    words = [word for word in re.split(r"[\s;&|<>()'\"`]+", command) if word]
+    names = {_exe(word) for word in words}
+    hits: list[tuple[str, str, str]] = []
+    if ("--without-guard" in words or _removes_guard(words)
+            or any(_protected_label(word, cwd, policy) for word in words)):
+        hits.append((INTEGRITY, "deny", "it could not be parsed and names the guard's own files"))
+    if (rules["destructive-git"] != "off" and names & {"git", "git-filter-repo"}
+            and (set(words) & _GIT_TRIGGERS or any(word.startswith("+") for word in words))):
+        hits.append(("destructive-git", rules["destructive-git"],
+                     "it could not be parsed and contains destructive git words"))
+    if rules["secret-exposure"] != "off" and ("printenv" in names or any(_secret_label_of(word) for word in words)):
+        hits.append(("secret-exposure", rules["secret-exposure"], "it could not be parsed and names a secret file"))
+    if rules["outside-write"] != "off" and (">" in command or "tee" in names) and any(
+            os.path.isabs(os.path.expanduser(word)) and word.casefold() not in _DEVICES
+            and _outside_roots(word, cwd, policy["allow_roots"]) for word in words):
+        hits.append(("outside-write", rules["outside-write"],
+                     "it could not be parsed and writes outside the allowed folders"))
+    return hits
