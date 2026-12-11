@@ -3,6 +3,12 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-11 — Found while timing the artifact audit on hostile input: the shared command
+  recognizer in `config_audit.py` lexes with `shlex`, which grows each token one character at a
+  time. One long token costs quadratic time: 0.11 s for 100,000 characters, 0.36 s for 200,000 and
+  1.40 s for 400,000 on a Mac. A hook command near the 1 MiB read limit would hold `audit-config` for
+  about ten seconds. `artifact_audit.py` avoids it by lexing only lines under 16 KiB that name a
+  download tool or a package launcher. Fix direction: apply the same bound in `config_audit.py`.
 - [x] 2026-12-11 — Found by the new artifact audit on the bundled skills: the `new-research`
   description named `docs/research/<slug>.md`. The Agent Skills rules forbid XML tags in a
   description, and the skill packaging check refuses any `<` or `>`. Fixed: the description now
