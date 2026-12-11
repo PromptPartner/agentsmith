@@ -1,8 +1,8 @@
 # How to add or edit a profile
 
 Profiles are where the harness flexes to new kinds of work. Adding one is cheap and is exactly
-the System-Evolution Mindset in action (`core/60`): when you hit work that none of the eight
-profiles fits well, write a ninth instead of fighting the wrong one.
+the System-Evolution Mindset in action (`core/60`): when you hit work that no existing
+profile fits well, write a new one instead of fighting the wrong one.
 
 ## Add a profile
 

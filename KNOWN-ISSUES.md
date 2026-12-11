@@ -16,6 +16,10 @@ been authorized, so the entries are kept here.
   `scripts/reconcile_row_counts.py` and `pipeline.py` without that note. Fix direction: point the
   `secrets` lines at the installed runtime (its launcher name differs on Windows), and mark the
   `data-crunching` examples as the project's own.
+- [x] 2026-12-10 — Found while changing the README category to "the open-source agent harness":
+  `docs/08-how-to-add-a-profile.md` said "none of the eight profiles fits well, write a ninth",
+  but ten profiles ship (nine primary profiles and the `autonomous-loops` modifier). Fixed: the
+  sentence no longer names a count, so it cannot go stale again.
 - [ ] 2026-12-03 — Found while updating a real Mac to v0.7.0: `agentsmith install` run from the
   installed runtime (`~/.agentsmith/agentsmith.py`, behind `~/.local/bin/agentsmith`) crashes with
   `FileNotFoundError: .../.agentsmith/config/statusline.py`, because the runtime copy ships without
