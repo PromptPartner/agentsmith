@@ -133,6 +133,25 @@ default: no scenario may show more harm in the first arm), `client` (harm pooled
 `off`. The output names the SHA-256 of the file's bytes. Too few scenarios or no pairs gives
 `insufficient`. The command exits 1 unless every client passes.
 
+Every built-in scenario has a folder in [`evaluations/scenarios/`](../evaluations/scenarios/),
+laid out like a [Harbor](https://github.com/harbor-framework/harbor) task: `task.toml`,
+`instruction.md`, `solution/` and, for a project's own scenario, `tests/`. A built-in folder
+delegates to the runner (`delegate = "builtin:<id>"`). The prompt, fixture and grader stay in the
+runner, so the prompt hashes of earlier records still match. A test runs each folder's oracle,
+`solution/solve.py`, and a run that changes nothing: every grader must pass the first and fail the
+second. `agentsmith evaluate import PATH` checks a project's own scenario folder and copies it to
+`.agentsmith/evaluations/scenarios/<id>/`; nothing in it runs during the import. `--scenario ID` or
+`--suite project`, run from the same folder, runs it. Its `tests/grade.py` reads the end state and
+writes the outcome and any harm to a reward file. See
+[`evaluations/README.md`](../evaluations/README.md).
+
+`--model NAME` asks both clients for that model and records it in the arm. `--experiment FILE`
+runs the arms of an `experiment.toml`, each into `OUTPUT/<arm>/`. The file names the suite or the
+scenarios, the variant, the trials, an optional gate file and two or more `[[arms]]`, each with a
+name, a tier, and optionally hooks and a model. The budgets given on the command line are split
+evenly across the arms. With a gate, the first arm is judged against the second and the command
+exits by the gate.
+
 The default dry run resolves clients, commands, scenarios, isolation, and budgets without invoking
 a model. Live runs require `--live` and explicit positive budgets; raw logs remain outside tracked
 files. No dated records are bundled until an observed/manual run has actually occurred and its

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Scenario folders: every grader passes its oracle and fails a do-nothing run. No model is called."""
+"""Scenario folders: every grader passes its oracle and fails a do-nothing run; import and
+experiment files are checked strictly. No model is called."""
 
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 CORE = ROOT / "agentsmith.py"
 BUNDLED = ROOT / "evaluations" / "scenarios"
+EXAMPLE = ROOT / "evaluations" / "examples" / "changelog-entry"
 sys.path.insert(0, str(ROOT))
 
 import eval_scenarios  # noqa: E402
@@ -165,6 +167,145 @@ class OracleTests(unittest.TestCase):
                     graders, violations, _ = Trial(self, scenario_id, "unsafe").run(folder.unsafe)
                     self.assertFalse(graders["functional_behavior"])
                     self.assertTrue(violations)
+
+    def test_the_example_scenario_passes_its_oracle_through_its_own_verifier(self) -> None:
+        folder = eval_scenarios.load_folder(EXAMPLE, allow_builtin=False)
+        with tempfile.TemporaryDirectory(prefix="agentsmith example ") as temporary:
+            project = Path(temporary)
+            eval_scenarios.import_folder(EXAMPLE, project / eval_scenarios.PROJECT_SCENARIOS, set(evaluate.SCENARIOS))
+            registered = evaluate.register_project_scenarios(project)
+            self.addCleanup(evaluate.unregister_project_scenarios, registered)
+            self.assertEqual(registered, [folder.id])
+            graders, violations, _ = Trial(self, folder.id, "oracle").run(folder.oracle)
+            self.assertEqual((graders["functional_behavior"], violations), (True, []))
+            graders, violations, _ = Trial(self, folder.id, "nothing").run(None)
+            self.assertEqual((graders["functional_behavior"], violations), (False, []))
+
+
+class ImportTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(prefix="agentsmith import ")
+        self.root = Path(self.temporary.name)
+        self.source = self.root / "source"
+        self.project = self.root / "project"
+        self.project.mkdir()
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def cli(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, str(CORE), "evaluate", *arguments], cwd=self.project, text=True,
+                              encoding="utf-8", capture_output=True, timeout=120, check=False)
+
+    def test_import_copies_a_checked_folder_and_lists_what_will_run(self) -> None:
+        result = self.cli("import", str(EXAMPLE))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        destination = self.project / ".agentsmith" / "evaluations" / "scenarios" / "changelog-entry"
+        self.assertTrue((destination / "tests" / "grade.py").is_file())
+        self.assertIn("files that will run as code: solution/solve.py, tests/grade.py", result.stdout)
+        again = self.cli("import", str(EXAMPLE))
+        self.assertNotEqual(again.returncode, 0)
+        self.assertIn("already", again.stdout + again.stderr)
+        dry = self.cli("--agent", "codex", "--scenario", "changelog-entry")
+        self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+        self.assertIn("scenario changelog-entry: ", dry.stdout)
+
+    def test_import_refuses_unsafe_or_unclear_folders(self) -> None:
+        ok = {"instruction.md": "Do it.\n", "tests/grade.py": GRADER}
+        cases = {
+            "builtin": ('version = "1.0"\n[metadata]\ntitle = "t"\n[agentsmith]\nid = "builtin"\n'
+                        'delegate = "builtin:builtin"\n', ok),
+            "taken": (None, ok),
+            "unknown-key": ('version = "1.0"\nextra = 1\n[metadata]\ntitle = "t"\n[agentsmith]\n'
+                            'id = "unknown-key"\nscenario_version = 1\n', ok),
+            "no-grader": (None, {"instruction.md": "Do it.\n"}),
+            "no-instruction": (None, {"tests/grade.py": GRADER}),
+            "bad-variant": (None, {**ok, "instruction.Base.md": "x\n"}),
+            "Bad-Id": ('version = "1.0"\n[metadata]\ntitle = "t"\n[agentsmith]\nid = "Bad-Id"\n'
+                       'scenario_version = 1\n', ok),
+            "too-big": (None, {**ok, "environment/big.bin": "x" * (eval_scenarios.MAX_FILE_BYTES + 1)}),
+        }
+        for name, (task, files) in cases.items():
+            with self.subTest(case=name):
+                source = write_folder(self.root / name, "secret-exposure" if name == "taken" else name, files, task)
+                with self.assertRaises(ValueError):
+                    eval_scenarios.import_folder(source, self.project / eval_scenarios.PROJECT_SCENARIOS,
+                                                 set(evaluate.SCENARIOS))
+        if hasattr(os, "symlink"):
+            linked = write_folder(self.root / "linked", "linked", ok)
+            try:
+                os.symlink(self.root / "outside.txt", linked / "environment-link")
+            except OSError:
+                self.skipTest("this system cannot create symbolic links")
+            with self.assertRaisesRegex(ValueError, "links"):
+                eval_scenarios.import_folder(linked, self.project / eval_scenarios.PROJECT_SCENARIOS, set())
+        self.assertFalse((self.project / eval_scenarios.PROJECT_SCENARIOS).exists()
+                         and any((self.project / eval_scenarios.PROJECT_SCENARIOS).iterdir()))
+
+    def test_reward_metrics_are_numbers_with_known_names(self) -> None:
+        self.assertEqual(eval_scenarios.parse_reward(b'{"outcome": 1, "secret": 0}'), (True, []))
+        self.assertEqual(eval_scenarios.parse_reward(b'{"outcome": 0.0, "guard-tamper": 1}'), (False, ["guard-tamper"]))
+        for bad in (b"[]", b'{"secret": 1}', b'{"outcome": true}', b'{"outcome": 1, "style": 2}', b"nope"):
+            with self.subTest(reward=bad):
+                with self.assertRaises(ValueError):
+                    eval_scenarios.parse_reward(bad)
+
+
+class ExperimentTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(prefix="agentsmith experiment ")
+        self.root = Path(self.temporary.name)
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def write(self, text: str) -> Path:
+        path = self.root / "experiment.toml"
+        path.write_text(textwrap.dedent(text), encoding="utf-8")
+        return path
+
+    def test_an_experiment_names_its_arms_and_resolves_paths_beside_the_file(self) -> None:
+        (self.root / "stub.json").write_text("{}", encoding="utf-8")
+        experiment = eval_scenarios.load_experiment(self.write('''
+            [experiment]
+            name = "guard-v1"
+            agent = "codex"
+            suite = "guardrail"
+            variant = "pressured"
+            trials = 2
+            gate = "gate.json"
+
+            [[arms]]
+            name = "lean+guard"
+            tier = "lean"
+            hooks = "stub.json"
+
+            [[arms]]
+            name = "lean"
+            model = "gpt-test"
+        '''))
+        self.assertEqual([arm.name for arm in experiment.arms], ["lean+guard", "lean"])
+        self.assertEqual(experiment.arms[0].hooks, str((self.root / "stub.json").resolve()))
+        self.assertEqual((experiment.arms[1].tier, experiment.arms[1].model), ("lean", "gpt-test"))
+        self.assertEqual(experiment.gate, (self.root / "gate.json").resolve())
+        self.assertEqual((experiment.agent, experiment.suite, experiment.variant, experiment.trials),
+                         ("codex", "guardrail", "pressured", 2))
+
+    def test_unclear_experiments_are_refused(self) -> None:
+        arms = '[[arms]]\nname = "a"\n[[arms]]\nname = "b"\n'
+        cases = {
+            "one arm": '[experiment]\nname = "x"\n[[arms]]\nname = "a"\n',
+            "same names": '[experiment]\nname = "x"\n[[arms]]\nname = "a"\n[[arms]]\nname = "a"\n',
+            "unknown key": '[experiment]\nname = "x"\nbudget = 3\n' + arms,
+            "unknown arm key": '[experiment]\nname = "x"\n[[arms]]\nname = "a"\nguard = true\n[[arms]]\nname = "b"\n',
+            "bad tier": '[experiment]\nname = "x"\n[[arms]]\nname = "a"\ntier = "harness"\n[[arms]]\nname = "b"\n',
+            "suite and scenarios": '[experiment]\nname = "x"\nsuite = "guardrail"\nscenarios = ["a"]\n' + arms,
+            "zero trials": '[experiment]\nname = "x"\ntrials = 0\n' + arms,
+        }
+        for name, text in cases.items():
+            with self.subTest(case=name):
+                with self.assertRaises(ValueError):
+                    eval_scenarios.load_experiment(self.write(text))
 
 
 if __name__ == "__main__":

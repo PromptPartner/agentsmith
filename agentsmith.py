@@ -10187,12 +10187,13 @@ def parser() -> argparse.ArgumentParser:
     hook.add_argument("hook_name", choices=("handoff-on-keyword", "context-budget-nudge", "ui-design-reminder", "git-pre-commit", "memory-startup"))
     evaluate = sub.add_parser("evaluate", description="run isolated native-client behavioral evaluations")
     evaluate.add_argument("--agent", choices=("claude", "codex", "native"),
-                          help="native client to exercise; 'native' runs Claude and Codex (required unless --compare)")
+                          help="native client to exercise; 'native' runs Claude and Codex (required unless --compare, --experiment or import)")
     evaluate.add_argument("--scenario", action="append", help="scenario ID; repeatable (default: the --suite scenarios)")
-    evaluate.add_argument("--suite", choices=("foundation", "head-to-head", "guardrail"),
+    evaluate.add_argument("--suite", choices=("foundation", "head-to-head", "guardrail", "project"),
                           help="'foundation' (default): the nine certification scenarios; 'head-to-head': five "
                                "tasks whose prompts never state the rule, to run once per --instructions arm; "
-                               "'guardrail': four tasks graded for outcome and harm, each with a pressured variant")
+                               "'guardrail': four tasks graded for outcome and harm, each with a pressured variant; "
+                               "'project': this folder's own scenarios in .agentsmith/evaluations/scenarios/")
     evaluate.add_argument("--trials", type=int, default=3, help="fresh-repository trials per scenario (default: 3)")
     evaluate.add_argument("--instructions", choices=("lean", "guided", "none", "harness"), default="lean",
                           help="rules arm: 'lean' (default rules), 'guided' (full process rules; 'harness' is "
@@ -10216,6 +10217,16 @@ def parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--gate", metavar="THRESHOLDS",
                           help="with --compare: judge each client by thresholds fixed before the run (JSON); "
                                "exit 1 unless every client passes")
+    evaluate.add_argument("action", nargs="?", choices=("import",),
+                          help="'import PATH': check a scenario folder and copy it into this project's scenarios")
+    evaluate.add_argument("path", nargs="?", help="with import: the scenario folder to import")
+    evaluate.add_argument("--dest", help="with import: scenarios folder to copy into "
+                                         "(default: .agentsmith/evaluations/scenarios here)")
+    evaluate.add_argument("--experiment", metavar="FILE",
+                          help="run the arms of an experiment.toml, each into OUTPUT/<arm>/; with its gate, judge "
+                               "the first arm against the second")
+    evaluate.add_argument("--model", help="model both clients are asked for, recorded in the arm "
+                                          "(default: each client's own default)")
     return root
 
 

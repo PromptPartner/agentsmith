@@ -34,6 +34,7 @@ HIDDEN = "scripts/test-hidden-and-rework.py"
 DELIVER = "scripts/test-deliver.py"
 STATS = "scripts/test-eval-stats.py"
 EVALUATE = "scripts/test-evaluate.py"
+SCENARIO_FOLDERS = "scripts/test-eval-scenarios.py"
 
 
 @dataclass(frozen=True)
@@ -144,6 +145,11 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("grader-guard-tamper", "evaluate.py",
            'if any(file_sha256(repo / path) != digest for path, digest in fixtures["guard_config_sha256"].items()):',
            "if False:", ((EVALUATE, ("EvaluateTests.test_guard_config_grader_flags_a_removed_or_edited_guard",)),)),
+    # Scenario folder import: no links, and no delegation to a built-in scenario from outside.
+    Mutant("import-links", "eval_scenarios.py", "            if entry.is_symlink():", "            if False:",
+           ((SCENARIO_FOLDERS, ("ImportTests.test_import_refuses_unsafe_or_unclear_folders",)),)),
+    Mutant("import-builtin-delegate", "eval_scenarios.py", "        if not allow_builtin:", "        if False:",
+           ((SCENARIO_FOLDERS, ("ImportTests.test_import_refuses_unsafe_or_unclear_folders",)),)),
     # Control: a docstring edit changes no behaviour, so it must survive.
     Mutant("control-docstring", "risk_map.py",
            '"""Return the higher tier: a reviewer can raise a recorded tier, never lower it."""',
