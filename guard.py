@@ -293,9 +293,11 @@ def run(argv: list[str], stdin: Any, stdout: Any, stderr: Any, environ: Any) -> 
         log_path = log_flag or log_path
         if not os.path.lexists(policy_path):
             raise GuardFailure("policy-missing")
-        codex_home = environ.get("CODEX_HOME")  # a Codex home not named .codex is protected by path
-        codex_files = [os.path.join(codex_home, name) for name in ("hooks.json", "config.toml")] if codex_home else []
-        extra = tuple(path for path in (log_path, *codex_files) if path)
+        # A Codex or FreeHand home not named .codex or .freehand is protected by path.
+        codex_home, freehand_home = environ.get("CODEX_HOME"), environ.get("FREEHAND_HOME")
+        client_files = [os.path.join(codex_home, name) for name in ("hooks.json", "config.toml")] if codex_home else []
+        client_files += [os.path.join(freehand_home, "config.json")] if freehand_home else []
+        extra = tuple(path for path in (log_path, *client_files) if path)
         policy = load_policy(guard_core, policy_path, policy_sha256, extra)
         payload = read_payload(stdin)
         events = PARSERS[adapter](payload)

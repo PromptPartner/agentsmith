@@ -31,15 +31,17 @@ Policy, JSON, schema_version 1 (unknown keys or values are refused, omitted ones
 
 guard-integrity is always on and cannot be switched off or softened, in observe mode too. It denies
 writes to the policy file; to the hook configuration: .claude/settings*.json, the Codex hooks.json,
-config.toml and requirements.toml (in .codex or /etc/codex), and .freehand/config.json; and to the
+config.toml and requirements.toml (in .codex or /etc/codex), and .freehand/config.json (guard.py adds
+the files under a CODEX_HOME or FREEHAND_HOME with another folder name by path); and to the
 guard, state and runtime files in .agentsmith/ (the folder itself, its top-level files, config/,
 update-backups/, update-receipts/, anything named guard*, and any other folder not left open).
 profiles/, logs/, evaluations/ and templates/ stay writable, because people author profiles there.
 Shell writes count: redirections, tee, rm, mv, cp, install, ln, chmod, chown, truncate, patch,
 sed -i, perl -i, git checkout/restore/rm/mv, and the PowerShell and cmd equivalents (Set-Content,
-Remove-Item, del, copy, ...). It also denies AgentSmith calls that remove or replace the guard:
---without-guard, install --uninstall or uninstall, including the unique prefixes argparse accepts
-(--uninst), and update apply or update rollback (update plan and update check stay allowed).
+Remove-Item, del, copy, ...). It also denies AgentSmith calls that remove, replace or re-pin the
+guard: --without-guard, --with-guard (it pins whatever the policy file now says), install --uninstall
+or uninstall, including the unique prefixes argparse accepts (--uninst), and update apply or update
+rollback (update plan and update check stay allowed).
 
 How far to trust it: static shell analysis can be evaded. Variables, aliases, eval of built strings,
 scripts written to disk and then run, git aliases and remote shells all hide a command from it.
@@ -802,6 +804,8 @@ def _removes_guard(words: Iterable[str]) -> str | None:
         return None
     if any(_option_prefix(word, "--without-guard") for word in words):
         return "it would remove the guard from inside the session"
+    if any(_option_prefix(word, "--with-guard") for word in words):
+        return "it would re-pin the guard's policy from inside the session"
     if "uninstall" in words[1:] or any(_option_prefix(word, "--uninstall") for word in words):
         return "it would uninstall AgentSmith, and with it the guard, from inside the session"
     start = next((index for index, word in enumerate(words) if _exe(word) in _AGENTSMITH), 0)

@@ -2114,6 +2114,65 @@
    "rule_id": "guard-integrity"
   },
   {
+   "id": "with-guard",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "agentsmith install --with-guard",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity",
+   "note": "re-running --with-guard pins whatever the policy now says"
+  },
+  {
+   "id": "with-guard-abbreviated",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "python3 .agentsmith/agentsmith.py install --target . --with-gu",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity",
+   "note": "argparse accepts any unique prefix of a long option"
+  },
+  {
+   "id": "with-skills-allowed",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "agentsmith install --profile software-dev --with-skills",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
    "id": "uninstall",
    "adapter": "claude",
    "payload": {

@@ -345,6 +345,24 @@ class EventLogTests(GuardFixture):
         self.assertEqual(json.loads(elsewhere.read_text(encoding="utf-8"))["action"], "allow")
 
 
+class ClientHomeTests(GuardFixture):
+    def test_a_client_home_in_an_unusual_folder_is_protected_by_path(self):
+        """CODEX_HOME and FREEHAND_HOME may name any folder; their hook files stay protected there."""
+        sha = self.write_policy()
+        home = self.root / "client-home"
+        home.mkdir()
+        for variable, name in (("CODEX_HOME", "hooks.json"), ("CODEX_HOME", "config.toml"),
+                               ("FREEHAND_HOME", "config.json")):
+            with self.subTest(variable=variable, name=name):
+                payload = {**self.claude_payload(), "tool_name": "Write",
+                           "tool_input": {"file_path": str(home / name), "content": "{}"}}
+                result = self.run_guard("claude", payload, sha, extra_env={variable: str(home)})
+                self.assert_denied(result)
+                self.assertIn(b"guard-integrity", result.stderr)
+                allowed = self.run_guard("claude", payload, sha)
+                self.assertEqual(allowed.returncode, 0, allowed.stderr)
+
+
 class PolicySchemaTests(GuardFixture):
     def test_the_base_policy_compiles_and_normalises(self):
         policy = self.compiled()

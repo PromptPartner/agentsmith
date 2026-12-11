@@ -164,6 +164,12 @@ MUTANTS: tuple[Mutant, ...] = (
            '            and (_word_prefix(command[1], "apply") or _word_prefix(command[1], "rollback"))):',
            "            and False):",
            ((GUARD, (VECTORS,)),)),
+    Mutant("guard-with-guard-allowed", "guard_core.py",
+           '    if any(_option_prefix(word, "--with-guard") for word in words):', "    if False:",
+           ((GUARD, (VECTORS,)),)),
+    Mutant("guard-freehand-home-unprotected", "guard.py",
+           '        client_files += [os.path.join(freehand_home, "config.json")] if freehand_home else []\n', "",
+           ((GUARD, ("ClientHomeTests.test_a_client_home_in_an_unusual_folder_is_protected_by_path",)),)),
     # Control: a docstring edit changes no behaviour, so it must survive.
     Mutant("control-docstring", "risk_map.py",
            '"""Return the higher tier: a reviewer can raise a recorded tier, never lower it."""',
