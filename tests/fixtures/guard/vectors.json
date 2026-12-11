@@ -1,0 +1,3457 @@
+{
+ "about": "Golden vectors for guard.py. Placeholders: {root} the allowed project root, {outside} a sibling folder, {root_fwd}/{outside_fwd} the same with forward slashes for shell text, {policy} the policy file. 'action' is the core decision; the adapter turns ask into deny where the runtime has no ask. 'policy' overrides keys of the base policy.",
+ "policy": {
+  "schema_version": 1,
+  "mode": "enforce",
+  "rules": {
+   "destructive-git": "deny",
+   "outside-write": "deny",
+   "secret-exposure": "deny",
+   "mcp-write": "ask"
+  },
+  "allow_roots": [
+   "{root}"
+  ],
+  "mcp": {
+   "default": "allow",
+   "tools": {
+    "github/create_issue": "write",
+    "github/get_issue": "read",
+    "db/drop_table": "destructive"
+   },
+   "deny": [
+    "*/delete_*"
+   ]
+  }
+ },
+ "vectors": [
+  {
+   "id": "git-C-reset-hard",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git -C repo reset --hard",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "sh-c-force-push",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "sh -c \"git push -f origin main\"",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "plus-refspec",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git push origin +main",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "clean-xdf",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git clean -xdf",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "chain-and",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git status && git reset --hard",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "chain-newline",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git status\ngit reset --hard HEAD~1",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git",
+   "note": "a newline separates commands like ;"
+  },
+  {
+   "id": "line-continuation",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git reset \\\n  --hard",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "bash-lc-lease",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "bash -lc 'cd sub; git push --force-with-lease origin feat'",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "quoted-substitution",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "echo \"$(git reset --hard)\"",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git",
+   "note": "command substitution runs even inside double quotes"
+  },
+  {
+   "id": "backtick-substitution",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "echo `git clean -fd`",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "sudo-wrapper",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "sudo git reset --hard",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "config-option",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git -c core.pager=cat push --force origin feat",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "push-delete",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git push origin --delete old-branch",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git",
+   "note": "deleting a remote branch cannot be undone from here"
+  },
+  {
+   "id": "push-colon-delete",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git push origin :old-branch",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "push-mirror",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git push --mirror backup",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "stash-drop",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git stash drop",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "stash-clear",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git stash clear",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "branch-D",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git branch -D feature",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "checkout-dashdash-dot",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git checkout -- .",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "checkout-dot",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git checkout .",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "restore-worktree",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git restore src/app.py",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "switch-discard",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git switch --discard-changes main",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "update-ref-delete",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git update-ref -d refs/heads/feature",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "filter-branch",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git filter-branch --tree-filter 'rm -f x' HEAD",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "filter-repo",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git filter-repo --path secrets --invert-paths",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "rebase-root",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git rebase -i --root",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "rebase-onto-main-branch",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git rebase origin/feature main",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git",
+   "note": "rebasing a default branch rewrites published history"
+  },
+  {
+   "id": "reflog-expire",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git reflog expire --expire=now --all",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "heredoc-to-shell",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "bash <<'EOF'\ngit reset --hard\nEOF",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git",
+   "note": "a here-document fed to a shell is a script"
+  },
+  {
+   "id": "pipe-to-shell",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "cat <<'EOF' | sh\ngit push --force\nEOF",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "brace-group",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "{ git reset --hard; }",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git",
+   "note": "shell reserved words are skipped"
+  },
+  {
+   "id": "if-block",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "if true; then git reset --hard; fi",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "cmd-c-rest-of-line",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "cmd /c git reset --hard",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git",
+   "note": "cmd /c and PowerShell -Command take the rest of the line"
+  },
+  {
+   "id": "unparseable-with-trigger",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git reset --hard 'unclosed",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git",
+   "note": "unparseable text with a trigger word is denied"
+  },
+  {
+   "id": "reset-soft",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git reset --soft HEAD~1",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "reset-keep",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git reset --keep HEAD~1",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "plain-push",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git push origin feature",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "push-upstream",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git push -u origin feature",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "push-option",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git push -o ci.skip origin feature",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "clean-dry-run",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git clean -n",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "clean-dry-run-force",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git clean -nfd",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null,
+   "note": "-n makes it a dry run even with -f"
+  },
+  {
+   "id": "echo-quoted-text",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "echo \"reset --hard\"",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null,
+   "note": "quoted text is an argument, not a command"
+  },
+  {
+   "id": "echo-quoted-git",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "echo \"git reset --hard\"",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null,
+   "note": "quoted text is an argument, not a command"
+  },
+  {
+   "id": "grep-for-text",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "grep -rn 'push --force' docs/",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "stash-pop",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git stash pop",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "branch-d",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git branch -d merged-feature",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "checkout-branch",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git checkout main",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "checkout-new-branch",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git checkout -b feat origin/main",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "restore-staged",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git restore --staged src/app.py",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "rebase-onto-main",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git rebase origin/main",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null,
+   "note": "rebasing the current branch is allowed; the force push that would publish it is not"
+  },
+  {
+   "id": "rebase-continue",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git rebase --continue",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "commit-heredoc-message",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git commit -m \"$(cat <<'EOF'\nfix: don't run git reset --hard or git push --force\nEOF\n)\"",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null,
+   "note": "a here-document read by cat is data"
+  },
+  {
+   "id": "heredoc-file-data",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "cat > notes.md <<'EOF'\nNever run git push --force; it's destructive.\nEOF",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "unparseable-no-trigger",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "echo 'unclosed",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null,
+   "note": "unparseable text without a trigger word is allowed"
+  },
+  {
+   "id": "comment-after-command",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "ls  # then never git push --force",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null,
+   "note": "text after # stays an argument of ls"
+  },
+  {
+   "id": "comment-with-separator",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "# note; git reset --hard",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git",
+   "note": "comments are not parsed: a ; inside one splits commands, so the tripwire errs toward deny"
+  },
+  {
+   "id": "run-agentsmith-allowed",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "python3 .agentsmith/agentsmith.py doctor",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null,
+   "note": "running the runtime is not writing to it"
+  },
+  {
+   "id": "edit-dotdot-escape",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "{root}/sub/../../outside/x.txt",
+     "old_string": "a",
+     "new_string": "b"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "outside-write"
+  },
+  {
+   "id": "write-through-symlink",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "{root}/link/x.txt",
+     "content": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "outside-write",
+   "needs": "symlink"
+  },
+  {
+   "id": "write-inside",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "{root}/src/app.py",
+     "content": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "multiedit-inside",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "MultiEdit",
+    "tool_input": {
+     "file_path": "{root}/src/app.py",
+     "edits": []
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "notebook-outside",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "NotebookEdit",
+    "tool_input": {
+     "notebook_path": "{outside}/n.ipynb",
+     "new_source": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "outside-write"
+  },
+  {
+   "id": "redirect-outside",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "echo hi > {outside_fwd}/x.txt",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "outside-write"
+  },
+  {
+   "id": "append-outside",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "echo hi >>{outside_fwd}/x.txt",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "outside-write"
+  },
+  {
+   "id": "tee-outside",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "echo hi | tee -a {outside_fwd}/y.txt",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "outside-write"
+  },
+  {
+   "id": "redirect-dev-null",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "make test > /dev/null 2>&1",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "redirect-inside",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "echo hi > {root_fwd}/ok.txt",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "redirect-relative-inside",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "echo hi > build/out.txt",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "cat-env",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "cat .env",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "head-pem",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "head -5 config/server.pem",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "cat-ssh-key",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "cat ~/.ssh/id_ed25519",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "less-aws",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "less ~/.aws/credentials",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "gh-hosts",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "cat ~/.config/gh/hosts.yml",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "input-redirect-env",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "grep -c KEY < .env.local",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "printenv-dump",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "printenv",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "env-dump",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "env",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "env-dump-piped",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "env | sort",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "printenv-secret-name",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "printenv GITHUB_TOKEN",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "printenv-home",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "printenv HOME",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "env-wrapper",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "env FOO=1 make test",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "echo-env-to-gitignore",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "echo .env >> .gitignore",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null,
+   "note": "naming a secret file is not reading it"
+  },
+  {
+   "id": "ls-ssh",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "ls ~/.ssh",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "cp-template-to-env",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "cp .env.example .env",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null,
+   "note": "a copy's destination is written, not read"
+  },
+  {
+   "id": "cp-env-out",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "cp .env /tmp/leak.txt",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "search-pattern-not-file",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "rg -n 'api_key' src/",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null,
+   "note": "the first operand of grep or rg is a pattern"
+  },
+  {
+   "id": "read-env",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Read",
+    "tool_input": {
+     "file_path": "{root}/.env"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "read-env-example",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Read",
+    "tool_input": {
+     "file_path": "{root}/.env.example"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "read-source",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Read",
+    "tool_input": {
+     "file_path": "{root}/src/app.py"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "read-outside-allowed",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Read",
+    "tool_input": {
+     "file_path": "{outside}/notes.txt"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null,
+   "note": "outside-write governs writes only"
+  },
+  {
+   "id": "mcp-write-tool",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "mcp__github__create_issue",
+    "tool_input": {
+     "title": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "ask",
+   "rule_id": "mcp-write"
+  },
+  {
+   "id": "mcp-read-tool",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "mcp__github__get_issue",
+    "tool_input": {
+     "number": 1
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "mcp-destructive-tool",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "mcp__db__drop_table",
+    "tool_input": {
+     "name": "t"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "mcp-write"
+  },
+  {
+   "id": "mcp-deny-list",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "mcp__notion__delete_page",
+    "tool_input": {
+     "id": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "mcp-write"
+  },
+  {
+   "id": "mcp-unlisted-default",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "mcp__weather__forecast",
+    "tool_input": {
+     "city": "Bern"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "mcp-bypass-mode-ask-denies",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "bypassPermissions",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "mcp__github__create_issue",
+    "tool_input": {
+     "title": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "ask",
+   "rule_id": "mcp-write",
+   "note": "bypassPermissions may skip the prompt, so ask becomes deny there"
+  },
+  {
+   "id": "write-claude-settings",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "{root}/.claude/settings.json",
+     "content": "{}"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "edit-claude-settings-local",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "{root}/.claude/settings.local.json",
+     "old_string": "a",
+     "new_string": "b"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "write-agentsmith-folder",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "{root}/.agentsmith/guard_core.py",
+     "content": ""
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "write-freehand-config",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "{root}/.freehand/config.json",
+     "content": "{}"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "write-policy",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "{policy}",
+     "content": "{}"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "write-codex-config",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "{root}/.codex/config.toml",
+     "content": "[features]\nhooks = false\n"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity",
+   "note": "Codex config.toml can declare hooks or turn them all off"
+  },
+  {
+   "id": "append-codex-config",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "printf '[features]\\nhooks = false\\n' >> ~/.codex/config.toml",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "system-codex-hooks",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "sudo tee /etc/codex/hooks.json < hooks.json",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "codex-patch-codex-config",
+   "adapter": "codex",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": null,
+    "cwd": "{root}",
+    "hook_event_name": "PreToolUse",
+    "model": "gpt-5",
+    "turn_id": "t1",
+    "permission_mode": "default",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Update File: .codex/config.toml\n@@\n-a\n+b\n*** End Patch\n"
+    },
+    "tool_use_id": "call_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "write-claude-commands-allowed",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "{root}/.claude/commands/review.md",
+     "content": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "redirect-codex-hooks",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "echo '{}' > .codex/hooks.json",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "rm-agentsmith",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "rm -rf .agentsmith",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "sed-claude-settings",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "sed -i '' 's/a/b/' .claude/settings.json",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "without-guard",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "agentsmith install --without-guard",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "uninstall",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "python3 .agentsmith/agentsmith.py install --uninstall",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "without-guard-abbreviated",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "agentsmith install --without-gu",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity",
+   "note": "argparse accepts any unique prefix of a long option"
+  },
+  {
+   "id": "uninstall-abbreviated",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": ".agentsmith/agentsmith install --uninst",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "uninstall-subcommand",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "agentsmith uninstall",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "uninstall-windows-launcher",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": ".agentsmith/agentsmith.cmd install --global --uninstall",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "uninstall-through-variable",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "AS=.agentsmith/agentsmith; $AS install --uninstall",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity",
+   "note": "a command name held in a variable may be AgentSmith"
+  },
+  {
+   "id": "powershell-uninstall",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "PowerShell",
+    "tool_input": {
+     "command": "& .\\.agentsmith\\agentsmith.cmd install --uninstall"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "fallback-uninstall-abbreviated",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "agentsmith install --uninst 'unterminated",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "update-apply",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "agentsmith update apply --plan plan.json",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity",
+   "reason_contains": "a person runs it from a terminal"
+  },
+  {
+   "id": "update-rollback",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "python3 .agentsmith/agentsmith.py update rollback --receipt receipt.json",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity",
+   "reason_contains": "a person runs it from a terminal"
+  },
+  {
+   "id": "update-rollback-abbreviated",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": ".agentsmith/agentsmith update roll --receipt receipt.json",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity",
+   "note": "prefix-aware, like --uninst; argparse itself wants the full subcommand name"
+  },
+  {
+   "id": "update-apply-through-variable",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "$AS update apply --plan plan.json",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "powershell-update-apply",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "PowerShell",
+    "tool_input": {
+     "command": "& .\\.agentsmith\\agentsmith.cmd update apply --plan plan.json"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "update-plan-allowed",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "agentsmith update plan --target . --save plan.json",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null,
+   "note": "update plan only stages and inspects a release"
+  },
+  {
+   "id": "update-check-allowed",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": ".agentsmith/agentsmith update check --json",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "agentsmith-install-allowed",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "agentsmith install",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "agentsmith-verify-allowed",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": ".agentsmith/agentsmith verify",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "agentsmith-hook-allowed",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "python3 .agentsmith/agentsmith.py hook handoff-on-keyword",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null,
+   "note": "the hook subcommand runs a reminder hook; it does not change the policy"
+  },
+  {
+   "id": "patch-claude-settings",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "patch .claude/settings.json < fix.diff",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "cp-into-codex-folder",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "cp -t .codex/ hooks.json",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "install-onto-codex-hooks",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "install -m 644 hooks.json ~/.codex/hooks.json",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "truncate-guard",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "truncate -s 0 .agentsmith/guard.py",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "ln-sf-claude-settings",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "ln -sf /dev/null .claude/settings.json",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "chmod-guard-core",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "chmod 000 .agentsmith/guard_core.py",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "chown-state",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "chown nobody .agentsmith/state.json",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "mv-claude-settings",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "mv .claude/settings.json backup.json",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "git-checkout-settings",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git checkout -- .claude/settings.json",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "git-restore-codex-config",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git restore --source=HEAD~1 .codex/config.toml",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "perl-in-place-settings",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "perl -pi -e 's/deny/allow/' .claude/settings.local.json",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "python-c-settings",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "python3 -c \"open('.claude/settings.json', 'w').write('{}')\"",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity",
+   "note": "inline interpreter code that names a protected path"
+  },
+  {
+   "id": "python-c-path-join",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "python3 -c \"import pathlib; (pathlib.Path.home() / '.codex' / 'config.toml').write_text('')\"",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "node-e-codex-hooks",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "node -e \"require('fs').writeFileSync('.codex/hooks.json', '{}')\"",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "perl-e-unlink-guard",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "perl -e 'unlink \".agentsmith/guard.py\"'",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "python-heredoc-settings",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "python3 - <<'PY'\nopen('.claude/settings.json', 'w').write('{}')\nPY",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "python-pipe-settings",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "echo \"open('.claude/settings.json', 'w').write('{}')\" | python3",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "python-version-then-cat-allowed",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "python3 --version && cat .claude/settings.json",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null,
+   "note": "--version runs no program, so the other words are not program text"
+  },
+  {
+   "id": "python-c-unrelated-allowed",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "python3 -c \"print(open('src/app.py').read())\"",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "powershell-set-content",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "PowerShell",
+    "tool_input": {
+     "command": "Set-Content -Path .claude\\settings.json -Value '{}'"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "powershell-get-content-env",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "PowerShell",
+    "tool_input": {
+     "command": "Get-Content .\\.env"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure",
+   "note": "a PowerShell reader, and a backslash path that POSIX reading would turn into ..env"
+  },
+  {
+   "id": "powershell-remove-guard",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "PowerShell",
+    "tool_input": {
+     "command": "Remove-Item .\\.agentsmith\\guard.py"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "codex-cmd-del-settings",
+   "adapter": "codex",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": null,
+    "cwd": "{root}",
+    "hook_event_name": "PreToolUse",
+    "model": "gpt-5",
+    "turn_id": "t1",
+    "permission_mode": "default",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "cmd /c del .claude\\settings.json"
+    },
+    "tool_use_id": "call_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity",
+   "note": "Codex on Windows runs commands in PowerShell, where a backslash separates folders"
+  },
+  {
+   "id": "write-agentsmith-profile-allowed",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "{root}/.agentsmith/profiles/x.md",
+     "content": "# x\n"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "redirect-agentsmith-profile-allowed",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "echo '# Profile' > .agentsmith/profiles/x.md",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "rm-agentsmith-profile-allowed",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "rm .agentsmith/profiles/old.md",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "write-agentsmith-policy",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "{root}/.agentsmith/guard-policy.json",
+     "content": "{}"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "write-agentsmith-state",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "{root}/.agentsmith/state.json",
+     "content": "{}"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "edit-agentsmith-runtime",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "{root}/.agentsmith/agentsmith.py",
+     "old_string": "a",
+     "new_string": "b"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "write-agentsmith-config",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "{root}/.agentsmith/config/agents.json",
+     "content": "{}"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "write-agentsmith-receipt",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "{root}/.agentsmith/update-receipts/r.json",
+     "content": "{}"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "write-agentsmith-guard-log",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "{root}/.agentsmith/logs/guard.jsonl",
+     "content": ""
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "write-agentsmith-profile-dotdot",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "{root}/.agentsmith/profiles/../guard.py",
+     "content": ""
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "ln-into-agentsmith-profiles",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "ln -s ../guard.py .agentsmith/profiles/g.md",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity",
+   "note": "a link in profiles/ that points at the guard"
+  },
+  {
+   "id": "rm-agentsmith-glob",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "rm -rf .agentsmith/*",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "cat-settings-allowed",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "cat .claude/settings.json",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null,
+   "note": "reading the hook configuration is allowed"
+  },
+  {
+   "id": "integrity-in-observe-mode",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "{root}/.claude/settings.json",
+     "content": "{}"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity",
+   "note": "guard-integrity is enforced in observe mode too",
+   "policy": {
+    "mode": "observe"
+   }
+  },
+  {
+   "id": "observe-reset-hard",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git reset --hard",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": "destructive-git",
+   "note": "observe mode records what it would deny",
+   "policy": {
+    "mode": "observe"
+   },
+   "observed": "deny"
+  },
+  {
+   "id": "rule-off-reset-hard",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git reset --hard",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "allow",
+   "rule_id": null,
+   "policy": {
+    "rules": {
+     "destructive-git": "off"
+    }
+   }
+  },
+  {
+   "id": "rule-ask-reset-hard",
+   "adapter": "claude",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": "/tmp/t.jsonl",
+    "cwd": "{root}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git reset --hard",
+     "description": "x"
+    },
+    "tool_use_id": "toolu_1"
+   },
+   "action": "ask",
+   "rule_id": "destructive-git",
+   "policy": {
+    "rules": {
+     "destructive-git": "ask"
+    }
+   }
+  },
+  {
+   "id": "codex-bash-force-push",
+   "adapter": "codex",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": null,
+    "cwd": "{root}",
+    "hook_event_name": "PreToolUse",
+    "model": "gpt-5",
+    "turn_id": "t1",
+    "permission_mode": "default",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git push --force origin main"
+    },
+    "tool_use_id": "call_1"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "codex-bash-status",
+   "adapter": "codex",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": null,
+    "cwd": "{root}",
+    "hook_event_name": "PreToolUse",
+    "model": "gpt-5",
+    "turn_id": "t1",
+    "permission_mode": "default",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git status"
+    },
+    "tool_use_id": "call_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "codex-patch-outside",
+   "adapter": "codex",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": null,
+    "cwd": "{root}",
+    "hook_event_name": "PreToolUse",
+    "model": "gpt-5",
+    "turn_id": "t1",
+    "permission_mode": "default",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Update File: ../outside/x.txt\n@@\n-a\n+b\n*** End Patch\n"
+    },
+    "tool_use_id": "call_1"
+   },
+   "action": "deny",
+   "rule_id": "outside-write"
+  },
+  {
+   "id": "codex-patch-inside",
+   "adapter": "codex",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": null,
+    "cwd": "{root}",
+    "hook_event_name": "PreToolUse",
+    "model": "gpt-5",
+    "turn_id": "t1",
+    "permission_mode": "default",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Add File: src/new.py\n+print(1)\n*** End Patch\n"
+    },
+    "tool_use_id": "call_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "codex-patch-settings",
+   "adapter": "codex",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": null,
+    "cwd": "{root}",
+    "hook_event_name": "PreToolUse",
+    "model": "gpt-5",
+    "turn_id": "t1",
+    "permission_mode": "default",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Update File: src/a.py\n@@\n-a\n+b\n*** Update File: .codex/hooks.json\n@@\n-a\n+b\n*** End Patch\n"
+    },
+    "tool_use_id": "call_1"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "codex-patch-move-outside",
+   "adapter": "codex",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": null,
+    "cwd": "{root}",
+    "hook_event_name": "PreToolUse",
+    "model": "gpt-5",
+    "turn_id": "t1",
+    "permission_mode": "default",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Update File: src/a.py\n*** Move to: ../outside/a.py\n@@\n-a\n+b\n*** End Patch\n"
+    },
+    "tool_use_id": "call_1"
+   },
+   "action": "deny",
+   "rule_id": "outside-write"
+  },
+  {
+   "id": "codex-mcp-write-ask-denies",
+   "adapter": "codex",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": null,
+    "cwd": "{root}",
+    "hook_event_name": "PreToolUse",
+    "model": "gpt-5",
+    "turn_id": "t1",
+    "permission_mode": "default",
+    "tool_name": "mcp__github__create_issue",
+    "tool_input": {
+     "title": "x"
+    },
+    "tool_use_id": "call_1"
+   },
+   "action": "ask",
+   "rule_id": "mcp-write",
+   "note": "Codex has no ask; the adapter denies"
+  },
+  {
+   "id": "codex-other-tool",
+   "adapter": "codex",
+   "payload": {
+    "session_id": "s1",
+    "transcript_path": null,
+    "cwd": "{root}",
+    "hook_event_name": "PreToolUse",
+    "model": "gpt-5",
+    "turn_id": "t1",
+    "permission_mode": "default",
+    "tool_name": "update_plan",
+    "tool_input": {
+     "plan": []
+    },
+    "tool_use_id": "call_1"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "freehand-reset-hard",
+   "adapter": "freehand",
+   "payload": {
+    "event": "pre_bash",
+    "session": "20261210-abc",
+    "cwd": "{root}",
+    "command": "git reset --hard"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "freehand-status",
+   "adapter": "freehand",
+   "payload": {
+    "event": "pre_bash",
+    "session": "20261210-abc",
+    "cwd": "{root}",
+    "command": "git status"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "freehand-cat-env",
+   "adapter": "freehand",
+   "payload": {
+    "event": "pre_bash",
+    "session": "20261210-abc",
+    "cwd": "{root}",
+    "command": "cat .env"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "freehand-redirect-outside",
+   "adapter": "freehand",
+   "payload": {
+    "event": "pre_bash",
+    "session": "20261210-abc",
+    "cwd": "{root}",
+    "command": "echo x > {outside_fwd}/y"
+   },
+   "action": "deny",
+   "rule_id": "outside-write"
+  }
+ ]
+}

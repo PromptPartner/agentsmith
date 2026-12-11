@@ -1,0 +1,403 @@
+#!/usr/bin/env python3
+"""Guard contract tests: golden vectors, the fail-closed matrix, the policy schema and the event log.
+
+The guard (guard_core.py + guard.py) must fail CLOSED: every failure path ends in a deny. The golden
+vectors in tests/fixtures/guard/vectors.json run twice: in-process against the core decision, and as
+subprocesses against guard.py, where the exit code and output are what Claude Code, Codex and FreeHand
+act on.
+"""
+import _fixture_git  # first: keeps every Git fixture out of an inherited repository
+_fixture_git.isolate()
+import copy
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+import guard  # noqa: E402
+import guard_core  # noqa: E402
+
+GUARD = ROOT / "guard.py"
+VECTORS = json.loads((ROOT / "tests" / "fixtures" / "guard" / "vectors.json").read_text(encoding="utf-8"))
+ADAPTERS = ("claude", "codex", "freehand")
+
+
+def merge(base, override):
+    """`override` over `base`, one dictionary level deep (rules and mcp merge, other keys replace)."""
+    result = copy.deepcopy(base)
+    for key, value in (override or {}).items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key].update(value)
+        else:
+            result[key] = value
+    return result
+
+
+def can_symlink(folder: Path) -> bool:
+    probe = folder / "symlink-probe"
+    try:
+        probe.symlink_to(folder, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        return False
+    probe.unlink()
+    return True
+
+
+class GuardFixture(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="agentsmith-guard-")
+        base = Path(os.path.realpath(self.temporary.name))
+        self.root = base / "project"
+        self.outside = base / "outside"
+        self.root.mkdir()
+        self.outside.mkdir()
+        self.policy_dir = base / "policy"
+        self.policy_dir.mkdir()
+        self.policy_path = self.policy_dir / "guard-policy.json"
+        self.log_path = base / "guard-events.jsonl"
+        self.symlinks = can_symlink(base)
+        if self.symlinks:
+            (self.root / "link").symlink_to(self.outside, target_is_directory=True)
+        self.places = {
+            "{root_fwd}": self.root.as_posix(), "{outside_fwd}": self.outside.as_posix(),
+            "{root}": str(self.root), "{outside}": str(self.outside), "{policy}": str(self.policy_path),
+        }
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def fill(self, value):
+        if isinstance(value, str):
+            for placeholder, text in self.places.items():
+                value = value.replace(placeholder, text)
+            return value
+        if isinstance(value, list):
+            return [self.fill(item) for item in value]
+        if isinstance(value, dict):
+            return {key: self.fill(item) for key, item in value.items()}
+        return value
+
+    def write_policy(self, override=None, raw=None):
+        data = raw if raw is not None else json.dumps(self.fill(merge(VECTORS["policy"], override)), indent=1)
+        blob = data.encode("utf-8") if isinstance(data, str) else data
+        self.policy_path.write_bytes(blob)
+        return hashlib.sha256(blob).hexdigest()
+
+    def compiled(self, override=None):
+        raw = self.fill(merge(VECTORS["policy"], override))
+        return guard_core.compile_policy(raw, protected_paths=(str(self.policy_path),))
+
+    def run_guard(self, adapter, stdin, sha=None, *, policy=None, extra_env=None, args=None, script=GUARD):
+        if sha is None:
+            sha = self.write_policy()
+        command = [sys.executable, str(script)]
+        command += args if args is not None else [adapter, "--policy", str(policy or self.policy_path),
+                                                   "--policy-sha256", sha, "--log", str(self.log_path)]
+        env = {key: value for key, value in os.environ.items() if key != "AGENTSMITH_GUARD_LOG"}
+        env.update(extra_env or {})
+        data = stdin if isinstance(stdin, bytes) else json.dumps(stdin).encode("utf-8")
+        return subprocess.run(command, input=data, capture_output=True, cwd=self.root, env=env, timeout=60)
+
+    def assert_denied(self, result, adapter="claude"):
+        """What each runtime treats as a block: Claude and Codex exit 2; FreeHand any non-zero."""
+        message = f"stdout={result.stdout!r} stderr={result.stderr!r}"
+        if adapter == "freehand":
+            self.assertNotEqual(result.returncode, 0, message)
+        else:
+            self.assertEqual(result.returncode, 2, message)
+        self.assertIn(b"AgentSmith guard", result.stderr, message)
+
+    def claude_payload(self, command="git status"):
+        return {"session_id": "s", "cwd": str(self.root), "hook_event_name": "PreToolUse",
+                "permission_mode": "default", "tool_name": "Bash", "tool_input": {"command": command}}
+
+    def payload_for(self, adapter, command="git status"):
+        if adapter == "freehand":
+            return {"event": "pre_bash", "session": "s", "cwd": str(self.root), "command": command}
+        return self.claude_payload(command)
+
+
+class VectorTests(GuardFixture):
+    def vectors(self):
+        for vector in VECTORS["vectors"]:
+            if vector.get("needs") == "symlink" and not self.symlinks:
+                continue
+            yield vector
+
+    def test_golden_vectors_decide_as_recorded(self):
+        for vector in self.vectors():
+            with self.subTest(vector=vector["id"]):
+                policy = self.compiled(vector.get("policy"))
+                events = guard.PARSERS[vector["adapter"]](self.fill(vector["payload"]))
+                decision = guard_core.decide_all(policy, events)
+                self.assertEqual((decision.action, decision.rule_id), (vector["action"], vector["rule_id"]),
+                                 decision.reason)
+                self.assertEqual(decision.observed, vector.get("observed"))
+                if decision.action != "allow":
+                    self.assertIn(decision.rule_id, decision.reason)
+                if "reason_contains" in vector:
+                    self.assertIn(vector["reason_contains"], decision.reason)
+
+    def test_golden_vectors_end_to_end_through_the_adapters(self):
+        for vector in self.vectors():
+            with self.subTest(vector=vector["id"]):
+                sha = self.write_policy(vector.get("policy"))
+                payload = self.fill(vector["payload"])
+                result = self.run_guard(vector["adapter"], payload, sha)
+                action = vector["action"]
+                if action == "ask" and (vector["adapter"] != "claude"
+                                        or payload.get("permission_mode") == "bypassPermissions"):
+                    action = "deny"
+                if action == "deny":
+                    self.assert_denied(result, vector["adapter"])
+                    self.assertIn(vector["rule_id"].encode(), result.stderr)
+                elif action == "ask":
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    output = json.loads(result.stdout)["hookSpecificOutput"]
+                    self.assertEqual((output["hookEventName"], output["permissionDecision"]), ("PreToolUse", "ask"))
+                    self.assertIn(vector["rule_id"], output["permissionDecisionReason"])
+                else:
+                    self.assertEqual((result.returncode, result.stdout), (0, b""), result.stderr)
+
+    def test_vector_ids_are_unique_and_every_rule_set_is_covered(self):
+        ids = [vector["id"] for vector in VECTORS["vectors"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        covered = {vector["rule_id"] for vector in VECTORS["vectors"]}
+        self.assertLessEqual({*guard_core.RULE_SETS, guard_core.INTEGRITY}, covered)
+        self.assertEqual({vector["adapter"] for vector in VECTORS["vectors"]}, set(ADAPTERS))
+
+
+class FailClosedTests(GuardFixture):
+    """Every failure is a deny: exit 2 with a reason on stderr (FreeHand: any non-zero)."""
+
+    def test_a_missing_policy_denies(self):
+        for adapter in ADAPTERS:
+            with self.subTest(adapter=adapter):
+                result = self.run_guard(adapter, self.payload_for(adapter, "git reset --hard"), "0" * 64,
+                                        policy=self.policy_dir / "absent.json")
+                self.assert_denied(result, adapter)
+                self.assertIn(b"policy-missing", result.stderr)
+
+    @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+                     "mode 000 does not stop this user from reading")
+    def test_an_unreadable_policy_denies(self):
+        sha = self.write_policy()
+        self.policy_path.chmod(0)
+        try:
+            for adapter in ADAPTERS:
+                with self.subTest(adapter=adapter):
+                    self.assert_denied(self.run_guard(adapter, self.payload_for(adapter), sha), adapter)
+        finally:
+            self.policy_path.chmod(stat.S_IRUSR | stat.S_IWUSR)
+
+    def test_a_symlinked_policy_denies(self):
+        if not self.symlinks:
+            self.skipTest("symlinks are unavailable here")
+        sha = self.write_policy()
+        link = self.policy_dir / "linked-policy.json"
+        link.symlink_to(self.policy_path)
+        for adapter in ADAPTERS:
+            with self.subTest(adapter=adapter):
+                result = self.run_guard(adapter, self.payload_for(adapter), sha, policy=link)
+                self.assert_denied(result, adapter)
+                self.assertIn(b"policy-symlink", result.stderr)
+
+    def test_a_policy_hash_mismatch_denies(self):
+        sha = self.write_policy()
+        tampered = self.write_policy({"mode": "observe"})
+        self.assertNotEqual(sha, tampered)
+        for adapter in ADAPTERS:
+            with self.subTest(adapter=adapter):
+                result = self.run_guard(adapter, self.payload_for(adapter, "git reset --hard"), sha)
+                self.assert_denied(result, adapter)
+                self.assertIn(b"policy-hash-mismatch", result.stderr)
+
+    def test_a_malformed_hash_argument_denies(self):
+        self.write_policy()
+        self.assert_denied(self.run_guard("claude", self.claude_payload(), "not-a-hash"))
+
+    def test_an_unknown_schema_version_denies(self):
+        raw = json.dumps(self.fill(merge(VECTORS["policy"], {"schema_version": 2})))
+        sha = self.write_policy(raw=raw)
+        for adapter in ADAPTERS:
+            with self.subTest(adapter=adapter):
+                result = self.run_guard(adapter, self.payload_for(adapter), sha)
+                self.assert_denied(result, adapter)
+                self.assertIn(b"policy-invalid", result.stderr)
+
+    def test_an_oversized_policy_denies(self):
+        sha = self.write_policy(raw=" " * (guard.MAX_POLICY_BYTES + 1))
+        self.assert_denied(self.run_guard("claude", self.claude_payload(), sha))
+
+    def test_garbage_empty_and_non_object_stdin_deny(self):
+        for adapter in ADAPTERS:
+            for label, data in (("garbage", b"\x00not json{"), ("empty", b""), ("array", b"[1, 2]"),
+                                ("bad utf-8", b'{"tool_name": "\xff"}')):
+                with self.subTest(adapter=adapter, stdin=label):
+                    self.assert_denied(self.run_guard(adapter, data), adapter)
+
+    def test_two_mebibytes_of_stdin_deny(self):
+        payload = self.claude_payload("echo " + "a" * (2 * 1024 * 1024))
+        for adapter in ADAPTERS:
+            with self.subTest(adapter=adapter):
+                result = self.run_guard(adapter, self.payload_for(adapter, payload["tool_input"]["command"]))
+                self.assert_denied(result, adapter)
+                self.assertIn(b"stdin-oversized", result.stderr)
+
+    def test_unknown_payload_shapes_deny(self):
+        shapes = {
+            "claude": [{"tool_name": "Bash"}, {"tool_name": "Bash", "tool_input": {"command": ["git"]}},
+                       {"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"}},
+                       {"tool_name": "Write", "tool_input": {"content": "x"}}],
+            "codex": [{"tool_name": 7, "tool_input": {}},
+                      {"tool_name": "apply_patch", "tool_input": {"command": "no patch headers"}}],
+            "freehand": [{"event": "post_bash", "command": "ls"}, {"event": "pre_bash"}],
+        }
+        for adapter, payloads in shapes.items():
+            for payload in payloads:
+                with self.subTest(adapter=adapter, payload=payload):
+                    result = self.run_guard(adapter, payload)
+                    self.assert_denied(result, adapter)
+                    self.assertIn(b"unknown-payload", result.stderr)
+
+    def test_unknown_adapter_and_bad_arguments_deny(self):
+        sha = self.write_policy()
+        for args in (["kiro", "--policy", str(self.policy_path), "--policy-sha256", sha], ["claude"], [], ["--help"]):
+            with self.subTest(args=args):
+                self.assert_denied(self.run_guard("claude", self.claude_payload(), args=args))
+
+    def test_a_relative_policy_path_denies_even_when_it_resolves(self):
+        sha = self.write_policy()
+        shutil.copy2(self.policy_path, self.root / self.policy_path.name)  # the guard runs in self.root
+        args = ["claude", "--policy", self.policy_path.name, "--policy-sha256", sha]
+        result = self.run_guard("claude", self.claude_payload(), args=args)
+        self.assert_denied(result)
+        self.assertIn(b"policy-path-not-absolute", result.stderr)
+
+    def test_an_exception_inside_the_guard_denies(self):
+        # In-process: any exception after the arguments parse must still end in a deny.
+        sha = self.write_policy()
+        argv = ["claude", "--policy", str(self.policy_path), "--policy-sha256", sha]
+        stdin = io.BytesIO(json.dumps(self.claude_payload("git status")).encode())
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with mock.patch.object(guard_core, "decide_all", side_effect=RuntimeError("injected")):
+            code = guard.run(argv, stdin, stdout, stderr, {})
+        self.assertEqual(code, 2)
+        self.assertIn("AgentSmith guard", stderr.getvalue())
+        self.assertEqual(stdout.getvalue(), "")
+        # The same call without the injected fault is an allow, so the deny above came from the fault.
+        stdin.seek(0)
+        self.assertEqual(guard.run(argv, stdin, io.StringIO(), io.StringIO(), {}), 0)
+
+    def test_a_missing_core_module_denies(self):
+        # A guard.py copied without guard_core.py cannot import its core: that must deny, not crash open.
+        lonely = self.policy_dir / "lonely"
+        lonely.mkdir()
+        shutil.copy2(GUARD, lonely / "guard.py")
+        for adapter in ADAPTERS:
+            with self.subTest(adapter=adapter):
+                result = self.run_guard(adapter, self.payload_for(adapter), script=lonely / "guard.py")
+                self.assert_denied(result, adapter)
+
+    def test_a_failing_log_never_flips_the_decision(self):
+        sha = self.write_policy()
+        self.log_path.mkdir()  # a folder where the log file should be: every append fails
+        allowed = self.run_guard("claude", self.claude_payload("git status"), sha)
+        self.assertEqual((allowed.returncode, allowed.stdout), (0, b""), allowed.stderr)
+        denied = self.run_guard("claude", self.claude_payload("git reset --hard"), sha)
+        self.assert_denied(denied)
+
+
+class EventLogTests(GuardFixture):
+    def test_each_decision_logs_one_line_without_command_text_or_paths(self):
+        secret_word = "unmistakable-marker"
+        sha = self.write_policy()
+        self.run_guard("claude", self.claude_payload(f"git reset --hard {secret_word}"), sha)
+        self.run_guard("freehand", self.payload_for("freehand", f"echo {secret_word}"), sha)
+        self.run_guard("claude", b"garbage", sha)
+        lines = self.log_path.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 3)
+        records = [json.loads(line) for line in lines]
+        self.assertEqual([(r["adapter"], r["kind"], r["rule_id"], r["action"]) for r in records],
+                         [("claude", "shell", "destructive-git", "deny"), ("freehand", "shell", None, "allow"),
+                          ("claude", "error", "fail-closed", "deny")])
+        text = "\n".join(lines)
+        for leaked in (secret_word, "reset", str(self.root), self.root.name):
+            self.assertNotIn(leaked, text)
+        for record in records:
+            self.assertLessEqual(set(record), {"ts", "adapter", "kind", "rule_id", "action", "observed", "failure"})
+
+    def test_the_log_location_can_come_from_the_environment(self):
+        sha = self.write_policy()
+        elsewhere = self.policy_dir / "from-env.jsonl"
+        args = ["claude", "--policy", str(self.policy_path), "--policy-sha256", sha]
+        self.run_guard("claude", self.claude_payload(), args=args, extra_env={"AGENTSMITH_GUARD_LOG": str(elsewhere)})
+        self.assertEqual(json.loads(elsewhere.read_text(encoding="utf-8"))["action"], "allow")
+
+
+class PolicySchemaTests(GuardFixture):
+    def test_the_base_policy_compiles_and_normalises(self):
+        policy = self.compiled()
+        self.assertEqual(policy["rules"][guard_core.INTEGRITY], "deny")
+        self.assertEqual(policy["allow_roots"], [os.path.realpath(self.root)])
+        minimal = guard_core.compile_policy({"schema_version": 1, "rules": {"outside-write": "off"}})
+        self.assertEqual((minimal["mode"], minimal["rules"]["destructive-git"], minimal["mcp"]["default"]),
+                         ("enforce", "deny", "allow"))
+
+    def test_strict_validation_refuses_what_it_does_not_know(self):
+        bad = [
+            "not an object",
+            {"schema_version": 1, "rules": {"outside-write": "off"}, "extra": 1},
+            {"schema_version": "1", "rules": {"outside-write": "off"}},
+            {"schema_version": 1, "mode": "audit", "rules": {"outside-write": "off"}},
+            {"schema_version": 1, "rules": {"outside-write": "off", "destructive-git": "warn"}},
+            {"schema_version": 1, "rules": {"outside-write": "off", "rm-rf": "deny"}},
+            {"schema_version": 1, "rules": {"outside-write": "off", "guard-integrity": "off"}},
+            {"schema_version": 1},  # outside-write is on by default and needs a root
+            {"schema_version": 1, "allow_roots": ["relative/path"]},
+            {"schema_version": 1, "allow_roots": "/one/root"},
+            {"schema_version": 1, "rules": {"outside-write": "off"}, "mcp": {"default": "maybe"}},
+            {"schema_version": 1, "rules": {"outside-write": "off"}, "mcp": {"tools": {"github/x": "admin"}}},
+            {"schema_version": 1, "rules": {"outside-write": "off"}, "mcp": {"tools": {"no-slash": "read"}}},
+            {"schema_version": 1, "rules": {"outside-write": "off"}, "mcp": {"deny": "github/*"}},
+            {"schema_version": 1, "rules": {"outside-write": "off"}, "mcp": {"other": 1}},
+        ]
+        for raw in bad:
+            with self.subTest(raw=raw), self.assertRaises(guard_core.PolicyError):
+                guard_core.compile_policy(raw)
+
+    def test_events_are_validated_too(self):
+        policy = self.compiled()
+        for event in ({"kind": "teleport", "cwd": None}, {"kind": "shell", "cwd": None},
+                      {"kind": "write", "path": 3, "cwd": None}, "not an event"):
+            with self.subTest(event=event), self.assertRaises(ValueError):
+                guard_core.decide(policy, event)
+
+    def test_a_relative_write_without_a_working_folder_is_denied(self):
+        decision = guard_core.decide(self.compiled(), {"kind": "write", "path": "src/a.py", "cwd": None})
+        self.assertEqual((decision.action, decision.rule_id), ("deny", "outside-write"))
+
+
+class ContrastTests(unittest.TestCase):
+    def test_the_existing_nudge_hooks_still_fail_open(self):
+        # The reminder hooks in agentsmith.py are nudges: bad input exits 0 by design. The guard is the
+        # one hook that must not; this keeps the two contracts from being confused.
+        for name in ("handoff-on-keyword", "ui-design-reminder"):
+            with self.subTest(hook=name):
+                result = subprocess.run([sys.executable, str(ROOT / "agentsmith.py"), "hook", name],
+                                        input=b"\x00not json{", capture_output=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
