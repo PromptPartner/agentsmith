@@ -20,6 +20,16 @@ been authorized, so the entries are kept here.
   `docs/08-how-to-add-a-profile.md` said "none of the eight profiles fits well, write a ninth",
   but ten profiles ship (nine primary profiles and the `autonomous-loops` modifier). Fixed: the
   sentence no longer names a count, so it cannot go stale again.
+- [ ] 2026-12-11 — Found while timing the artifact audit on hostile input: the shared command
+  recognizer in `config_audit.py` lexes with `shlex`, which grows each token one character at a
+  time. One long token costs quadratic time: 0.11 s for 100,000 characters, 0.36 s for 200,000 and
+  1.40 s for 400,000 on a Mac. A hook command near the 1 MiB read limit would hold `audit-config` for
+  about ten seconds. `artifact_audit.py` avoids it by lexing only lines under 16 KiB that name a
+  download tool or a package launcher. Fix direction: apply the same bound in `config_audit.py`.
+- [x] 2026-12-11 — Found by the new artifact audit on the bundled skills: the `new-research`
+  description named `docs/research/<slug>.md`. The Agent Skills rules forbid XML tags in a
+  description, and the skill packaging check refuses any `<` or `>`. Fixed: the description now
+  says it scaffolds a note in `docs/research/`. A test now audits every bundled skill.
 - [ ] 2026-12-03 — Found while updating a real Mac to v0.7.0: `agentsmith install` run from the
   installed runtime (`~/.agentsmith/agentsmith.py`, behind `~/.local/bin/agentsmith`) crashes with
   `FileNotFoundError: .../.agentsmith/config/statusline.py`, because the runtime copy ships without

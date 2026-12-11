@@ -122,6 +122,7 @@ RUNTIME_FILES = (
     ".agentsmith/native_launcher.py",
     ".agentsmith/windows_verifier_sandbox.py",
     *(f".agentsmith/templates/first-loop/{path}" for path in DEMO_TEMPLATE_FILES),
+    ".agentsmith/artifact_audit.py",
 )
 AUTONOMOUS_PAYLOADS = (".agentsmith/autonomous-run.py", ".harness/templates/autonomous-run.json")
 SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -2034,7 +2035,8 @@ def copy_runtime(target: Path, *, dry_run: bool) -> Path:
             contained_copy(source, config_destination / source.name)
         for helper_name in ("native_launcher.py", "evaluate.py", "work_graph.py",
                             "windows_verifier_sandbox.py", "project_memory.py", "config_audit.py",
-                            "ci_watch.py", "factory.py", "risk_map.py", "lenses.py", "inbox.py"):
+                            "ci_watch.py", "factory.py", "risk_map.py", "lenses.py", "inbox.py",
+                            "artifact_audit.py"):
             helper_source = ROOT / helper_name
             if helper_source.exists():
                 contained_copy(helper_source, destination.parent / helper_name)
@@ -9379,6 +9381,18 @@ def cmd_audit_config(args: argparse.Namespace) -> int:
     return config_audit.exit_code(report, args.fail_on)
 
 
+def cmd_audit(args: argparse.Namespace) -> int:
+    sys.dont_write_bytecode = True
+    import artifact_audit
+    try:
+        report = artifact_audit.audit(args.audit_kind, Path(args.path).expanduser())
+    except (artifact_audit.AuditInputError, OSError, ValueError, RecursionError) as exc:
+        print(f"[error] audit {args.audit_kind}: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(report, indent=2) if args.json else artifact_audit.render_text(report), end="\n" if args.json else "")
+    return artifact_audit.exit_code(report)
+
+
 def cmd_risk(args: argparse.Namespace) -> int:
     sys.dont_write_bytecode = True
     import risk_map
@@ -9891,7 +9905,7 @@ def parser() -> argparse.ArgumentParser:
     )
     root.add_argument("--version", action="version", version=f"agentsmith {VERSION}")
     # Internal commands (hook, secret-scan, graph, wizard, evaluate, compatibility, agents,
-    # validate-integration, audit-config, risk, lens, ci, factory) serve programs and CI: they keep working but stay out of
+    # validate-integration, audit-config, audit, risk, lens, ci, factory) serve programs and CI: they keep working but stay out of
     # the root help, so the public surface stays small. docs/12-whats-built-in.md lists them.
     sub = root.add_subparsers(dest="command", metavar="{" + ",".join(PUBLIC_COMMANDS) + "}")
     install = sub.add_parser("install", help="install or update managed rules and adapters")
@@ -10021,6 +10035,14 @@ def parser() -> argparse.ArgumentParser:
     audit.add_argument("--include-user", action="store_true", help="also read native user configuration")
     audit.add_argument("--json", action="store_true", help="schema-versioned report")
     audit.add_argument("--fail-on", choices=("low", "medium", "high", "critical"), help="explicit CI severity gate; incomplete inspection always errors")
+    artifact = sub.add_parser(
+        "audit",
+        description="Read-only check of a skill, plugin, MCP configuration or pack before you install it. "
+                    "Exit 0: no gating finding; 1: a gating finding; 2: usage error or incomplete inspection.",
+    )
+    artifact.add_argument("audit_kind", choices=("skill", "plugin", "mcp", "pack"), metavar="{skill,plugin,mcp,pack}")
+    artifact.add_argument("path", metavar="PATH", help="the artifact folder (or its manifest); for mcp, a config file")
+    artifact.add_argument("--json", action="store_true", help="schema-versioned report")
     risk = sub.add_parser("risk", description="classify changes by the committed risk policy")
     risk_sub = risk.add_subparsers(dest="risk_command", required=True)
     classify = risk_sub.add_parser(
@@ -10209,7 +10231,7 @@ def parser() -> argparse.ArgumentParser:
 def normalize_legacy_argv(argv: list[str]) -> list[str]:
     if not argv:
         return ["install", "--wizard"]
-    commands = {"install", "update", "agents", "doctor", "status", "profiles", "wizard", "compatibility", "verify", "validate-integration", "graph", "demo", "resume", "handoff", "new-feedback", "new-research", "secret-scan", "hook", "memory", "audit-config", "ci", "factory", "risk", "lens", "inbox", "evaluate"}
+    commands = {"install", "update", "agents", "doctor", "status", "profiles", "wizard", "compatibility", "verify", "validate-integration", "graph", "demo", "resume", "handoff", "new-feedback", "new-research", "secret-scan", "hook", "memory", "audit-config", "ci", "factory", "risk", "lens", "inbox", "evaluate", "audit"}
     if argv[0] in commands or argv[0] in {"-h", "--help", "--version"}:
         return argv
     if "--doctor" in argv:
@@ -10733,6 +10755,8 @@ def run(argv: list[str] | None = None) -> int:
         return cmd_secret_scan(args)
     if args.command == "audit-config":
         return cmd_audit_config(args)
+    if args.command == "audit":
+        return cmd_audit(args)
     if args.command == "risk":
         return cmd_risk(args)
     if args.command == "inbox":
