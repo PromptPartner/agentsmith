@@ -1,7 +1,7 @@
 ---
 name: harness-help
 description: Orient a non-coder to this project's Agentsmith harness — fires on "what is this harness?", "what are my rules?", "which profile am I on?", "what do I type next?". Part of the Agentsmith harness; reads the canonical instructions and selected agent's safety configuration, then reports the profile, rules, safety mode, and next step in plain language.
-compatibility: Requires an Agent Skills-compatible coding agent with filesystem access.
+compatibility: Requires an Agent Skills-compatible agent with filesystem access.
 ---
 
 # Harness help — get oriented

@@ -10,9 +10,12 @@
   </p>
 </div>
 
-# AgentSmith — das Open-Source-Harness für Coding-Agenten
+# AgentSmith — das Open-Source-Harness für KI-Agenten
 
 **Erst der Beleg, dann „fertig“.**
+
+Für jede Arbeit, die du einem KI-Agenten übergibst: Code, Daten, Dokumente, Recherche, Design,
+Marketing, Betrieb und Sicherheit. Ein Arbeitsprofil legt fest, was „fertig“ für jede Art bedeutet.
 
 > **Stand: Dezember 2026.** Abgestimmt auf **Claude Opus 5.5** in Claude Code und **GPT-6.2** in Codex.
 > Die schlanken Standardregeln (**lean**) enthalten nur, was ein aktuelles Spitzenmodell nicht wissen
@@ -20,9 +23,9 @@
 > [Was sich geändert hat und warum](docs/33-rule-tiers.md).
 >
 > **Warum:** Aktuelle Spitzenmodelle arbeiten bereits so, wie es die meisten Prozessregeln verlangten.
-> In einem vorab festgelegten Test lagen die schlanken Regeln nicht hinter den vollständigen (Claude
-> 29/30 gegenüber 30/30, Codex 30/30 gegenüber 30/30) und kosteten 19 % bzw. 7 % weniger. Ältere oder
-> kleinere Modelle behalten mit `--tier guided` die vollständigen Regeln. [Ergebnisse](compatibility/evaluations/head-to-head/2026-12-03-tiers-results.md).
+> In einem vorab festgelegten Test mit fünf kleinen Programmieraufgaben lagen die schlanken Regeln
+> nicht hinter den vollständigen (Claude 29/30 gegenüber 30/30, Codex 30/30 gegenüber 30/30) und
+> kosteten 19 % bzw. 7 % weniger. Ältere oder kleinere Modelle behalten mit `--tier guided` die vollständigen Regeln. [Ergebnisse](compatibility/evaluations/head-to-head/2026-12-03-tiers-results.md).
 
 Dein Agent kann die Arbeit erledigen. AgentSmith sorgt dafür, dass er das Ergebnis belegt. Es führt
 die Prüfungen deines Projekts aus, hält für jedes Ergebnis einen Beleg fest und setzt bei
@@ -31,7 +34,7 @@ Außerdem misst es, mit und ohne deine Regeln, was diese Regeln tatsächlich än
 
 - **Schlanke Regeln für Spitzenmodelle.** Rund 100 Zeilen: wer du bist, wann der Agent anhalten und fragen muss, Geheimnisse, zerstörerische Git-Befehle, Identität und was „fertig“ für deine Art von Arbeit bedeutet. Prozessregeln, die aktuelle Modelle ohnehin befolgen, sind entfallen.
 - **Prüfungen statt Erinnerungen.** `agentsmith verify` führt die Prüfungen aus `.harness/verify.conf` aus und schreibt einen Beleg; ein optionaler Pre-Commit-Hook blockiert Commits, die wie Geheimnisse aussehen.
-- **Gemessen statt angenommen.** Die Head-to-Head-Auswertung führt dieselben Aufgaben mit schlanken, ausführlichen oder ganz ohne Regeln aus und beurteilt sie nach einer vorab festgelegten Regel. Wir veröffentlichen unsere Ergebnisse, auch „nicht belegt“.
+- **Gemessen statt angenommen.** Die Head-to-Head-Auswertung führt dieselben Aufgaben mit schlanken, ausführlichen oder ganz ohne Regeln aus und beurteilt sie nach einer vorab festgelegten Regel. Bisher sind es Programmieraufgaben. Wir veröffentlichen unsere Ergebnisse, auch „nicht belegt“.
 - **Begrenzte unbeaufsichtigte Läufe.** Maker/Checker-Läufe mit Sandbox, ohne Netzwerk, mit Budgets, einer Obergrenze für Versuche und einer Person, die zusammenführt.
 - **Ausführliche Stufe für andere Modelle.** `--tier guided` ergänzt die vollständigen Prozessregeln für kleinere oder lokale Modelle, die sie nachweislich brauchen.
 
@@ -59,7 +62,7 @@ Der Assistent kann ein bestehendes Projekt konfigurieren oder für ein neues Pro
 
 ### 2. Deinen Agenten beauftragen
 
-Füge diesen Text in Claude Code, Codex oder einen anderen Programmieragenten ein:
+Füge diesen Text in Claude Code, Codex oder einen anderen unterstützten Agenten ein:
 
 ```text
 Install AgentSmith for this project. Follow the official agent guide at

@@ -1,7 +1,7 @@
 ---
 name: grill-with-docs
 description: Grill a fuzzy, single-session repository change into shared language, recorded decisions, and a handoff-ready plan. Use when the operator asks to grill or stress-test a plan or design in a repository; route multi-session uncertainty to wayfinder.
-compatibility: Requires an Agent Skills-compatible coding agent with filesystem access.
+compatibility: Requires an Agent Skills-compatible agent with filesystem access.
 ---
 
 # Grill with docs
