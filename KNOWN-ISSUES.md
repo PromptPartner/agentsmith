@@ -109,6 +109,13 @@ been authorized, so the entries are kept here.
   Seen again on 2026-12-04, master run `47352356406` after the README-only merge `4d8096d`: the
   same test's `graph start` timed out after 180 s on Windows, and removing the fixture folder then
   failed with `WinError 32` because the graph's processes still held it. The pull-request run passed.
+  Diagnosis added on 2026-12-10: the next stall will carry stack dumps. 150 s into any graph call,
+  before the 180 s timeout, the test dumps its own stack to stderr. The graph process and every
+  child controller write theirs to a file in the fixture folder, and the timeout failure message
+  includes those files with the graph's partial stderr and the run timeline. The Windows
+  work-graph job also sets `PYTHONFAULTHANDLER=1` for crashes; the job's first step drops it, as
+  that step's report environment removes all `PYTHON*` variables, but the stall dumps do not
+  depend on it.
 - [x] 2026-11-25 — Found by demo lap 4's second rework: the checker's red-test rule could not be
   met for a name the spec adds. At the base, a test of the new `from_env` can only fail because the
   name is missing, which the checker rejected as an earlier gate, and a stub was ruled out too. The
