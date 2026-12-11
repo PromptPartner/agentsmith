@@ -3,6 +3,13 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-11 — Found by `agentsmith verify` on a Mac where other verify runs were going at the
+  same time: `scripts/test-agent-conformance.py` failed once with "explicit-target self-update
+  reassembles only that project and preserves its identity: Git fixture setup failed". The run
+  before it and a rerun of the phase passed with the same code. That message covers three causes (a
+  Git fixture step failed, the first `--assemble-only` install failed, or the probe commit or push
+  failed), and the test keeps none of their output, so the cause is unknown. Fix direction: name
+  the step that failed and keep its stderr in the message.
 - [ ] 2026-12-03 — Found while updating a real Mac to v0.7.0: `agentsmith install` run from the
   installed runtime (`~/.agentsmith/agentsmith.py`, behind `~/.local/bin/agentsmith`) crashes with
   `FileNotFoundError: .../.agentsmith/config/statusline.py`, because the runtime copy ships without
