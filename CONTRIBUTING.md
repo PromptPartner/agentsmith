@@ -41,6 +41,19 @@ the hidden-test tripwire, and the landing checks in `deliver`) have a mutation s
 named for that bug to fail. If you move or reword a guard, update its mutant. If you add a guard, add a
 mutant and the test that catches it.
 
+## Core rule changes
+
+The core rules in `core/` are loaded into every session, on every turn. In the default `lean` tier,
+a core line may say only one of two things:
+
+- what an agent **may** do: authority, consent, secrets and identity; or
+- what counts as **done**.
+
+It never says *how* to do the work. A method or a process step belongs in a skill or a doc; the
+`guided` tier keeps the process rules for models that measurably need them. Put a change to core
+text in its own pull request, and measure it with the head-to-head suite before it ships in a
+release (see [Rule tiers](docs/33-rule-tiers.md)).
+
 ## Profile changes
 
 Profiles define what good work and sufficient proof mean for a work type. A profile contribution should:

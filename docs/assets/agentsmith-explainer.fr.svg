@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1400" height="980" viewBox="0 0 1400 980" role="img" aria-labelledby="title desc">
-  <title id="title">AgentSmith — le cadre open source pour les agents de programmation</title>
+  <title id="title">AgentSmith — le cadre open source pour les agents d’IA</title>
   <desc id="desc">Claude Code ou Codex travaille avec les règles du projet et des vérifications configurées. Définir la tâche, délimiter le changement, tester les vérifications et le parcours réel, conserver les preuves, transmettre le travail et valider les améliorations issues des échecs observés. Essayez la démo de la Première boucle vérifiée dans un environnement jetable. Les instructions guident le comportement ; les vérifications configurées imposent des limites précises.</desc>
   <defs>
     <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10" fill="none" stroke="#ffa600" stroke-width="1.5"/></marker>
@@ -12,9 +12,9 @@
   </defs>
   <rect width="1400" height="980" fill="#090e1a"/>
   <text x="700" y="65" text-anchor="middle" font-size="48" font-weight="700">AgentSmith</text>
-  <text x="700" y="108" text-anchor="middle" font-size="25" class="muted">Le cadre open source pour les agents de programmation</text>
+  <text x="700" y="108" text-anchor="middle" font-size="25" class="muted">Le cadre open source pour les agents d’IA</text>
   <text x="700" y="154" text-anchor="middle" font-size="29" font-weight="700" class="gold">La preuve avant de déclarer le travail terminé.</text>
-  <text x="700" y="180" text-anchor="middle" font-size="18" class="muted">Du vibe coding à l’ingénierie agentique</text>
+  <text x="700" y="180" text-anchor="middle" font-size="18" class="muted">Pour tout travail confié à un agent d’IA</text>
   <rect x="50" y="202" width="270" height="92" rx="18" class="card"/>
   <text x="185" y="240" text-anchor="middle" class="heading">Votre tâche</text>
   <text x="185" y="272" text-anchor="middle" class="small muted" style="font-size:15px">Périmètre + définition de « terminé »</text>

@@ -10,18 +10,21 @@
   </p>
 </div>
 
-# AgentSmith — the open-source harness for coding agents
+# AgentSmith — the open-source agent harness
 
 **Proof before done.**
+
+For any work you hand to an AI agent: code, data, documents, research, design, marketing,
+operations and security. A work profile sets what “done” means for each kind.
 
 > **State: December 2026.** Tuned for **Claude Opus 5.5** in Claude Code and **GPT-6.2** in Codex.
 > The default **lean** rules hold only what a frontier model cannot know or must not decide alone;
 > your project's checks enforce the rest. [What changed and why](docs/33-rule-tiers.md).
 >
 > **Why:** current frontier models already work the way most process rules asked. In a test fixed
-> before the run, the lean rules were not behind the full rules (Claude 29/30 against 30/30, Codex
-> 30/30 against 30/30) and cost 19% and 7% less. Older or smaller models keep the full rules with
-> `--tier guided`. [Results](compatibility/evaluations/head-to-head/2026-12-03-tiers-results.md).
+> before the run, on five small coding tasks, the lean rules were not behind the full rules (Claude
+> 29/30 against 30/30, Codex 30/30 against 30/30) and cost 19% and 7% less. Older or smaller
+> models keep the full rules with `--tier guided`. [Results](compatibility/evaluations/head-to-head/2026-12-03-tiers-results.md).
 
 Your agent can do the work. AgentSmith makes it prove the result. It runs your project's own
 checks, records a receipt for each result, and in unattended runs keeps a separate checker between
@@ -34,8 +37,8 @@ actually change.
 - **Checks, not reminders.** `agentsmith verify` runs the checks in `.harness/verify.conf` and
   writes a receipt; an optional pre-commit hook blocks secret-shaped commits.
 - **Measured, not assumed.** The head-to-head evaluation runs the same tasks with lean, guided or
-  no rules and judges them by a rule fixed beforehand. We publish our results, including "not
-  shown".
+  no rules and judges them by a rule fixed beforehand. So far the tasks are coding tasks. We
+  publish our results, including "not shown".
 - **Bounded unattended runs.** Maker/checker runs with a sandbox, no network, budgets, an attempt
   cap and a person who merges.
 - **Guided tier for other models.** `--tier guided` adds the full process rules for smaller or
@@ -65,7 +68,7 @@ The wizard can configure an existing project or create an empty folder and initi
 
 ### 2. Ask your agent
 
-Paste this into Claude Code, Codex, or another coding agent:
+Paste this into Claude Code, Codex, or another supported agent:
 
 ```text
 Install AgentSmith for this project. Follow the official agent guide at

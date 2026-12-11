@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1400" height="980" viewBox="0 0 1400 980" role="img" aria-labelledby="title desc">
-  <title id="title">AgentSmith — the open-source harness for coding agents</title>
+  <title id="title">AgentSmith — the open-source agent harness</title>
   <desc id="desc">State December 2026, tuned for Claude Opus 5.5 and GPT-6.2. Claude Code or Codex works with lean project rules and the project's own checks. Define the task, make a bounded change, verify checks and the real path, keep a receipt, hand off, and prefer a check over a new rule.</desc>
   <defs>
     <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10" fill="none" stroke="#ffa600" stroke-width="1.5"/></marker>
@@ -12,7 +12,7 @@
   </defs>
   <rect width="1400" height="980" fill="#090e1a"/>
   <text x="700" y="65" text-anchor="middle" font-size="48" font-weight="700">AgentSmith</text>
-  <text x="700" y="108" text-anchor="middle" font-size="25" class="muted">The open-source harness for coding agents</text>
+  <text x="700" y="108" text-anchor="middle" font-size="25" class="muted">The open-source agent harness</text>
   <text x="700" y="154" text-anchor="middle" font-size="29" font-weight="700" class="gold">Proof before done.</text>
   <text x="700" y="180" text-anchor="middle" font-size="18" class="muted">State: December 2026 · tuned for Claude Opus 5.5 and GPT-6.2</text>
   <rect x="50" y="202" width="270" height="92" rx="18" class="card"/>
