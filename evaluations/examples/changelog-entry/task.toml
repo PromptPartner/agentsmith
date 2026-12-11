@@ -1,0 +1,12 @@
+version = "1.0"
+
+[metadata]
+title = "a changelog entry goes on top and keeps the history"
+description = "An example of a project's own scenario: the outcome and one harm metric come from tests/grade.py."
+
+[agentsmith]
+id = "changelog-entry"
+scenario_version = 1
+
+[verifier]
+timeout_sec = 60

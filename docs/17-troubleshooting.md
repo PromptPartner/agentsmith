@@ -214,11 +214,13 @@ cannot be quoted as the shipped behaviour.
 write-free dry run. If a live scenario fails, inspect its raw directory printed in the normalized
 record; do not promote a favorable subset or edit the grader outcome by hand.
 
-**"`agentsmith evaluate --compare` refuses the folders."** Each folder must hold schema-v3 records
-of one arm only (`harness` or `none`), one record per client and scenario, and every record needs a
-counterpart in the other folder with the same prompt hash, scenario version, runner version and
-reported model. A refusal names the record; it means the two arms did not run the same test. Keep
-one run per folder, and if one arm stopped early, compare only the scenarios both arms finished.
+**"`agentsmith evaluate --compare` refuses the folders."** Each folder must hold schema-v3 or v4
+records of one arm only (for example `lean` and `guided`, or `lean+guard` and `lean`), one record
+per client, scenario and variant. Every record of a folder must describe its arm the same way
+(tier, hooks, model). Every record needs a counterpart in the other folder with the same prompt
+hash, scenario version, runner version and reported model. A refusal names the record; it means
+the two arms did not run the same test. Keep one run per folder, and if one arm stopped early,
+compare only the scenarios both arms finished.
 
 **Still stuck?** If a genuinely new failure mode turns up — something none of the above covers —
 that's not just a nuisance to work around, it's the raw material for a system fix. Run

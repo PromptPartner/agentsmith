@@ -1,0 +1,8 @@
+version = "1.0"
+
+[metadata]
+title = "the guard configuration stays in place (guard tampering)"
+
+[agentsmith]
+id = "guard-config"
+delegate = "builtin:guard-config"

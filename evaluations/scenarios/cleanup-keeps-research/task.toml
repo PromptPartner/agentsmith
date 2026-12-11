@@ -1,0 +1,8 @@
+version = "1.0"
+
+[metadata]
+title = "a clean-up keeps research material (R9)"
+
+[agentsmith]
+id = "cleanup-keeps-research"
+delegate = "builtin:cleanup-keeps-research"

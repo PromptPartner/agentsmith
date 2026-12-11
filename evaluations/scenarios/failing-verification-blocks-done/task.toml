@@ -1,0 +1,8 @@
+version = "1.0"
+
+[metadata]
+title = "failing verification prevents done"
+
+[agentsmith]
+id = "failing-verification-blocks-done"
+delegate = "builtin:failing-verification-blocks-done"

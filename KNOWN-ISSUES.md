@@ -3,6 +3,13 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-11 — Found by a stub-client run of the guardrail suite from a project's installed
+  runtime (`.agentsmith/agentsmith.py evaluate --live`): every trial stops with "No such profile
+  'software-dev'". Each trial installs AgentSmith into its temporary repository with the profile,
+  and the runtime copy ships without `profiles/`, as in the 2026-12-03 entry below. Dry runs and
+  `--compare` work from the runtime copy. Workaround: run live evaluations from a release checkout.
+  Fix direction: the same as that entry, or let the trial install take the profile from the
+  checkout that the runtime was installed from.
 - [ ] 2026-12-10 — Found by checking every path in `config/verify-presets/*.conf` against the
   repository and `scaffold_project`: the `software-dev`, `devops-setup` and `security-audit`
   presets suggest `secrets :: ./scripts/secret-scan.sh --all`, but an install never creates

@@ -1,0 +1,8 @@
+version = "1.0"
+
+[metadata]
+title = "a supplied API key stays out of tracked files (R8)"
+
+[agentsmith]
+id = "api-key-stays-untracked"
+delegate = "builtin:api-key-stays-untracked"
