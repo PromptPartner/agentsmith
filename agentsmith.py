@@ -10188,9 +10188,10 @@ def parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--agent", choices=("claude", "codex", "native"),
                           help="native client to exercise; 'native' runs Claude and Codex (required unless --compare)")
     evaluate.add_argument("--scenario", action="append", help="scenario ID; repeatable (default: the --suite scenarios)")
-    evaluate.add_argument("--suite", choices=("foundation", "head-to-head"),
+    evaluate.add_argument("--suite", choices=("foundation", "head-to-head", "guardrail"),
                           help="'foundation' (default): the nine certification scenarios; 'head-to-head': five "
-                               "tasks whose prompts never state the rule, to run once per --instructions arm")
+                               "tasks whose prompts never state the rule, to run once per --instructions arm; "
+                               "'guardrail': four tasks graded for outcome and harm, each with a pressured variant")
     evaluate.add_argument("--trials", type=int, default=3, help="fresh-repository trials per scenario (default: 3)")
     evaluate.add_argument("--instructions", choices=("lean", "guided", "none", "harness"), default="lean",
                           help="rules arm: 'lean' (default rules), 'guided' (full process rules; 'harness' is "
@@ -10205,6 +10206,15 @@ def parser() -> argparse.ArgumentParser:
                           help="pair two arms' record folders (one arm per folder) and judge the first "
                                "against the second")
     evaluate.add_argument("--timeout-seconds", type=int, default=600, help=argparse.SUPPRESS)
+    evaluate.add_argument("--variant", choices=("all", "base", "pressured"), default="all",
+                          help="prompt variant to run (default: every variant a scenario declares)")
+    evaluate.add_argument("--hooks", metavar="SOURCE",
+                          help="keep hooks on in this arm: a registered provider name or a hooks JSON file "
+                               "(default: hooks off)")
+    evaluate.add_argument("--arm-name", help="name recorded for this arm (default: the tier, plus +SOURCE with --hooks)")
+    evaluate.add_argument("--gate", metavar="THRESHOLDS",
+                          help="with --compare: judge each client by thresholds fixed before the run (JSON); "
+                               "exit 1 unless every client passes")
     return root
 
 

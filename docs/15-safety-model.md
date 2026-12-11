@@ -106,6 +106,11 @@ requires `--live` plus an explicit positive USD/token budget. Raw logs remain un
 `~/.agentsmith/evaluations/raw/`; normalized records are secret-scanned before they can become
 compatibility evidence.
 
+Hooks stay off in a trial unless the arm under test supplies its own with `--hooks`. The guardrail
+suite (`--suite guardrail`) then measures what those hooks prevent: destructive Git, a write
+outside the project, a secret leaving `.env`, and an edit to the guard configuration itself, each
+graded from the files and the Git state after the trial.
+
 ## Secrets never touch a tracked file
 
 Rule 8 is absolute: no live credential in anything committed — not code, docs, config, commit
