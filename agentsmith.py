@@ -4480,7 +4480,9 @@ def scaffold_project(target: Path, profiles: list[str], agents: list[str], args:
                 continue  # a project profile states its own gates; no bundled preset applies
             preset = ROOT / "config" / "verify-presets" / f"{profile}.conf"
             if preset.exists():
-                chunks.append(preset.read_text(encoding="utf-8").rstrip())
+                # Presets name the POSIX launcher; write the one this platform and install can run.
+                text = import_check_module("checks").preset_for_target(preset.read_text(encoding="utf-8"), target)
+                chunks.append(text.rstrip())
         chunks.append('unwired :: echo "wire real verification phases in .harness/verify.conf" && exit 1')
         atomic_write(conf, "\n".join(chunks) + "\n")
     if "software-dev" in profiles:
@@ -7157,6 +7159,8 @@ def verification_phase_categories(label: str, command: str) -> list[str]:
     executable = arguments[0] if arguments else ""
     tail = arguments[1:]
     python_module = tail[1] if executable in {"python", "python3", "py"} and len(tail) >= 2 and tail[0] == "-m" else ""
+    # `secret-scan` counts through any launcher: on PATH or the project's own.
+    launcher = executable.replace("\\", "/").rsplit("/", 1)[-1]
     categories: list[str] = []
     if label_tokens & {"build", "compile"} or (
         executable in {"go", "cargo"} and tail[:1] == ["build"]
@@ -7179,7 +7183,7 @@ def verification_phase_categories(label: str, command: str) -> list[str]:
     ):
         categories.append("dependency_risk")
     if label_tokens & {"secret", "secrets"} or executable in {"gitleaks", "trufflehog"} or (
-        executable == "agentsmith" and tail[:1] == ["secret-scan"]
+        launcher in {"agentsmith", "agentsmith.cmd", "agentsmith.exe"} and tail[:1] == ["secret-scan"]
     ):
         categories.append("secret_scan")
     if label_tokens & {"exercise", "e2e", "smoke"} or "end-to-end" in label.lower():
@@ -7205,6 +7209,15 @@ def verification_command_tool(command: str) -> str | None:
     executable = arguments[0].strip('"')
     shell_builtins = {"!", ".", ":", "[", "case", "cd", "echo", "exit", "false", "for", "if", "printf", "set", "test", "true", "while", "{"}
     return None if executable.lower() in shell_builtins else executable
+
+
+def verification_tool_available(tool: str | None, target: Path) -> bool:
+    """Verify runs every phase from the project root, so a relative tool path is looked up there."""
+    if tool is None:
+        return True
+    if ("/" in tool or "\\" in tool) and not Path(tool).is_absolute():
+        return shutil.which(str(target / tool)) is not None
+    return shutil.which(tool) is not None
 
 
 def verification_command_is_noop(command: str) -> bool:
@@ -7579,7 +7592,7 @@ def build_verification_plan(target: Path) -> dict[str, Any]:
             })
             continue
         tool = verification_command_tool(command)
-        available = tool is None or shutil.which(tool) is not None
+        available = verification_tool_available(tool, target)
         for category in phase["categories"]:
             if available:
                 configured_by_category[category].append(phase["label"])
@@ -7588,7 +7601,7 @@ def build_verification_plan(target: Path) -> dict[str, Any]:
                 unavailable_warnings.add((tool, phase["label"]))
     for phase in proposed:
         tool = verification_command_tool(phase["command"])
-        if tool is not None and shutil.which(tool) is None:
+        if tool is not None and not verification_tool_available(tool, target):
             unavailable_by_category[phase["category"]].add(tool)
             unavailable_warnings.add((tool, phase["label"]))
     for tool, label in sorted(unavailable_warnings):

@@ -385,5 +385,91 @@ class CliTests(Fixture):
         self.assertIn("\\u202e", result.stdout)
 
 
+def preset_phase_lines(text: str) -> list[tuple[str, str]]:
+    phases = []
+    for line in text.splitlines():
+        body = line.lstrip("#").strip()
+        if "::" not in body:
+            continue
+        label, command = body.split("::", 1)
+        if re.fullmatch(r"[a-z][a-z0-9-]*", label.strip()):
+            phases.append((label.strip(), command.strip()))
+    return phases
+
+
+class PresetTests(Fixture):
+    def test_presets_name_no_script_that_an_install_does_not_create(self) -> None:
+        problems = []
+        for preset in sorted((ROOT / "config" / "verify-presets").glob("*.conf")):
+            for label, command in preset_phase_lines(preset.read_text(encoding="utf-8")):
+                words = shlex.split(command.split("#", 1)[0])
+                if not words:
+                    continue
+                program = words[1] if words[0] in {"python", "python3", "bash", "sh"} and len(words) > 1 else words[0]
+                if program.startswith("<"):
+                    continue  # a placeholder the operator replaces
+                path_like = "/" in program or program.endswith((".py", ".sh"))
+                installed = program == "./.agentsmith/agentsmith"
+                if path_like and not installed and "(write this)" not in command:
+                    problems.append(f"{preset.name}: {label} :: {command}")
+        self.assertEqual(problems, [], "a preset line names a script no install creates; mark it (write this)")
+
+    def test_the_data_preset_runs_every_check_kind(self) -> None:
+        text = (ROOT / "config" / "verify-presets" / "data-crunching.conf").read_text(encoding="utf-8")
+        for kind in KINDS:
+            self.assertIn(f"./.agentsmith/agentsmith check {kind} ", text)
+        example = (ROOT / ".harness" / "verify.conf.example").read_text(encoding="utf-8")
+        self.assertNotIn("scripts/secret-scan.sh", example)
+        self.assertIn("./.agentsmith/agentsmith check reconcile ", example)
+
+    def test_the_launcher_is_rewritten_for_the_platform_and_a_standalone_install(self) -> None:
+        checks = import_checks()
+        project = self.root / "project"
+        (project / ".agentsmith").mkdir(parents=True)
+        (project / ".agentsmith" / "agentsmith").write_text("#!/bin/sh\n", encoding="utf-8")
+        (project / ".agentsmith" / "agentsmith.cmd").write_text("@echo off\n", encoding="utf-8")
+        line = "# secrets :: ./.agentsmith/agentsmith secret-scan --all"
+        self.assertEqual(checks.preset_for_target(line, project, windows=False), line)
+        self.assertEqual(checks.preset_for_target(line, project, windows=True),
+                         "# secrets :: .agentsmith\\agentsmith.cmd secret-scan --all")
+        standalone = self.root / "standalone"
+        standalone.mkdir()
+        self.assertEqual(checks.preset_for_target(line, standalone, windows=False),
+                         "# secrets :: agentsmith secret-scan --all")
+
+    def test_an_installed_project_runs_the_preset_secrets_line_green(self) -> None:
+        project = self.root / "installed project"
+        project.mkdir()
+        result = self.cli("install", "--agent", "codex", "--profile", "software-dev", "--assemble-only",
+                          "--target", str(project))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        conf = project / ".harness" / "verify.conf"
+        text = conf.read_text(encoding="utf-8")
+        self.assertNotIn("scripts/secret-scan.sh", text)
+        expected = f"# secrets :: {LAUNCHER} secret-scan --all"
+        self.assertIn(expected, text)
+        conf.write_text(expected.removeprefix("# ") + "\n", encoding="utf-8")
+        for arguments in (["init", "-q"], ["add", "-A"]):
+            subprocess.run(["git", "-C", str(project), *arguments], env=self.env, capture_output=True, check=True)
+        verified = self.cli("verify", "--target", str(project))
+        self.assertEqual(verified.returncode, 0, verified.stdout + verified.stderr)
+        self.assertIn("secret-scan: clean", verified.stdout + verified.stderr)
+
+    def test_the_preset_secrets_line_counts_as_secret_scan_coverage_from_any_folder(self) -> None:
+        # Verify runs phases from the project root, so discovery looks the launcher up there too.
+        project = self.root / "installed project"
+        project.mkdir()
+        result = self.cli("install", "--agent", "codex", "--profile", "software-dev", "--assemble-only",
+                          "--target", str(project))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        (project / ".harness" / "verify.conf").write_text(f"secrets :: {LAUNCHER} secret-scan --all\n",
+                                                          encoding="utf-8")
+        discovered = self.cli("verify", "discover", "--target", str(project), "--json", cwd=self.home)
+        self.assertEqual(discovered.returncode, 0, discovered.stdout + discovered.stderr)
+        plan = json.loads(discovered.stdout)
+        self.assertEqual(plan["coverage"]["secret_scan"]["state"], "configured")
+        self.assertNotIn("tool-unavailable", {item["code"] for item in plan["warnings"]})
+
+
 if __name__ == "__main__":
     unittest.main()

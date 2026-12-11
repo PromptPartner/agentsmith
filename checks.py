@@ -15,6 +15,8 @@ run (a missing or undecodable file, an unsupported suffix, a bad option).
 Each check module registers its kinds with `register(kinds, redact=...)`: one parser per kind, with
 `check_handler` set to a function that takes the parsed arguments and returns the exit code.
 `agentsmith.py` calls every module's `register` from `register_check_kinds`.
+
+This module also writes the project's launcher into verify presets (`preset_for_target`).
 """
 
 from __future__ import annotations
@@ -28,6 +30,8 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
+import subprocess
 import sys
 from typing import Any, Callable, Iterable, Iterator
 import unicodedata
@@ -819,3 +823,31 @@ def register(kinds: Any, *, redact: Callable[[str], str] = no_redaction) -> None
         options=options, redact=redaction), redact))
     for parser in (reconcile, schema, totals, keys, traced):
         add_common_options(parser)
+
+
+# ── the project's launcher (presets and proposals) ───────────────────────────────────────────────
+
+POSIX_LAUNCHER = "./.agentsmith/agentsmith"
+WINDOWS_LAUNCHER = ".agentsmith\\agentsmith.cmd"
+
+
+def project_launcher(target: Path, *, windows: bool | None = None) -> str:
+    """The command that runs this project's AgentSmith from its root: the installed launcher, else the CLI on PATH."""
+    windows = os.name == "nt" if windows is None else windows
+    if windows and (target / ".agentsmith" / "agentsmith.cmd").is_file():
+        return WINDOWS_LAUNCHER
+    if not windows and (target / ".agentsmith" / "agentsmith").is_file():
+        return POSIX_LAUNCHER
+    return "agentsmith"
+
+
+def launcher_command(target: Path, *arguments: str, windows: bool | None = None) -> str:
+    windows = os.name == "nt" if windows is None else windows
+    parts = [project_launcher(target, windows=windows), *arguments]
+    return subprocess.list2cmdline(parts) if windows else shlex.join(parts)
+
+
+def preset_for_target(text: str, target: Path, *, windows: bool | None = None) -> str:
+    """Presets name the POSIX Python-install launcher; write the one this target and platform can run."""
+    launcher = project_launcher(target, windows=windows)
+    return text if launcher == POSIX_LAUNCHER else text.replace(POSIX_LAUNCHER + " ", launcher + " ")

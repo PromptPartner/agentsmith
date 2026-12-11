@@ -38,3 +38,17 @@ skipped. Name `.json` files one by one, because a folder of `.json` files is oft
 
 Values printed in findings pass through the secret redactor, and control and invisible characters
 are shown as escapes.
+
+## In a verify phase
+
+A project install generates `.harness/verify.conf`. With the data-crunching profile it holds
+commented lines for each kind:
+
+```text
+# reconcile :: ./.agentsmith/agentsmith check reconcile data/raw.csv data/final.csv --drops 0 --sum amount --tolerance 0.01
+# trace     :: ./.agentsmith/agentsmith check traced-record data/raw.csv data/clean.csv data/final.csv --key id --value 42 --expect amount=19.99
+```
+
+Replace the file names, columns and figures with your own, then remove the `#`. The lines call the
+project's own launcher. On Windows the install writes `.agentsmith\agentsmith.cmd` instead. When a
+project has no launcher (a standalone install), the lines call `agentsmith` on your `PATH`.
