@@ -121,6 +121,7 @@ RUNTIME_FILES = (
     ".agentsmith/evaluate.py",
     ".agentsmith/native_launcher.py",
     ".agentsmith/windows_verifier_sandbox.py",
+    ".agentsmith/checks.py",
     *(f".agentsmith/templates/first-loop/{path}" for path in DEMO_TEMPLATE_FILES),
 )
 AUTONOMOUS_PAYLOADS = (".agentsmith/autonomous-run.py", ".harness/templates/autonomous-run.json")
@@ -2034,7 +2035,8 @@ def copy_runtime(target: Path, *, dry_run: bool) -> Path:
             contained_copy(source, config_destination / source.name)
         for helper_name in ("native_launcher.py", "evaluate.py", "work_graph.py",
                             "windows_verifier_sandbox.py", "project_memory.py", "config_audit.py",
-                            "ci_watch.py", "factory.py", "risk_map.py", "lenses.py", "inbox.py"):
+                            "ci_watch.py", "factory.py", "risk_map.py", "lenses.py", "inbox.py",
+                            "checks.py"):
             helper_source = ROOT / helper_name
             if helper_source.exists():
                 contained_copy(helper_source, destination.parent / helper_name)
@@ -8021,6 +8023,48 @@ def cmd_verify_apply(args: argparse.Namespace) -> int:
     return 0
 
 
+def import_check_module(name: str) -> Any:
+    """Load a bundled module from this file's folder, writing no bytecode next to an installed runtime.
+
+    The parser needs it on every call, and programs that load this file by path do not put its folder
+    on sys.path; loading by location also keeps an unrelated installed package of the same name out.
+    """
+    import importlib
+    import importlib.util
+    previous = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        source = ROOT / f"{name}.py"
+        if getattr(sys, "frozen", False) or not source.is_file():
+            return importlib.import_module(name)
+        loaded = sys.modules.get(name)
+        if loaded is not None and Path(getattr(loaded, "__file__", None) or "").resolve() == source.resolve():
+            return loaded
+        spec = importlib.util.spec_from_file_location(name, source)
+        if spec is None or spec.loader is None:
+            raise CliError(f"Cannot load bundled module {source}")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            sys.modules.pop(name, None)
+            raise
+        return module
+    finally:
+        sys.dont_write_bytecode = previous
+
+
+def register_check_kinds(kinds: Any) -> None:
+    """Each check module adds its kinds to `agentsmith check` with one register call."""
+    redact = lambda text: redact_secret_text(text)[0]  # noqa: E731
+    import_check_module("checks").register(kinds, redact=redact)
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    return args.check_handler(args)
+
+
 def verify_timestamp() -> str:
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
@@ -9891,7 +9935,7 @@ def parser() -> argparse.ArgumentParser:
     )
     root.add_argument("--version", action="version", version=f"agentsmith {VERSION}")
     # Internal commands (hook, secret-scan, graph, wizard, evaluate, compatibility, agents,
-    # validate-integration, audit-config, risk, lens, ci, factory) serve programs and CI: they keep working but stay out of
+    # validate-integration, audit-config, risk, lens, ci, factory, check) serve programs and CI: they keep working but stay out of
     # the root help, so the public surface stays small. docs/12-whats-built-in.md lists them.
     sub = root.add_subparsers(dest="command", metavar="{" + ",".join(PUBLIC_COMMANDS) + "}")
     install = sub.add_parser("install", help="install or update managed rules and adapters")
@@ -9976,6 +10020,10 @@ def parser() -> argparse.ArgumentParser:
     verify_apply.add_argument("--plan", metavar="PLAN", help="reviewed schema-v1 discovery plan to apply")
     verify_apply.add_argument("--target", default=argparse.SUPPRESS)
     verify_apply.add_argument("--dry-run", action="store_true", help="show the verification-config diff without writing")
+    check = sub.add_parser(
+        "check", description="Run one check on data files, for a verify phase. "
+                             "Exit 0 passed, 1 failed, 2 could not run. Each kind has its own --help.")
+    register_check_kinds(check.add_subparsers(dest="check_kind", required=True, metavar="KIND"))
     integration = sub.add_parser(
         "validate-integration",
         description="validate a structured integration checkpoint without installing or launching it",
@@ -10209,7 +10257,7 @@ def parser() -> argparse.ArgumentParser:
 def normalize_legacy_argv(argv: list[str]) -> list[str]:
     if not argv:
         return ["install", "--wizard"]
-    commands = {"install", "update", "agents", "doctor", "status", "profiles", "wizard", "compatibility", "verify", "validate-integration", "graph", "demo", "resume", "handoff", "new-feedback", "new-research", "secret-scan", "hook", "memory", "audit-config", "ci", "factory", "risk", "lens", "inbox", "evaluate"}
+    commands = {"install", "update", "agents", "doctor", "status", "profiles", "wizard", "compatibility", "verify", "validate-integration", "graph", "demo", "resume", "handoff", "new-feedback", "new-research", "secret-scan", "hook", "memory", "audit-config", "ci", "factory", "risk", "lens", "inbox", "evaluate", "check"}
     if argv[0] in commands or argv[0] in {"-h", "--help", "--version"}:
         return argv
     if "--doctor" in argv:
@@ -10749,6 +10797,8 @@ def run(argv: list[str] | None = None) -> int:
         return cmd_hook(args)
     if args.command == "evaluate":
         return cmd_evaluate(args)
+    if args.command == "check":
+        return cmd_check(args)
     parser().print_help()
     return 0
 
