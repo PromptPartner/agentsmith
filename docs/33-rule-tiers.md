@@ -31,6 +31,27 @@ more reliable; checks do.
   more steps) but do not significantly raise success rates, and they add 20–50% cost
   ([Gloaguen et al., 2026](https://arxiv.org/abs/2602.11988)). What measurably helps is feedback the
   model cannot produce itself: running real checks, a separate checker, and hidden tests.
+- **A study of whole harnesses points the same way.** Freehand
+  ([Zeng et al., December 2026](https://arxiv.org/abs/2612.02442)) gives the model a prompt of about
+  200 words, one bash tool and no preset rules.
+  - In 11 frontier-model settings it scored 5.1 points above each model's own harness (Codex,
+    Claude Code, Gemini CLI) on average, at about 45% lower cost.
+  - Adding Codex's prompt and tools back to GPT-6-astra raised its cost by 67% and lowered its
+    score by 3.8 points on one benchmark, a drop that is not significant after correction for
+    multiple tests (p = 0.064). Codex's prompt alone made the model refuse a harmless task in 10 of
+    10 runs.
+  - Weaker models reversed the result. On Terminal-Bench 4, Claude Sonnet 5.5 scored 41.6% in
+    Claude Code and 34.9% in Freehand; for the Claude models the reversal is clear (p < 0.001). In
+    the paper's words: "For weaker models these presets are a crutch; for frontier models they
+    become a cage." This is why `guided` stays.
+
+  It agrees with our tier test, but it does not test what lean keeps:
+  - It compared whole harnesses, not instruction files such as `AGENTS.md` or `CLAUDE.md`.
+  - It did not test permissions, approvals or safety rules. Every run used an isolated container
+    or virtual machine with scoped credentials, and the paper says such limits belong in the
+    execution environment, not in prompt rules.
+  - Only 4 of the 11 single comparisons hold after correction for multiple tests; the main claim
+    rests on the pooled test. The paper has no limitations section.
 - **The vendors say the same.** Anthropic's guide for Opus 5.5
   ([source](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-5))
   reports long autonomous work with little oversight. It still recommends four things for

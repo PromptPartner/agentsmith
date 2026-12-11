@@ -220,6 +220,16 @@ cache. Hence budgets that refuse to start when missing, and private temporary an
 the verifier and checker.
 → [hard budget caps](https://simonwillison.net/2026/Oct/3/default-hard-budget-caps/) (3 Oct) · [Matthew Green](https://simonwillison.net/2026/Oct/1/matthew-green/) (1 Oct)
 
+## The rule tiers
+
+**Freehand** (Zeng et al., Microsoft, December 2026) — a minimal harness that beat each frontier
+model's own harness at lower cost, while weaker models still did better with theirs. AgentSmith
+cites it as outside evidence for lean rules on frontier models and for keeping `guided` for
+smaller ones. It tested whole harnesses, not instruction files or safety rules, and most of its
+single comparisons are underpowered; [Rule tiers](33-rule-tiers.md) gives the numbers and the
+limits. No code or text was taken.
+→ [arXiv 2612.02442](https://arxiv.org/abs/2612.02442) · [code](https://github.com/microsoft/FreeHand)
+
 ## Complementary work (not influences)
 
 These shaped nothing in `core/` — they sit *alongside* it, at a different layer.

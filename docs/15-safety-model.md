@@ -9,6 +9,10 @@ The one-line version: **the harness defaults to the cautious end, makes the dang
 opt-in and reversible, and enforces the non-negotiable parts with deterministic guards rather than
 prose the model might skip.**
 
+Outside research draws the same line. The Freehand study of agent harnesses (see
+[Rule tiers](33-rule-tiers.md)) gives the model few prompt rules and argues that permissions and
+sandboxing belong in the execution environment, not in prompt rules.
+
 ## Two different questions — this page answers one
 
 "Security" in an agent context means two things that need separating, because a control for one
