@@ -19,6 +19,8 @@ more reliable; checks do.
   The full rules made no measurable difference and cost 54% more (Claude, USD) and 75% more
   tokens (Codex). See [the results](../compatibility/evaluations/head-to-head/2026-12-02-results.md).
 - **The tier test.** On 2026-12-03 we measured lean against guided under a rule fixed beforehand:
+  - It used five small coding tasks with the `software-dev` rules. Other kinds of work were not
+    tested.
   - Claude passed 29/30 with lean and 30/30 with guided; Codex passed 30/30 with both.
   - The verdict was "not shown" for both clients, so lean is not behind guided.
   - Lean cost 19% less for Claude and 7% less for Codex, so it became the default.

@@ -9882,7 +9882,7 @@ PUBLIC_COMMANDS = (
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(
         prog="agentsmith",
-        description="Cross-platform universal coding-agent harness",
+        description="Cross-platform open-source agent harness",
         epilog=(
             "Run 'agentsmith install --help' for profiles, targets, safety, and capability flags. "
             "Install selection uses --agent <id|native|standard|local|all> (repeatable); "

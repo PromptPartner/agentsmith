@@ -27,8 +27,8 @@ GPT-6.2. Lean keeps only what a frontier model cannot know or must not decide al
 - each profile's definition of done and its safety sections.
 
 The full process rules become the opt-in **guided** tier. A pre-registered head-to-head on
-2026-12-03 decided this: lean was not behind guided for either client and cost 19% (Claude) and 7%
-(Codex) less. See [rule tiers](33-rule-tiers.md).
+2026-12-03 decided this: on five small coding tasks, lean was not behind guided for either client
+and cost 19% (Claude) and 7% (Codex) less. See [rule tiers](33-rule-tiers.md).
 
 It adds:
 - `install --tier lean|guided`; the tier is kept through reinstall, `update` and `profiles switch`;
