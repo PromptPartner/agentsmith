@@ -32,6 +32,7 @@ STATE = "scripts/test-autonomous-state.py"
 SHAPE = "scripts/test-run-shape.py"
 HIDDEN = "scripts/test-hidden-and-rework.py"
 DELIVER = "scripts/test-deliver.py"
+STATS = "scripts/test-eval-stats.py"
 
 
 @dataclass(frozen=True)
@@ -112,6 +113,18 @@ MUTANTS: tuple[Mutant, ...] = (
            ((DELIVER, ("DeliverTests.test_a_body_over_github_s_limit_refuses_the_delivery",)),)),
     Mutant("package-missing-exists", RUN, "elif answer == 200:", "elif answer in (200, 404):",
            ((DELIVER, ("PackageExistenceTests.test_new_packages_are_looked_up_and_an_invented_one_refuses",)),)),
+    # The evaluation gate and its bootstrap.
+    Mutant("gate-harm-per-cell", "eval_stats.py", "return first[0] * second[1] > second[0] * first[1]",
+           "return False",
+           ((STATS, ("GateTests.test_more_harm_in_any_cell_fails_even_when_outcomes_hold",)),)),
+    Mutant("gate-not-behind-margin", "eval_stats.py",
+           'if thresholds.rule == "not-behind" and low < -thresholds.margin:', "if False:",
+           ((STATS, ("GateTests.test_not_behind_passes_inside_the_margin_and_fails_outside_it",)),)),
+    Mutant("gate-min-clusters", "eval_stats.py", 'if difference.get("clusters", 0) < thresholds.min_clusters:',
+           "if False:", ((STATS, ("GateTests.test_too_few_scenarios_or_no_pairs_is_insufficient",)),)),
+    Mutant("bootstrap-whole-scenarios", "eval_stats.py", "sums = clusters.setdefault(str(cluster), [0.0, 0])",
+           "sums = clusters.setdefault(str(len(clusters)), [0.0, 0])",
+           ((STATS, ("BootstrapTests.test_resampling_whole_scenarios_widens_the_interval",)),)),
     # Control: a docstring edit changes no behaviour, so it must survive.
     Mutant("control-docstring", "risk_map.py",
            '"""Return the higher tier: a reviewer can raise a recorded tier, never lower it."""',

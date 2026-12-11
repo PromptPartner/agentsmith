@@ -122,6 +122,7 @@ RUNTIME_FILES = (
     ".agentsmith/native_launcher.py",
     ".agentsmith/windows_verifier_sandbox.py",
     *(f".agentsmith/templates/first-loop/{path}" for path in DEMO_TEMPLATE_FILES),
+    ".agentsmith/eval_stats.py",
 )
 AUTONOMOUS_PAYLOADS = (".agentsmith/autonomous-run.py", ".harness/templates/autonomous-run.json")
 SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -2034,7 +2035,8 @@ def copy_runtime(target: Path, *, dry_run: bool) -> Path:
             contained_copy(source, config_destination / source.name)
         for helper_name in ("native_launcher.py", "evaluate.py", "work_graph.py",
                             "windows_verifier_sandbox.py", "project_memory.py", "config_audit.py",
-                            "ci_watch.py", "factory.py", "risk_map.py", "lenses.py", "inbox.py"):
+                            "ci_watch.py", "factory.py", "risk_map.py", "lenses.py", "inbox.py",
+                            "eval_stats.py"):
             helper_source = ROOT / helper_name
             if helper_source.exists():
                 contained_copy(helper_source, destination.parent / helper_name)
