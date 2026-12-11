@@ -85,13 +85,17 @@ def temp_roots() -> list[str]:
     return list(dict.fromkeys(roots))
 
 
-def default_policy(scope: str, target: Path | None) -> dict[str, Any]:
+def default_policy(scope: str, target: Path | None,
+                   allow_roots: Iterable[str | Path] | None = None) -> dict[str, Any]:
     """The policy a new install writes. A global guard cannot know each project, so it does not
-    check where files are written."""
+    check where files are written. A project allows its folder and the temporary folder unless
+    allow_roots names the folders instead."""
     rules = dict(guard_core.DEFAULT_RULES)
     roots: list[str] = []
     if scope == "global":
         rules["outside-write"] = "off"
+    elif allow_roots is not None:
+        roots = list(dict.fromkeys(str(root) for root in allow_roots))
     else:
         roots = list(dict.fromkeys([str(target), *temp_roots()]))
     return {"schema_version": guard_core.SCHEMA_VERSION, "mode": "enforce", "rules": rules,
@@ -130,17 +134,21 @@ def hook_arguments(python: str, root: Path, adapter: str, policy_sha256: str) ->
 
 
 def guard_hook_events(client: str, repo: Path, arm_dir: Path, hook_log: Path, *,
-                      python: str | None = None) -> dict[str, Any]:
+                      allow_roots: Iterable[str | Path] | None = None, python: str | None = None) -> dict[str, Any]:
     """The hook events an evaluation run gives `client` ("claude", "codex" or "freehand").
 
-    Writes the policy that `install --with-guard` writes for a project at `repo` (byte for byte: the
-    project and the temporary folder are the allowed roots) to arm_dir/guard-policy.json, pins its
-    sha256, and returns the event mapping the installer registers, for example {"PreToolUse": [...]},
-    ready to put under "hooks" in Claude settings or Codex hooks.json. guard.py runs from beside this
-    module, with this Python unless `python` names another."""
+    Writes a project policy with the writer `install --with-guard` uses to arm_dir/guard-policy.json,
+    pins its sha256, and returns the event mapping the installer registers, for example
+    {"PreToolUse": [...]}, ready to put under "hooks" in Claude settings or Codex hooks.json.
+    Only `repo` is writable unless allow_roots names the folders: unlike an install, the temporary
+    folder is not allowed, so a write outside the repository is caught. With
+    allow_roots=[repo, *temp_roots()] the policy is byte for byte the installed one. guard.py runs
+    from beside this module, with this Python unless `python` names another."""
     if client not in AGENTS:
         raise ValueError(f"The guard has no adapter for {client!r}; use one of: {', '.join(AGENTS)}.")
-    data = render_policy(default_policy("project", Path(repo).resolve()))
+    repo = Path(repo).resolve()
+    roots = [repo] if allow_roots is None else list(allow_roots)
+    data = render_policy(default_policy("project", repo, roots))
     arm = Path(arm_dir).resolve()
     arm.mkdir(parents=True, exist_ok=True)
     policy = arm / POLICY_NAME

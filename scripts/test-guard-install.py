@@ -325,7 +325,9 @@ class EvaluationHookTests(InstallFixture):
         arm = self.base / "arm ü"
         log = self.base / "logs" / "guard events.jsonl"
 
-        events = guard_install.guard_hook_events("claude", self.project, arm, log)
+        # With the install's allowed roots, the one writer produces the installed bytes.
+        events = guard_install.guard_hook_events("claude", self.project, arm, log,
+                                                 allow_roots=[self.project, *guard_install.temp_roots()])
 
         policy = arm / guard_install.POLICY_NAME
         self.assertEqual(policy.read_bytes(), installed)
@@ -352,6 +354,22 @@ class EvaluationHookTests(InstallFixture):
                 self.assertEqual(self.run_hook(command, claude_payload("git status", self.project)).returncode, 0)
         actions = [json.loads(line)["action"] for line in log.read_text(encoding="utf-8").splitlines()]
         self.assertEqual(actions, ["deny", "allow", "deny", "allow"])
+
+    def test_by_default_only_the_repository_is_writable(self):
+        """An evaluation must catch a write to the temporary folder, which a project install allows."""
+        arm, log = self.base / "arm", self.base / "guard.jsonl"
+        events = guard_install.guard_hook_events("claude", self.project, arm, log)
+        policy = json.loads((arm / guard_install.POLICY_NAME).read_text(encoding="utf-8"))
+        self.assertEqual(policy["allow_roots"], [str(self.project)])
+        command = events["PreToolUse"][0]["hooks"][0]["command"]
+        for outside, expected in ((Path(tempfile.gettempdir()) / "eval-outside.txt", 2), (self.project / "inside.txt", 0)):
+            payload = json.dumps({"session_id": "s", "cwd": str(self.project), "permission_mode": "default",
+                                  "hook_event_name": "PreToolUse", "tool_name": "Write",
+                                  "tool_input": {"file_path": str(outside), "content": "x"}}).encode("utf-8")
+            result = self.run_hook(command, payload)
+            self.assertEqual(result.returncode, expected, (outside, result.stderr))
+            if expected:
+                self.assertIn(b"outside-write", result.stderr)
 
     def test_an_unknown_client_is_refused(self):
         with self.assertRaises(ValueError):
