@@ -132,7 +132,7 @@ If you want a reference run before editing, inspect the
 from a temporary clean Git copy and retains the red output, green receipt, real command result,
 handoff, read-only resume, lifecycle fixtures, and claim boundaries.
 
-Start your selected coding agent in the project and ask: *"what does my harness do, and what are my rules?"* — the
+Start your selected agent in the project and ask: *"what does my harness do, and what are my rules?"* — the
 agent explains its own contract back to you, which is both a sanity check and the fastest tour.
 
 The agent uses plain international English by default. It explains technical terms in common words

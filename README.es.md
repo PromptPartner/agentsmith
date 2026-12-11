@@ -10,9 +10,13 @@
   </p>
 </div>
 
-# AgentSmith — el arnés de código abierto para agentes de programación
+# AgentSmith — el arnés de código abierto para agentes de IA
 
 **Pruebas antes de dar por terminado el trabajo.**
+
+Para cualquier trabajo que encargues a un agente de IA: código, datos, documentos, investigación,
+diseño, marketing, operaciones y seguridad. Un perfil de trabajo define qué significa «terminado»
+para cada tipo.
 
 > **Estado: diciembre de 2026.** Ajustado para **Claude Opus 5.5** en Claude Code y **GPT-6.2** en Codex.
 > Las reglas predeterminadas **lean** contienen solo lo que un modelo de vanguardia no puede saber o no
@@ -20,9 +24,9 @@
 > [Qué cambió y por qué](docs/33-rule-tiers.md).
 >
 > **Por qué:** los modelos de vanguardia actuales ya trabajan como pedían la mayoría de las reglas de
-> proceso. En una prueba fijada de antemano, las reglas ligeras no quedaron por detrás de las completas
-> (Claude 29/30 frente a 30/30, Codex 30/30 frente a 30/30) y costaron un 19 % y un 7 % menos. Los
-> modelos más antiguos o pequeños conservan las reglas completas con `--tier guided`. [Resultados](compatibility/evaluations/head-to-head/2026-12-03-tiers-results.md).
+> proceso. En una prueba fijada de antemano, con cinco tareas pequeñas de programación, las reglas
+> ligeras no quedaron por detrás de las completas (Claude 29/30 frente a 30/30, Codex 30/30 frente
+> a 30/30) y costaron un 19 % y un 7 % menos. Los modelos más antiguos o pequeños conservan las reglas completas con `--tier guided`. [Resultados](compatibility/evaluations/head-to-head/2026-12-03-tiers-results.md).
 
 Tu agente puede hacer el trabajo. AgentSmith hace que demuestre el resultado. Ejecuta las
 comprobaciones de tu proyecto, registra un comprobante de cada resultado y, en las ejecuciones
@@ -31,7 +35,7 @@ También mide, con y sin tus reglas, qué cambian realmente esas reglas.
 
 - **Reglas ligeras para modelos de vanguardia.** Unas 100 líneas: quién eres, cuándo detenerse y preguntar, secretos, comandos de Git destructivos, identidad y qué significa «terminado» para tu tipo de trabajo. Las reglas de proceso que los modelos actuales ya siguen se han eliminado.
 - **Comprobaciones, no recordatorios.** `agentsmith verify` ejecuta las comprobaciones de `.harness/verify.conf` y escribe un comprobante; un hook pre-commit opcional bloquea los commits con aspecto de secreto.
-- **Medido, no supuesto.** La evaluación cara a cara ejecuta las mismas tareas con reglas ligeras, guiadas o sin reglas, y las juzga con una regla fijada de antemano. Publicamos nuestros resultados, incluido «no demostrado».
+- **Medido, no supuesto.** La evaluación cara a cara ejecuta las mismas tareas con reglas ligeras, guiadas o sin reglas, y las juzga con una regla fijada de antemano. Por ahora, las tareas son de programación. Publicamos nuestros resultados, incluido «no demostrado».
 - **Ejecuciones desatendidas acotadas.** Ejecuciones de creador y verificador con sandbox, sin red, con presupuestos, un límite de intentos y una persona que fusiona.
 - **Nivel guiado para otros modelos.** `--tier guided` añade las reglas de proceso completas para modelos más pequeños o locales que demuestren necesitarlas.
 
@@ -59,7 +63,7 @@ El asistente puede configurar un proyecto existente o crear una carpeta vacía e
 
 ### 2. Pídeselo a tu agente
 
-Pega este texto en Claude Code, Codex u otro agente de programación:
+Pega este texto en Claude Code, Codex u otro agente compatible:
 
 ```text
 Install AgentSmith for this project. Follow the official agent guide at

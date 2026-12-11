@@ -1,7 +1,7 @@
 ---
 name: writing-rules
 description: Write or review anything an agent reads — a core rule, a profile gate, a SKILL.md description, an instruction-file line, a subagent prompt, a handoff note, a verify-phase label. Part of the Agentsmith harness; supplies the levers that decide whether a line changes behaviour or only costs tokens — the two loads, context pointers, the ladder, completion criteria, leading words, the no-op test. Its default move is deletion, so it earns most on a draft that already exists.
-compatibility: Requires an Agent Skills-compatible coding agent with filesystem access.
+compatibility: Requires an Agent Skills-compatible agent with filesystem access.
 ---
 
 # Writing rules — and anything else an agent reads

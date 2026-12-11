@@ -74,7 +74,7 @@ For example, a new project for Codex:
 
 ## Option 2: agent-guided setup
 
-Give your coding agent this prompt:
+Give your agent this prompt:
 
 ```text
 Install AgentSmith for this project. Follow the official agent guide at

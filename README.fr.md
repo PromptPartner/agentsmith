@@ -10,9 +10,12 @@
   </p>
 </div>
 
-# AgentSmith — le cadre open source pour les agents de programmation
+# AgentSmith — le cadre open source pour les agents d’IA
 
 **La preuve avant de déclarer le travail terminé.**
+
+Pour tout travail confié à un agent d’IA : code, données, documents, recherche, design, marketing,
+opérations et sécurité. Un profil de travail définit ce que « terminé » signifie pour chaque type.
 
 > **État : décembre 2026.** Optimisé pour **Claude Opus 5.5** dans Claude Code et **GPT-6.2** dans Codex.
 > Les règles **lean** par défaut ne contiennent que ce qu’un modèle de pointe ne peut pas savoir ou ne
@@ -20,10 +23,10 @@
 > [Ce qui a changé et pourquoi](docs/33-rule-tiers.md).
 >
 > **Pourquoi :** les modèles de pointe actuels travaillent déjà comme le demandaient la plupart des
-> règles de processus. Lors d’un test défini à l’avance, les règles légères n’ont pas fait moins bien
-> que les règles complètes (Claude 29/30 contre 30/30, Codex 30/30 contre 30/30) et ont coûté 19 % et
-> 7 % de moins. Les modèles plus anciens ou plus petits gardent les règles complètes avec
-> `--tier guided`. [Résultats](compatibility/evaluations/head-to-head/2026-12-03-tiers-results.md).
+> règles de processus. Lors d’un test défini à l’avance, sur cinq petites tâches de programmation, les
+> règles légères n’ont pas fait moins bien que les règles complètes (Claude 29/30 contre 30/30, Codex
+> 30/30 contre 30/30) et ont coûté 19 % et 7 % de moins. Les modèles plus anciens ou plus petits
+> gardent les règles complètes avec `--tier guided`. [Résultats](compatibility/evaluations/head-to-head/2026-12-03-tiers-results.md).
 
 Votre agent peut faire le travail. AgentSmith lui fait prouver le résultat. Il exécute les
 vérifications de votre projet, enregistre une preuve pour chaque résultat et, lors des exécutions sans
@@ -32,7 +35,7 @@ Il mesure aussi, avec et sans vos règles, ce que ces règles changent réelleme
 
 - **Des règles légères pour les modèles de pointe.** Environ 100 lignes : qui vous êtes, quand s’arrêter et demander, les secrets, les commandes Git destructrices, l’identité et ce que « terminé » signifie pour votre type de travail. Les règles de processus que les modèles actuels suivent déjà ont disparu.
 - **Des vérifications, pas des rappels.** `agentsmith verify` exécute les vérifications de `.harness/verify.conf` et écrit une preuve ; un hook pre-commit facultatif bloque les commits qui ressemblent à des secrets.
-- **Mesuré, pas supposé.** L’évaluation comparative exécute les mêmes tâches avec des règles légères, guidées ou sans règles, et les juge selon une règle fixée à l’avance. Nous publions nos résultats, y compris « non démontré ».
+- **Mesuré, pas supposé.** L’évaluation comparative exécute les mêmes tâches avec des règles légères, guidées ou sans règles, et les juge selon une règle fixée à l’avance. Pour l’instant, ce sont des tâches de programmation. Nous publions nos résultats, y compris « non démontré ».
 - **Des exécutions sans surveillance encadrées.** Des exécutions concepteur/vérificateur avec bac à sable, sans réseau, avec budgets, un plafond de tentatives et une personne qui fusionne.
 - **Un niveau guidé pour les autres modèles.** `--tier guided` ajoute les règles de processus complètes pour les modèles plus petits ou locaux qui en ont besoin, mesure à l’appui.
 
@@ -60,7 +63,7 @@ L’assistant peut configurer un projet existant ou créer un dossier vide et in
 
 ### 2. Demander à votre agent
 
-Collez ce texte dans Claude Code, Codex ou un autre agent de programmation :
+Collez ce texte dans Claude Code, Codex ou un autre agent pris en charge :
 
 ```text
 Install AgentSmith for this project. Follow the official agent guide at

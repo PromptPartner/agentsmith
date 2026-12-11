@@ -1,6 +1,6 @@
 # AgentSmith documentation
 
-AgentSmith gives an AI coding agent rules for your project, a profile for the kind of work, and a checkable path from a task to evidence and a handoff. **State: December 2026** — the default **lean** rules are tuned for Claude Opus 5.5 and GPT-6.2; see [rule tiers](33-rule-tiers.md). Start with the route that matches what you want to do.
+AgentSmith gives an AI agent rules for your project, a profile for the kind of work (code, data, documents, research, design, marketing, operations or security), and a checkable path from a task to evidence and a handoff. **State: December 2026** — the default **lean** rules are tuned for Claude Opus 5.5 and GPT-6.2; see [rule tiers](33-rule-tiers.md). Start with the route that matches what you want to do.
 
 | I want to… | Start here |
 |---|---|
