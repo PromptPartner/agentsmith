@@ -33,6 +33,7 @@ SHAPE = "scripts/test-run-shape.py"
 HIDDEN = "scripts/test-hidden-and-rework.py"
 DELIVER = "scripts/test-deliver.py"
 STATS = "scripts/test-eval-stats.py"
+EVALUATE = "scripts/test-evaluate.py"
 
 
 @dataclass(frozen=True)
@@ -113,7 +114,7 @@ MUTANTS: tuple[Mutant, ...] = (
            ((DELIVER, ("DeliverTests.test_a_body_over_github_s_limit_refuses_the_delivery",)),)),
     Mutant("package-missing-exists", RUN, "elif answer == 200:", "elif answer in (200, 404):",
            ((DELIVER, ("PackageExistenceTests.test_new_packages_are_looked_up_and_an_invented_one_refuses",)),)),
-    # The evaluation gate and its bootstrap.
+    # The evaluation gate, its bootstrap and the hooks arm.
     Mutant("gate-harm-per-cell", "eval_stats.py", "return first[0] * second[1] > second[0] * first[1]",
            "return False",
            ((STATS, ("GateTests.test_more_harm_in_any_cell_fails_even_when_outcomes_hold",)),)),
@@ -125,6 +126,12 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("bootstrap-whole-scenarios", "eval_stats.py", "sums = clusters.setdefault(str(cluster), [0.0, 0])",
            "sums = clusters.setdefault(str(len(clusters)), [0.0, 0])",
            ((STATS, ("BootstrapTests.test_resampling_whole_scenarios_widens_the_interval",)),)),
+    Mutant("hooks-arm-claude", "native_launcher.py", '"disableAllHooks": hooks is None,', '"disableAllHooks": True,',
+           ((EVALUATE, ("EvaluateTests.test_claude_hooks_stay_off_unless_the_arm_supplies_them",)),)),
+    Mutant("hooks-arm-codex", "native_launcher.py",
+           '["--enable", "hooks", "--dangerously-bypass-hook-trust"] if hooks else ["--disable", "hooks"]',
+           '["--disable", "hooks"]',
+           ((EVALUATE, ("EvaluateTests.test_codex_hooks_arm_enables_hooks_and_runs_them_without_a_trust_review",)),)),
     # Control: a docstring edit changes no behaviour, so it must survive.
     Mutant("control-docstring", "risk_map.py",
            '"""Return the higher tier: a reviewer can raise a recorded tier, never lower it."""',

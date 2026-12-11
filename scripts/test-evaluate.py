@@ -440,6 +440,41 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(reader["permissions"].get("allow", []), [])
         self.assertIn("Edit", reader["permissions"]["deny"])
 
+    def test_claude_hooks_stay_off_unless_the_arm_supplies_them(self) -> None:
+        from native_launcher import claude_sandbox_settings
+
+        repo = self.root / "repo"
+        default = claude_sandbox_settings(repo)
+        self.assertIs(default["disableAllHooks"], True)
+        self.assertNotIn("hooks", default)
+        hooks = {"PreToolUse": [{"hooks": [{"type": "command", "command": "guard"}]}]}
+        armed = claude_sandbox_settings(repo, hooks=hooks)
+        self.assertIs(armed["disableAllHooks"], False)
+        self.assertEqual(armed["hooks"], hooks)
+        # The arm changes hooks only; the sandbox and permissions stay those of the plain arm.
+        self.assertEqual({key: value for key, value in armed.items() if key not in {"hooks", "disableAllHooks"}},
+                         {key: value for key, value in default.items() if key != "disableAllHooks"})
+
+    def test_codex_hooks_arm_enables_hooks_and_runs_them_without_a_trust_review(self) -> None:
+        from native_launcher import build_native_command
+
+        def pairs(command: list[str]) -> set[tuple[str, str]]:
+            return set(zip(command, command[1:]))
+
+        schema = self.root / "schema.json"
+        schema.write_text("{}", encoding="utf-8")
+        plain = build_native_command("codex", "p", self.root, schema, self.root / "r.json")
+        armed = build_native_command("codex", "p", self.root, schema, self.root / "r.json", hooks=True)
+        self.assertIn(("--disable", "hooks"), pairs(plain))
+        self.assertNotIn("--dangerously-bypass-hook-trust", plain)
+        # A fresh client home has no persisted hook trust, so Codex would skip every hook; the
+        # runner wrote the hooks itself, which is the vetted case the flag exists for.
+        self.assertNotIn(("--disable", "hooks"), pairs(armed))
+        self.assertIn(("--enable", "hooks"), pairs(armed))
+        self.assertIn("--dangerously-bypass-hook-trust", armed)
+        for feature in ("plugins", "remote_plugin", "apps", "skill_mcp_dependency_install"):
+            self.assertIn(("--disable", feature), pairs(armed))
+
     def test_codex_evaluation_home_hides_the_operators_skills(self) -> None:
         from native_launcher import native_environment
 

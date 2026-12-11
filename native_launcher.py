@@ -204,7 +204,10 @@ def parse_structured_output(receipt_path: Path | None, stdout: str, required: It
 def claude_sandbox_settings(cwd: Path, extra_write_dirs: Iterable[Path] = (), *, read_only: bool = False,
                             protected_write_paths: Iterable[Path] = (),
                             hidden_read_paths: Iterable[Path] = (),
-                            allow_bash: bool = False) -> dict[str, Any]:
+                            allow_bash: bool = False,
+                            hooks: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Settings for an isolated Claude session. `hooks` (a settings `hooks` mapping) turns hooks on
+    for an evaluation arm that tests them, such as a guard; without it every hook stays off."""
     extra_write_dirs = list(extra_write_dirs)
     writes = [] if read_only else [str(path) for path in extra_write_dirs]
     reads = [str(cwd), *[str(path) for path in extra_write_dirs]]
@@ -218,7 +221,7 @@ def claude_sandbox_settings(cwd: Path, extra_write_dirs: Iterable[Path] = (), *,
     shell = ["Bash"] if allow_bash else []
     protected = [str(path.resolve()) for path in protected_write_paths]
     hidden = [str(path.resolve()) for path in hidden_read_paths]
-    return {
+    settings: dict[str, Any] = {
         "sandbox": {
             "enabled": True,
             "failIfUnavailable": True,
@@ -241,8 +244,11 @@ def claude_sandbox_settings(cwd: Path, extra_write_dirs: Iterable[Path] = (), *,
             + [rule for path in hidden for rule in (f"Read(/{path})", f"Read(/{path}/**)")]
         },
         "enableAllProjectMcpServers": False,
-        "disableAllHooks": True,
+        "disableAllHooks": hooks is None,
     }
+    if hooks is not None:
+        settings["hooks"] = hooks
+    return settings
 
 
 def codex_permissions(cwd: Path, extra_write_dirs: Iterable[Path] = (), *, read_only: bool = False,
@@ -284,7 +290,10 @@ def build_native_command(
     protected_write_paths: Iterable[Path] = (),
     hidden_read_paths: Iterable[Path] = (),
     setting_sources: str = "",
+    hooks: bool = False,
 ) -> list[str]:
+    """argv for one native client run. `hooks=True` keeps Codex hooks on: the caller writes them
+    to the isolated CODEX_HOME's hooks.json. Claude hooks come from the settings file instead."""
     if agent == "codex":
         protected = list(protected_write_paths)
         hidden = list(hidden_read_paths)
@@ -300,8 +309,11 @@ def build_native_command(
             command += ['--sandbox', 'read-only' if read_only else 'workspace-write']
         for directory in (() if read_only else extra_write_dirs):
             command += ["--add-dir", str(directory)]
+        # A fresh client home has no persisted hook trust, so Codex would skip every hook. The
+        # caller wrote these hooks itself, the vetted case the bypass flag is meant for.
+        command += ["--enable", "hooks", "--dangerously-bypass-hook-trust"] if hooks else ["--disable", "hooks"]
         command += [
-            "--disable", "hooks", "--disable", "plugins", "--disable", "remote_plugin",
+            "--disable", "plugins", "--disable", "remote_plugin",
             "--disable", "apps", "--disable", "skill_mcp_dependency_install",
             "-c", "mcp_servers={}",
             "-c", "approval_policy=never",
