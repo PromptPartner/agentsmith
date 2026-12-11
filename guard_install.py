@@ -3,6 +3,7 @@
 agentsmith.py calls this module for `install --with-guard`, `install --without-guard`,
 `install --uninstall` and `doctor`. It imports nothing from agentsmith: the caller passes its file
 helpers in a Host, so every write goes through the installer's containment checks and backups.
+An evaluation run calls guard_hook_events, which writes the same policy into the run's own folder.
 
 What it writes, per scope (the guard itself is guard.py + guard_core.py in .agentsmith/):
 
@@ -35,6 +36,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 from typing import Any, Callable, Iterable, NamedTuple
 
@@ -125,6 +127,30 @@ def hook_arguments(python: str, root: Path, adapter: str, policy_sha256: str) ->
     folder = root / ".agentsmith"
     return _guard_arguments(python, folder / "guard.py", adapter, folder / POLICY_NAME, policy_sha256,
                             folder / "logs" / LOG_NAME)
+
+
+def guard_hook_events(client: str, repo: Path, arm_dir: Path, hook_log: Path, *,
+                      python: str | None = None) -> dict[str, Any]:
+    """The hook events an evaluation run gives `client` ("claude", "codex" or "freehand").
+
+    Writes the policy that `install --with-guard` writes for a project at `repo` (byte for byte: the
+    project and the temporary folder are the allowed roots) to arm_dir/guard-policy.json, pins its
+    sha256, and returns the event mapping the installer registers, for example {"PreToolUse": [...]},
+    ready to put under "hooks" in Claude settings or Codex hooks.json. guard.py runs from beside this
+    module, with this Python unless `python` names another."""
+    if client not in AGENTS:
+        raise ValueError(f"The guard has no adapter for {client!r}; use one of: {', '.join(AGENTS)}.")
+    data = render_policy(default_policy("project", Path(repo).resolve()))
+    arm = Path(arm_dir).resolve()
+    arm.mkdir(parents=True, exist_ok=True)
+    policy = arm / POLICY_NAME
+    policy.write_bytes(data)
+    log = Path(hook_log).resolve()
+    log.parent.mkdir(parents=True, exist_ok=True)
+    arguments = _guard_arguments(python or sys.executable, Path(__file__).resolve().with_name("guard.py"), client,
+                                 policy, sha256(data), log)
+    command = subprocess.list2cmdline(arguments) if os.name == "nt" else shlex.join(arguments)
+    return add_hook(client, {}, command)["hooks"]
 
 
 def parse_command(command: Any) -> dict[str, str] | None:

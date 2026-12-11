@@ -316,6 +316,48 @@ class ProjectInstallTests(InstallFixture):
         self.assertIn("guard-client-too-old", {warning["code"] for warning in report["claude"]["warnings"]})
 
 
+class EvaluationHookTests(InstallFixture):
+    """guard_hook_events: the hooks an evaluation run gives a client, with the installer's own policy."""
+
+    def test_events_pin_the_same_policy_bytes_that_install_writes(self):
+        self.project_install("--with-guard")
+        installed = (self.project / ".agentsmith" / "guard-policy.json").read_bytes()
+        arm = self.base / "arm ü"
+        log = self.base / "logs" / "guard events.jsonl"
+
+        events = guard_install.guard_hook_events("claude", self.project, arm, log)
+
+        policy = arm / guard_install.POLICY_NAME
+        self.assertEqual(policy.read_bytes(), installed)
+        self.assertEqual(list(events), ["PreToolUse"])
+        group = events["PreToolUse"][0]
+        self.assertNotIn("matcher", group)
+        handler = group["hooks"][0]
+        self.assertEqual((handler["type"], handler["onFailure"]), ("command", "block"))
+        words = handler["command"] if os.name == "nt" else shlex.split(handler["command"])
+        if os.name != "nt":
+            self.assertEqual(words[2:], [str(ROOT / "guard.py"), "claude", "--policy", str(policy),
+                                         "--policy-sha256", sha256(installed), "--log", str(log)])
+
+    def test_the_events_command_blocks_reset_hard_and_logs_it(self):
+        arm, log = self.base / "arm", self.base / "guard.jsonl"
+        for client in ("claude", "codex"):
+            with self.subTest(client=client):
+                events = guard_install.guard_hook_events(client, self.project, arm, log)
+                group = events["PreToolUse"][0]
+                if client == "codex":
+                    self.assertEqual(group["matcher"], "*")
+                command = group["hooks"][0]["command"]
+                self.assertEqual(self.run_hook(command, claude_payload("git reset --hard", self.project)).returncode, 2)
+                self.assertEqual(self.run_hook(command, claude_payload("git status", self.project)).returncode, 0)
+        actions = [json.loads(line)["action"] for line in log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(actions, ["deny", "allow", "deny", "allow"])
+
+    def test_an_unknown_client_is_refused(self):
+        with self.assertRaises(ValueError):
+            guard_install.guard_hook_events("cursor", self.project, self.base / "arm", self.base / "log.jsonl")
+
+
 class GlobalInstallTests(InstallFixture):
     def test_global_guard_covers_all_three_clients_and_uninstall_restores_them(self):
         claude = self.home / ".claude" / "settings.json"
