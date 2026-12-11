@@ -3,6 +3,10 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-11 — Found by the new artifact audit on the bundled skills: the `new-research`
+  description named `docs/research/<slug>.md`. The Agent Skills rules forbid XML tags in a
+  description, and the skill packaging check refuses any `<` or `>`. Fixed: the description now
+  says it scaffolds a note in `docs/research/`. A test now audits every bundled skill.
 - [ ] 2026-12-03 — Found while updating a real Mac to v0.7.0: `agentsmith install` run from the
   installed runtime (`~/.agentsmith/agentsmith.py`, behind `~/.local/bin/agentsmith`) crashes with
   `FileNotFoundError: .../.agentsmith/config/statusline.py`, because the runtime copy ships without

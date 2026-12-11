@@ -1,6 +1,6 @@
 ---
 name: new-research
-description: Start a durable research / source note that captures what you read and found — fires on "start a research note", "capture these sources", "log my research". Part of the Agentsmith harness; scaffolds docs/research/<slug>.md so findings live in the repo, never in disposable memory (R9), and are never silently deleted.
+description: Start a durable research / source note that captures what you read and found — fires on "start a research note", "capture these sources", "log my research". Part of the Agentsmith harness; scaffolds a note in docs/research/ so findings live in the repo, never in disposable memory (R9), and are never silently deleted.
 compatibility: Requires filesystem access; the fast path requires the cross-platform Agentsmith CLI.
 ---
 
