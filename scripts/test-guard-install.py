@@ -222,6 +222,24 @@ class ProjectInstallTests(InstallFixture):
         self.assertFalse(self.state(self.project)["installation"]["capabilities"]["guard"])
         self.assertNotIn("changed after", result.stderr)
 
+    def test_a_re_pin_keeps_the_bytes_from_before_the_guard(self):
+        """A re-pin rewrites the guard's own hook; removal must still restore the person's earlier file."""
+        codex = self.project / ".codex" / "hooks.json"
+        codex.parent.mkdir()
+        codex.write_bytes(b'{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"foreign"}]}]}}')
+        before = codex.read_bytes()
+        self.project_install("--with-guard")
+        policy = self.project / ".agentsmith" / "guard-policy.json"
+        data = json.loads(policy.read_text(encoding="utf-8"))
+        data["rules"]["mcp-write"] = "deny"
+        policy.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        self.ok("install", "--target", str(self.project), "--with-guard")
+        self.assertEqual(guard_install.parse_command(self.guard_commands(codex, "codex")[0])["sha256"],
+                         sha256(policy.read_bytes()), "the re-pin did not reach the Codex hook")
+        result = self.ok("install", "--target", str(self.project), "--without-guard")
+        self.assertEqual(codex.read_bytes(), before)
+        self.assertNotIn("changed after", result.stderr)
+
     def test_uninstall_removes_settings_files_the_guard_created(self):
         self.project_install("--with-guard")
         self.ok("install", "--agent", "claude,codex", "--uninstall", "--target", str(self.project))

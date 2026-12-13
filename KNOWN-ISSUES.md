@@ -3,6 +3,11 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-13 — Found in a review of the guard installer: no test covered a re-pin over a
+  settings file that existed before the guard. With the re-pin branch of `guard_install.install`
+  removed, every guard install test still passed, yet `--without-guard` then rewrote the person's
+  file in AgentSmith's format instead of restoring its earlier bytes. Fixed: a test re-pins over a
+  pre-existing `.codex/hooks.json` and checks the byte-exact restore, and a mutant checks the test.
 - [ ] 2026-12-11 — Found while wiring the guard into uninstall, and reproduced on v0.7.1 (`cc44459`):
   a project uninstall removes every AgentSmith hook from the user's `~/.claude/settings.json` and
   `$CODEX_HOME/hooks.json`, including hooks that a `--global` install registered and that point at
