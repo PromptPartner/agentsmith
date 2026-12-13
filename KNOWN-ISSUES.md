@@ -10,7 +10,7 @@ been authorized, so the entries are kept here.
   `--compare` work from the runtime copy. Workaround: run live evaluations from a release checkout.
   Fix direction: the same as that entry, or let the trial install take the profile from the
   checkout that the runtime was installed from.
-- [ ] 2026-12-10 — Found by checking every path in `config/verify-presets/*.conf` against the
+- [x] 2026-12-10 — Found by checking every path in `config/verify-presets/*.conf` against the
   repository and `scaffold_project`: the `software-dev`, `devops-setup` and `security-audit`
   presets suggest `secrets :: ./scripts/secret-scan.sh --all`, but an install never creates
   `scripts/secret-scan.sh` in a project. Only this repository has it. In a throwaway project
@@ -22,7 +22,11 @@ been authorized, so the entries are kept here.
   `scripts/repro-findings.sh`), while `data-crunching` names `scripts/validate_schema.py`,
   `scripts/reconcile_row_counts.py` and `pipeline.py` without that note. Fix direction: point the
   `secrets` lines at the installed runtime (its launcher name differs on Windows), and mark the
-  `data-crunching` examples as the project's own.
+  `data-crunching` examples as the project's own. Fixed: the presets call the installed launcher,
+  and install writes the form the platform can run (`.agentsmith\agentsmith.cmd` on Windows,
+  `agentsmith` on PATH for a standalone install). `data-crunching` runs one line per `agentsmith
+  check` kind, and a line that names the project's own script says "(write this)". A test fails
+  any preset line that names a script no install creates without that mark.
 - [x] 2026-12-10 — Found while changing the README category to "the open-source agent harness":
   `docs/08-how-to-add-a-profile.md` said "none of the eight profiles fits well, write a ninth",
   but ten profiles ship (nine primary profiles and the `autonomous-loops` modifier). Fixed: the
