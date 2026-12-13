@@ -7169,8 +7169,9 @@ def verification_phase_categories(label: str, command: str) -> list[str]:
     python_module = tail[1] if executable in {"python", "python3", "py"} and len(tail) >= 2 and tail[0] == "-m" else ""
     # `agentsmith check <kind>` and `secret-scan` count through any launcher: on PATH or the project's own.
     launcher = executable.replace("\\", "/").rsplit("/", 1)[-1]
-    checks = optional_check_module("checks")
-    data_check = checks.CHECK_CATEGORIES.get(checks.check_kind(arguments) or "") if checks is not None else None
+    data_check = None
+    if launcher in {"agentsmith", "agentsmith.cmd", "agentsmith.exe"} and tail[:1] == ["check"] and len(tail) > 1:
+        data_check = check_kind_categories().get(tail[1])
     categories: list[str] = []
     if label_tokens & {"build", "compile"} or (
         executable in {"go", "cargo"} and tail[:1] == ["build"]
@@ -8123,8 +8124,18 @@ def optional_check_module(name: str) -> Any | None:
 
 
 # Each module adds its kinds to `agentsmith check` through `register(kinds, *, redact)`, where `kinds` is the
-# subparsers action. A new check module is one more name here and a hiddenimports entry in agentsmith.spec.
+# subparsers action, and maps each kind to a coverage category in its CHECK_CATEGORIES. A new check module
+# is one more name here and a hiddenimports entry in agentsmith.spec.
 CHECK_MODULES = ("checks", "office_checks")
+
+
+def check_kind_categories() -> dict[str, str]:
+    """The coverage category of each check kind, from the CHECK_CATEGORIES of every module present."""
+    categories: dict[str, str] = {}
+    for module in map(optional_check_module, CHECK_MODULES):
+        if module is not None:
+            categories.update(getattr(module, "CHECK_CATEGORIES", {}))
+    return categories
 
 
 def register_check_kinds(check: argparse.ArgumentParser) -> None:

@@ -557,6 +557,15 @@ class CliTests(Base):
                                     capture_output=True, text=True, timeout=120, check=False)
             self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
 
+    def test_a_check_xlsx_phase_counts_in_the_coverage_map(self) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("agentsmith_core_for_office_checks", ROOT / "agentsmith.py")
+        core = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(core)
+        for command in ("agentsmith check xlsx out/report.xlsx", ".agentsmith/agentsmith check xlsx out/report.xlsx"):
+            self.assertEqual(core.verification_phase_categories("spreadsheet", command), ["lint_static_analysis"])
+
 
 if __name__ == "__main__":
     unittest.main()

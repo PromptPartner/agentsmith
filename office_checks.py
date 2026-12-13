@@ -812,6 +812,11 @@ def run_args(args: argparse.Namespace, *, redact: Callable[[str], str] = _identi
     return exit_code(reports)
 
 
+# The coverage-map category of each kind this module registers: `agentsmith verify discover` reads it.
+# The xlsx findings are about the file's own structure and stored values, as `check schema` is.
+CHECK_CATEGORIES = {"xlsx": "lint_static_analysis"}
+
+
 def register(kinds: Any, *, redact: Callable[[str], str] = _identity) -> argparse.ArgumentParser:
     """Add the `xlsx` kind to the subparsers of `agentsmith check`, which dispatches with
     `args.check_handler(args)`. `redact` is applied to everything the check prints."""
