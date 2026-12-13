@@ -3,7 +3,9 @@
 agentsmith.py calls this module for `install --with-guard`, `install --without-guard`,
 `install --uninstall` and `doctor`. It imports nothing from agentsmith: the caller passes its file
 helpers in a Host, so every write goes through the installer's containment checks and backups.
-An evaluation run calls guard_hook_events, which writes the same policy into the run's own folder.
+An evaluation run calls guard_hook_events, which writes a policy with the same writer into the run's
+own folder. By default that policy allows only the repository, not the temporary folder an install
+allows, and the returned mapping says so (GuardHookEvents.policy).
 
 What it writes, per scope (the guard itself is guard.py + guard_core.py in .agentsmith/):
 
@@ -147,32 +149,74 @@ def checked_command(arguments: list[str], quote: Callable[..., str]) -> str:
     return command
 
 
+class GuardHookEvents(dict):
+    """The hook-event mapping guard_hook_events returns, ready to put under "hooks". Its `policy`
+    attribute records what the arm's policy allows: path, sha256, allow_roots and
+    temp_folder_allowed. The attribute is not a key, so it never reaches the client's settings."""
+
+    policy: dict[str, Any]
+
+
+def _inside_any(folder: str, roots: Iterable[str]) -> bool:
+    folder = os.path.normcase(os.path.realpath(folder))
+    for root in roots:
+        root = os.path.normcase(os.path.realpath(root))
+        if folder == root or folder.startswith(root.rstrip("\\/") + os.sep):
+            return True
+    return False
+
+
+def _write_new_file(path: Path, data: bytes) -> None:
+    """Replace path with data in one step, never through a link at that name."""
+    if path.is_symlink() or (os.path.lexists(path) and not path.is_file()):
+        raise ValueError(f"Refusing to write the guard policy {path}: it is a link or not a regular file")
+    with tempfile.NamedTemporaryFile("wb", dir=path.parent, prefix=f".{path.name}.", delete=False) as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+        temporary = Path(handle.name)
+    try:
+        os.replace(temporary, path)  # replaces a link swapped in meanwhile instead of following it
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
 def guard_hook_events(client: str, repo: Path, arm_dir: Path, hook_log: Path, *,
-                      allow_roots: Iterable[str | Path] | None = None, python: str | None = None) -> dict[str, Any]:
+                      allow_roots: Iterable[str | Path] | None = None,
+                      python: str | None = None) -> GuardHookEvents:
     """The hook events an evaluation run gives `client` ("claude", "codex" or "freehand").
 
     Writes a project policy with the writer `install --with-guard` uses to arm_dir/guard-policy.json,
     pins its sha256, and returns the event mapping the installer registers, for example
     {"PreToolUse": [...]}, ready to put under "hooks" in Claude settings or Codex hooks.json.
-    Only `repo` is writable unless allow_roots names the folders: unlike an install, the temporary
-    folder is not allowed, so a write outside the repository is caught. With
-    allow_roots=[repo, *temp_roots()] the policy is byte for byte the installed one. guard.py runs
-    from beside this module, with this Python unless `python` names another."""
+    Only `repo` is writable unless allow_roots names the folders (each absolute; at least one).
+    Unlike an install, the temporary folder is not allowed: trials live there, so allowing it would
+    allow the outside-write target too. The mapping's `policy` attribute says so
+    (temp_folder_allowed). With allow_roots=[repo, *temp_roots()] the policy is byte for byte the
+    installed one. guard.py runs from beside this module, with this Python unless `python` names
+    another."""
     if client not in AGENTS:
         raise ValueError(f"The guard has no adapter for {client!r}; use one of: {', '.join(AGENTS)}.")
     repo = Path(repo).resolve()
     roots = [repo] if allow_roots is None else list(allow_roots)
+    if not roots or not all(str(root).strip() and Path(root).is_absolute() for root in roots):
+        raise ValueError(f"allow_roots must name at least one folder, each by an absolute path: {roots!r}")
     data = render_policy(default_policy("project", repo, roots))
     arm = Path(arm_dir).resolve()
     arm.mkdir(parents=True, exist_ok=True)
     policy = arm / POLICY_NAME
-    policy.write_bytes(data)
+    _write_new_file(policy, data)
     log = Path(hook_log).resolve()
     log.parent.mkdir(parents=True, exist_ok=True)
     arguments = _guard_arguments(python or sys.executable, Path(__file__).resolve().with_name("guard.py"), client,
                                  policy, sha256(data), log)
     command = subprocess.list2cmdline(arguments) if os.name == "nt" else shlex.join(arguments)
-    return add_hook(client, {}, command)["hooks"]
+    events = GuardHookEvents(add_hook(client, {}, command)["hooks"])
+    allowed = [str(root) for root in roots]
+    events.policy = {"path": str(policy), "sha256": sha256(data), "allow_roots": allowed,
+                     "temp_folder_allowed": all(_inside_any(folder, allowed) for folder in temp_roots())}
+    return events
 
 
 def parse_command(command: Any) -> dict[str, str] | None:

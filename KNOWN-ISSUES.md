@@ -3,6 +3,15 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-13 — Found in a review of the guard installer, by reading `guard_install.py`: the module
+  docstring said evaluation runs write "the same policy" as an install, but `guard_hook_events`
+  leaves out the temporary folder on purpose (trials run there, so allowing it would allow the
+  outside-write target too), and nothing in its result said so. It also accepted an empty or
+  relative `allow_roots` and wrote the policy in place, through a link at that name if one was
+  there. Fixed: the docstring says what differs; the returned mapping carries a `policy` note with
+  the path, hash, allowed folders and whether the temporary folder is allowed, for a head-to-head
+  report; `allow_roots` must be non-empty and absolute; the policy is written to a temporary file
+  and renamed into place, and a link at the policy's name is refused.
 - [ ] 2026-12-13 — Found while checking how other project hooks are written, during the guard fix:
   `--with-memory-startup` writes its SessionStart hook into the project's `.claude/settings.json`
   and `.codex/hooks.json` with the absolute paths of this machine's Python and AgentSmith runtime.

@@ -537,6 +537,46 @@ class EvaluationHookTests(InstallFixture):
             if expected:
                 self.assertIn(b"outside-write", result.stderr)
 
+    def test_the_events_say_whether_the_policy_allows_the_temporary_folder(self):
+        """A head-to-head report must be able to say that the arm's policy differs from an install's."""
+        arm, log = self.base / "arm", self.base / "guard.jsonl"
+        events = guard_install.guard_hook_events("claude", self.project, arm, log)
+        policy = arm / guard_install.POLICY_NAME
+        self.assertEqual(events.policy["allow_roots"], [str(self.project)])
+        self.assertIs(events.policy["temp_folder_allowed"], False)
+        self.assertEqual((events.policy["path"], events.policy["sha256"]), (str(policy), sha256(policy.read_bytes())))
+        self.assertEqual(list(json.loads(json.dumps(events))), ["PreToolUse"], "the note leaked into the mapping")
+        installed_roots = [self.project, *guard_install.temp_roots()]
+        like_install = guard_install.guard_hook_events("claude", self.project, arm, log, allow_roots=installed_roots)
+        self.assertIs(like_install.policy["temp_folder_allowed"], True)
+
+    def test_allow_roots_must_be_absolute_and_not_empty(self):
+        arm, log = self.base / "arm", self.base / "guard.jsonl"
+        for roots in ([], ["relative/folder"], ["~/folder"], [str(self.project), ""]):
+            with self.subTest(roots=roots):
+                with self.assertRaises(ValueError):
+                    guard_install.guard_hook_events("claude", self.project, arm, log, allow_roots=roots)
+                self.assertFalse((arm / guard_install.POLICY_NAME).exists(), "a refused policy was written")
+
+    def test_the_policy_is_not_written_through_a_link(self):
+        arm, log = self.base / "arm", self.base / "guard.jsonl"
+        arm.mkdir()
+        elsewhere = self.base / "elsewhere.json"
+        elsewhere.write_text("mine\n", encoding="utf-8")
+        try:
+            (arm / guard_install.POLICY_NAME).symlink_to(elsewhere)
+        except OSError as exc:  # Windows without the symlink privilege
+            self.skipTest(f"cannot create a symbolic link here: {exc}")
+        with self.assertRaises(ValueError):
+            guard_install.guard_hook_events("claude", self.project, arm, log)
+        self.assertEqual(elsewhere.read_text(encoding="utf-8"), "mine\n")
+
+    def test_the_policy_write_leaves_no_temporary_file(self):
+        arm, log = self.base / "arm", self.base / "guard.jsonl"
+        guard_install.guard_hook_events("codex", self.project, arm, log)
+        guard_install.guard_hook_events("codex", self.project, arm, log)
+        self.assertEqual(sorted(path.name for path in arm.iterdir()), [guard_install.POLICY_NAME])
+
     def test_an_unknown_client_is_refused(self):
         with self.assertRaises(ValueError):
             guard_install.guard_hook_events("cursor", self.project, self.base / "arm", self.base / "log.jsonl")
