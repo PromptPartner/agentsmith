@@ -15,7 +15,7 @@
 # dependency and a committed credential are both mechanically detectable — so detect
 # them, rather than trusting anyone to remember. Add to whichever profile applies.
 # deps    :: npm audit --audit-level=high  # or: pip-audit | govulncheck ./... | cargo audit
-# secrets :: ./scripts/secret-scan.sh --all           # R8, whole tracked tree
+# secrets :: ./.agentsmith/agentsmith secret-scan --all  # R8, whole tracked tree
 # image   :: trivy image --severity HIGH,CRITICAL --exit-code 1 <your-image>   # containers
 
 # ── document-creation / docs site ─────────────────────────────────────────────
@@ -24,14 +24,17 @@
 # build   :: <your static-site build command>  # then eyeball the rendered output
 
 # ── data-crunching ────────────────────────────────────────────────────────────
-# schema  :: python scripts/validate_schema.py
-# counts  :: python scripts/reconcile_row_counts.py   # inputs == outputs + explained drops
-# run     :: python pipeline.py --dry-run
+# schema    :: ./.agentsmith/agentsmith check schema data/final.csv --column id:integer --required id --unique id
+# reconcile :: ./.agentsmith/agentsmith check reconcile data/raw.csv data/final.csv --drops 0 --sum amount   # inputs == outputs + explained drops
+# totals    :: ./.agentsmith/agentsmith check totals data/final.csv --expect amount=1234.56   # a known control total
+# keys      :: ./.agentsmith/agentsmith check keys data/orders.csv --key order_id --references customer_id=data/customers.csv:customer_id
+# trace     :: ./.agentsmith/agentsmith check traced-record data/raw.csv data/final.csv --key id --value 42
+# run       :: python pipeline.py --dry-run   # your pipeline's own entry point (write this)
 
 # ── devops-setup ──────────────────────────────────────────────────────────────
 # shellcheck :: shellcheck scripts/*.sh
 # syntax     :: bash -n scripts/*.sh
-# smoke      :: scripts/smoke.sh        # service comes up healthy + reachable
+# smoke      :: scripts/smoke.sh        # service comes up healthy + reachable (write this)
 
 # ── marketing-outreach ────────────────────────────────────────────────────────
 # spell   :: npx cspell "drafts/**/*.md"
@@ -40,7 +43,7 @@
 
 # ── deep-research ─────────────────────────────────────────────────────────────
 # links     :: npx linkinator docs/research --silent   # cited URLs still resolve
-# citations :: scripts/check-citations.sh              # every claim traces to a source
+# citations :: scripts/check-citations.sh              # every claim traces to a source (write this)
 
 # ── creative-design ───────────────────────────────────────────────────────────
 # links   :: npx linkinator ./out --silent     # asset links resolve
@@ -52,8 +55,8 @@
 
 # ── autonomous-loops ──────────────────────────────────────────────────────────
 # dryrun :: <your loop cmd> --dry-run        # one full cycle, report-only, no writes
-# state  :: scripts/loop-state-check.sh      # state read + pruned every run, no ghost items
-# budget :: scripts/loop-budget-check.sh     # daily cap + degrade rule + kill switch present
+# state  :: scripts/loop-state-check.sh      # state read + pruned every run, no ghost items (write this)
+# budget :: scripts/loop-budget-check.sh     # daily cap + degrade rule + kill switch present (write this)
 
 # Tip: setup.sh now drops a verify.conf pre-filled with YOUR profile's section.
 # This .example file is the full menu across all profiles, kept as a reference.

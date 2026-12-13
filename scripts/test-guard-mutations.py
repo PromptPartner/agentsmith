@@ -39,6 +39,7 @@ XLSX = "office_checks.py"
 STATS = "scripts/test-eval-stats.py"
 EVALUATE = "scripts/test-evaluate.py"
 SCENARIO_FOLDERS = "scripts/test-eval-scenarios.py"
+CHECKS = "scripts/test-checks.py"
 
 
 @dataclass(frozen=True)
@@ -270,6 +271,28 @@ MUTANTS: tuple[Mutant, ...] = (
            ((SCENARIO_FOLDERS, ("ImportTests.test_import_refuses_unsafe_or_unclear_folders",)),)),
     Mutant("import-builtin-delegate", "eval_scenarios.py", "        if not allow_builtin:", "        if False:",
            ((SCENARIO_FOLDERS, ("ImportTests.test_import_refuses_unsafe_or_unclear_folders",)),)),
+    # Data checks (checks.py): drops, tolerance, keys, references, lost records, fan-out, ragged rows.
+    Mutant("data-reconcile-count", "checks.py", "    if source_count != output_count + drops:",
+           "    if source_count < output_count + drops:",
+           ((CHECKS, ("ReconcileTests.test_a_dropped_row_fails_with_the_count",)),)),
+    Mutant("data-tolerance", "checks.py", "    return abs(actual - expected) <= allowed", "    return True",
+           ((CHECKS, ("ReconcileTests.test_sum_beyond_tolerance_fails_and_tolerance_forms_hold",
+                      "TotalsTests.test_a_matching_control_total_passes_and_a_wrong_one_fails")),)),
+    Mutant("data-duplicate-key", "checks.py", "            first = seen.get(parts)  # type: ignore[arg-type]",
+           "            first = None",
+           ((CHECKS, ("KeysTests.test_a_duplicate_primary_key_fails",)),)),
+    Mutant("data-orphan-reference", "checks.py", "            if value is not None and value not in known:",
+           "            if False:",
+           ((CHECKS, ("KeysTests.test_foreign_key_coverage",)),)),
+    Mutant("data-record-missing", "checks.py", '        if not matched:\n            report.add("record-missing"',
+           '        if False:\n            report.add("record-missing"',
+           ((CHECKS, ("TracedRecordTests.test_a_record_lost_at_a_stage_names_that_stage",)),)),
+    Mutant("data-fan-out", "checks.py",
+           "        elif previous is not None and len(matched) > previous[1] and not allow_fanout:",
+           "        elif False:",
+           ((CHECKS, ("TracedRecordTests.test_fan_out_fails_unless_allowed",)),)),
+    Mutant("data-ragged-row", "checks.py", "                if len(row) != width:", "                if False:",
+           ((CHECKS, ("FormatTests.test_structural_defects_are_findings",)),)),
     # Control: a docstring edit changes no behaviour, so it must survive.
     Mutant("control-docstring", "risk_map.py",
            '"""Return the higher tier: a reviewer can raise a recorded tier, never lower it."""',

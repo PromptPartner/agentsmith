@@ -122,6 +122,7 @@ RUNTIME_FILES = (
     ".agentsmith/native_launcher.py",
     ".agentsmith/windows_verifier_sandbox.py",
     ".agentsmith/office_checks.py",
+    ".agentsmith/checks.py",
     *(f".agentsmith/templates/first-loop/{path}" for path in DEMO_TEMPLATE_FILES),
     ".agentsmith/artifact_audit.py",
     ".agentsmith/eval_stats.py",
@@ -2040,7 +2041,7 @@ def copy_runtime(target: Path, *, dry_run: bool) -> Path:
                             "windows_verifier_sandbox.py", "project_memory.py", "config_audit.py",
                             "ci_watch.py", "factory.py", "risk_map.py", "lenses.py", "inbox.py",
                             "artifact_audit.py", "office_checks.py", "eval_stats.py",
-                            "eval_scenarios.py"):
+                            "eval_scenarios.py", "checks.py"):
             helper_source = ROOT / helper_name
             if helper_source.exists():
                 contained_copy(helper_source, destination.parent / helper_name)
@@ -4484,7 +4485,12 @@ def scaffold_project(target: Path, profiles: list[str], agents: list[str], args:
                 continue  # a project profile states its own gates; no bundled preset applies
             preset = ROOT / "config" / "verify-presets" / f"{profile}.conf"
             if preset.exists():
-                chunks.append(preset.read_text(encoding="utf-8").rstrip())
+                # Presets name the POSIX launcher; write the one this platform and install can run.
+                text = preset.read_text(encoding="utf-8")
+                checks = optional_check_module("checks")
+                if checks is not None:
+                    text = checks.preset_for_target(text, target)
+                chunks.append(text.rstrip())
         chunks.append('unwired :: echo "wire real verification phases in .harness/verify.conf" && exit 1')
         atomic_write(conf, "\n".join(chunks) + "\n")
     if "software-dev" in profiles:
@@ -7161,6 +7167,10 @@ def verification_phase_categories(label: str, command: str) -> list[str]:
     executable = arguments[0] if arguments else ""
     tail = arguments[1:]
     python_module = tail[1] if executable in {"python", "python3", "py"} and len(tail) >= 2 and tail[0] == "-m" else ""
+    # `agentsmith check <kind>` and `secret-scan` count through any launcher: on PATH or the project's own.
+    launcher = executable.replace("\\", "/").rsplit("/", 1)[-1]
+    checks = optional_check_module("checks")
+    data_check = checks.CHECK_CATEGORIES.get(checks.check_kind(arguments) or "") if checks is not None else None
     categories: list[str] = []
     if label_tokens & {"build", "compile"} or (
         executable in {"go", "cargo"} and tail[:1] == ["build"]
@@ -7172,21 +7182,23 @@ def verification_phase_categories(label: str, command: str) -> list[str]:
         categories.append("type_check")
     if label_tokens & {"lint", "static", "syntax"} or executable in {"ruff", "flake8", "shellcheck"} or python_module in {"ruff", "flake8"} or (
         executable == "cargo" and tail[:1] == ["clippy"]
-    ) or (executable == "go" and tail[:1] == ["vet"]) or (executable == "bash" and tail[:1] == ["-n"]):
+    ) or (executable == "go" and tail[:1] == ["vet"]) or (executable == "bash" and tail[:1] == ["-n"]) or (
+        data_check == "lint_static_analysis"
+    ):
         categories.append("lint_static_analysis")
     if label_tokens & {"test", "tests", "unit", "integration"} or executable == "pytest" or python_module in {"unittest", "pytest"} or (
         executable in {"npm", "go", "cargo"} and tail[:1] == ["test"]
-    ):
+    ) or data_check == "unit_integration_tests":
         categories.append("unit_integration_tests")
     if label_tokens & {"audit", "vulnerability", "vulnerabilities", "dependency", "dependencies"} or executable in {"pip-audit", "govulncheck"} or python_module == "pip_audit" or (
         executable in {"cargo", "npm"} and tail[:1] == ["audit"]
     ):
         categories.append("dependency_risk")
     if label_tokens & {"secret", "secrets"} or executable in {"gitleaks", "trufflehog"} or (
-        executable == "agentsmith" and tail[:1] == ["secret-scan"]
+        launcher in {"agentsmith", "agentsmith.cmd", "agentsmith.exe"} and tail[:1] == ["secret-scan"]
     ):
         categories.append("secret_scan")
-    if label_tokens & {"exercise", "e2e", "smoke"} or "end-to-end" in label.lower():
+    if label_tokens & {"exercise", "e2e", "smoke"} or "end-to-end" in label.lower() or data_check == "real_path_exercise":
         categories.append("real_path_exercise")
     if label_tokens & {"evaluation", "rubric", "review", "judgment"}:
         categories.append("judgment_evaluation")
@@ -7209,6 +7221,15 @@ def verification_command_tool(command: str) -> str | None:
     executable = arguments[0].strip('"')
     shell_builtins = {"!", ".", ":", "[", "case", "cd", "echo", "exit", "false", "for", "if", "printf", "set", "test", "true", "while", "{"}
     return None if executable.lower() in shell_builtins else executable
+
+
+def verification_tool_available(tool: str | None, target: Path) -> bool:
+    """Verify runs every phase from the project root, so a relative tool path is looked up there."""
+    if tool is None:
+        return True
+    if ("/" in tool or "\\" in tool) and not Path(tool).is_absolute():
+        return shutil.which(str(target / tool)) is not None
+    return shutil.which(tool) is not None
 
 
 def verification_command_is_noop(command: str) -> bool:
@@ -7441,6 +7462,14 @@ def build_verification_plan(target: Path) -> dict[str, Any]:
         for path in files:
             if path.suffix == ".sh":
                 evidence.append({"kind": "source", "path": relative[path], "detail": "shell source file"})
+    # Data work is seen by file names alone: discovery reads no data bytes, and data files can run to
+    # gigabytes, so they are evidence (a new or removed one still makes a saved plan stale) but are
+    # left out of the content fingerprint.
+    checks = optional_check_module("checks")
+    hashed_paths = {item["path"] for item in evidence}
+    data = checks.discover_data(target) if checks is not None else {"signals": [], "total": 0, "tabular": [], "roots": []}
+    for path, detail in data["signals"]:
+        evidence.append({"kind": "source", "path": path, "detail": detail})
 
     unresolved: list[dict[str, Any]] = []
     software_stacks = [item for item in detected_stacks if item["name"] in {"python", "node", "go", "rust"}]
@@ -7555,6 +7584,14 @@ def build_verification_plan(target: Path) -> dict[str, Any]:
                         "lint_static_analysis", "shell-syntax", command, "shell-bash-syntax", shell_sources[0],
                         "Shell source files can be parsed without executing them.",
                     ))
+        if data["roots"]:
+            proposed.append(verification_proposal(
+                "lint_static_analysis", "data-structure",
+                checks.launcher_command(target, "check", "schema", *data["roots"]),
+                "data-files-structure", data["tabular"][0],
+                "Data files are present; the check parses them and names any row that does not fit its header.",
+                confidence="medium", requires_review=True,
+            ))
 
     proposed.sort(key=lambda item: (VERIFICATION_CATEGORIES.index(item["category"]), item["label"], item["source_path"]))
     existing_commands = {label: command for _, label, command, _ in existing_runtime}
@@ -7583,7 +7620,7 @@ def build_verification_plan(target: Path) -> dict[str, Any]:
             })
             continue
         tool = verification_command_tool(command)
-        available = tool is None or shutil.which(tool) is not None
+        available = verification_tool_available(tool, target)
         for category in phase["categories"]:
             if available:
                 configured_by_category[category].append(phase["label"])
@@ -7592,13 +7629,29 @@ def build_verification_plan(target: Path) -> dict[str, Any]:
                 unavailable_warnings.add((tool, phase["label"]))
     for phase in proposed:
         tool = verification_command_tool(phase["command"])
-        if tool is not None and shutil.which(tool) is None:
+        if tool is not None and not verification_tool_available(tool, target):
             unavailable_by_category[phase["category"]].add(tool)
             unavailable_warnings.add((tool, phase["label"]))
     for tool, label in sorted(unavailable_warnings):
         warnings.append({
             "code": "tool-unavailable",
             "message": f"Tool '{tool}' required by phase '{label}' is not available on PATH; the phase remains unverified.",
+        })
+    if data["total"] > len(data["signals"]):
+        warnings.append({
+            "code": "data-evidence-truncated",
+            "message": f"{data['total']} data files were found; the first {len(data['signals'])} are listed as evidence.",
+        })
+    if data["total"] and not {
+        checks.command_check_kind(command) for _, _, command, _ in existing_runtime
+    } & checks.HAND_WRITTEN_KINDS:
+        warnings.append({
+            "code": "data-checks-by-hand",
+            "message": (
+                "Data files were found. Discovery cannot tell which output reconciles to which input, which "
+                "column is a key, or what the control total is, so add reconcile, totals, keys and "
+                "traced-record phases yourself; 'agentsmith check <kind> --help' explains each."
+            ),
         })
     proposed_by_category = {
         category: [phase["source_path"] for phase in proposed if phase["category"] == category]
@@ -7653,7 +7706,7 @@ def build_verification_plan(target: Path) -> dict[str, Any]:
         if coverage["build"]["state"] == "missing":
             coverage["build"] = {"state": "not-applicable", "evidence": ["No build artifact was detected."], "gap": None}
 
-    input_paths = sorted({item["path"] for item in evidence})
+    input_paths = sorted(hashed_paths)
     fingerprint_files = [
         {"path": path, "sha256": file_sha256(safe_update_path(target, path))}
         for path in input_paths
@@ -7978,6 +8031,8 @@ def cmd_verify_discover(args: argparse.Namespace) -> int:
     if plan["unresolved"]:
         for item in plan["unresolved"]:
             print(f"Unresolved [{item['code']}]: {item['message']}")
+    for item in plan["warnings"]:
+        print(f"Warning [{item['code']}]: {item['message']}")
     print("Discovery did not run repository commands and does not prove the configured checks pass.")
     if args.save:
         print(f"Saved the reviewable plan to {destination}")
@@ -8025,6 +8080,71 @@ def cmd_verify_apply(args: argparse.Namespace) -> int:
     suffix = f" (backup: {backup_path.name})" if backup_path else ""
     ok(f"applied reviewed verification plan to {configuration}{suffix}")
     return 0
+
+
+def import_check_module(name: str) -> Any:
+    """Load a bundled module from this file's folder, writing no bytecode next to an installed runtime.
+
+    The parser needs it on every call, and programs that load this file by path do not put its folder
+    on sys.path; loading by location also keeps an unrelated installed package of the same name out.
+    """
+    import importlib
+    import importlib.util
+    previous = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        source = ROOT / f"{name}.py"
+        if getattr(sys, "frozen", False) or not source.is_file():
+            return importlib.import_module(name)
+        loaded = sys.modules.get(name)
+        if loaded is not None and Path(getattr(loaded, "__file__", None) or "").resolve() == source.resolve():
+            return loaded
+        spec = importlib.util.spec_from_file_location(name, source)
+        if spec is None or spec.loader is None:
+            raise CliError(f"Cannot load bundled module {source}")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            sys.modules.pop(name, None)
+            raise
+        return module
+    finally:
+        sys.dont_write_bytecode = previous
+
+
+def optional_check_module(name: str) -> Any | None:
+    """Helper modules are optional, as in copy_runtime: agentsmith.py runs alone, only their command needs them."""
+    try:
+        return import_check_module(name)
+    except ImportError:
+        return None
+
+
+# Each module adds its kinds to `agentsmith check` through `register(kinds, *, redact)`, where `kinds` is the
+# subparsers action. A new check module is one more name here and a hiddenimports entry in agentsmith.spec.
+CHECK_MODULES = ("checks",)
+
+
+def register_check_kinds(check: argparse.ArgumentParser) -> None:
+    modules = [module for module in map(optional_check_module, CHECK_MODULES) if module is not None]
+    if not modules:
+        # Keep the command, so running it says what is missing instead of listing no kinds.
+        check.add_argument("arguments", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
+        return
+    kinds = check.add_subparsers(dest="check_kind", required=True, metavar="KIND")
+    redact = lambda text: redact_secret_text(text)[0]  # noqa: E731
+    for module in modules:
+        module.register(kinds, redact=redact)
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    handler = getattr(args, "check_handler", None)
+    if handler is None:
+        raise CliError(f"agentsmith check needs checks.py beside {Path(__file__).name}; "
+                       "install or update AgentSmith from a full release")
+    return handler(args)
 
 
 def verify_timestamp() -> str:
@@ -9909,7 +10029,7 @@ def parser() -> argparse.ArgumentParser:
     )
     root.add_argument("--version", action="version", version=f"agentsmith {VERSION}")
     # Internal commands (hook, secret-scan, graph, wizard, evaluate, compatibility, agents,
-    # validate-integration, audit-config, audit, risk, lens, ci, factory) serve programs and CI: they keep working but stay out of
+    # validate-integration, audit-config, audit, risk, lens, ci, factory, check) serve programs and CI: they keep working but stay out of
     # the root help, so the public surface stays small. docs/12-whats-built-in.md lists them.
     sub = root.add_subparsers(dest="command", metavar="{" + ",".join(PUBLIC_COMMANDS) + "}")
     install = sub.add_parser("install", help="install or update managed rules and adapters")
@@ -9994,6 +10114,10 @@ def parser() -> argparse.ArgumentParser:
     verify_apply.add_argument("--plan", metavar="PLAN", help="reviewed schema-v1 discovery plan to apply")
     verify_apply.add_argument("--target", default=argparse.SUPPRESS)
     verify_apply.add_argument("--dry-run", action="store_true", help="show the verification-config diff without writing")
+    check = sub.add_parser(
+        "check", description="Run one check on data files, for a verify phase. "
+                             "Exit 0 passed, 1 failed, 2 could not run. Each kind has its own --help.")
+    register_check_kinds(check)
     integration = sub.add_parser(
         "validate-integration",
         description="validate a structured integration checkpoint without installing or launching it",
@@ -10256,7 +10380,7 @@ def parser() -> argparse.ArgumentParser:
 def normalize_legacy_argv(argv: list[str]) -> list[str]:
     if not argv:
         return ["install", "--wizard"]
-    commands = {"install", "update", "agents", "doctor", "status", "profiles", "wizard", "compatibility", "verify", "validate-integration", "graph", "demo", "resume", "handoff", "new-feedback", "new-research", "secret-scan", "hook", "memory", "audit-config", "ci", "factory", "risk", "lens", "inbox", "evaluate", "audit"}
+    commands = {"install", "update", "agents", "doctor", "status", "profiles", "wizard", "compatibility", "verify", "validate-integration", "graph", "demo", "resume", "handoff", "new-feedback", "new-research", "secret-scan", "hook", "memory", "audit-config", "ci", "factory", "risk", "lens", "inbox", "evaluate", "audit", "check"}
     if argv[0] in commands or argv[0] in {"-h", "--help", "--version"}:
         return argv
     if "--doctor" in argv:
@@ -10798,6 +10922,8 @@ def run(argv: list[str] | None = None) -> int:
         return cmd_hook(args)
     if args.command == "evaluate":
         return cmd_evaluate(args)
+    if args.command == "check":
+        return cmd_check(args)
     parser().print_help()
     return 0
 

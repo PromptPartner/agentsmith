@@ -39,6 +39,8 @@ Product templates, demos, and the [spec format](specs/README.md) remain public. 
 
 - [Local project memory](project-memory.md) — manual recall and optional startup references.
 
+- [Data checks](data-checks.md) — row counts, sums, control totals, keys, schema and one traced record as verify phases.
+
 - [Configuration audit](27-config-audit.md) — selected local checks, completeness and explicit CI gates.
 
 - [Artifact audit](34-artifact-audit.md) — check a skill, plugin, MCP configuration or pack before you install it.
