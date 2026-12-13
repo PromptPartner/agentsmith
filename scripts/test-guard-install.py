@@ -210,6 +210,19 @@ class InstallFixture(unittest.TestCase):
         argv = command if os.name == "nt" else shlex.split(command)
         return subprocess.run(argv, input=payload, capture_output=True, env=self.env, timeout=60)
 
+    def edit_policy(self, policy: Path) -> None:
+        """The person changes a rule, so the pinned hash no longer matches until a re-pin."""
+        data = json.loads(policy.read_text(encoding="utf-8"))
+        data["rules"]["mcp-write"] = "deny"
+        policy.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+    def guard_paths(self) -> dict[str, Path]:
+        return {"claude": self.home / ".claude" / "settings.json", "codex": self.codex_home / "hooks.json",
+                "freehand": self.freehand_home / "config.json"}
+
+    def present_guards(self, paths: dict[str, Path]) -> list[str]:
+        return [agent for agent, path in paths.items() if path.exists() and self.guard_commands(path, agent)]
+
     def state(self, root: Path) -> dict:
         return json.loads((root / ".agentsmith" / "state.json").read_text(encoding="utf-8"))
 
@@ -275,6 +288,31 @@ class ProjectInstallTests(InstallFixture):
         result = self.ok("install", "--target", str(self.project), "--without-guard")
         self.assertEqual(codex.read_bytes(), before)
         self.assertNotIn("changed after", result.stderr)
+
+    def test_a_re_pin_for_one_agent_reaches_every_hook_on_that_policy(self):
+        """A hook still pinned to the old hash blocks every call, so a re-pin must reach all of them."""
+        self.project_install("--with-guard")
+        policy = self.project / ".agentsmith" / "guard-policy.json"
+        self.edit_policy(policy)
+        self.ok("install", "--target", str(self.project), "--agent", "claude", "--with-guard")
+        codex = self.guard_commands(self.project / ".codex" / "hooks.json", "codex")
+        self.assertEqual(len(codex), 1)
+        self.assertEqual(guard_install.parse_command(codex[0])["sha256"], sha256(policy.read_bytes()))
+        self.assertEqual(self.run_hook(codex[0], claude_payload("git status", self.project)).returncode, 0)
+
+    def test_without_guard_for_one_agent_keeps_the_guard_recorded_while_another_remains(self):
+        self.project_install("--with-guard")
+        self.ok("install", "--target", str(self.project), "--agent", "claude", "--without-guard")
+        self.assertEqual(len(self.guard_commands(self.project / ".codex" / "hooks.json", "codex")), 1)
+        self.assertTrue((self.project / ".agentsmith" / "guard-policy.json").is_file())
+        self.assertTrue(self.state(self.project)["installation"]["capabilities"]["guard"])
+
+    def test_uninstall_without_agent_removes_every_project_guard(self):
+        self.project_install("--with-guard")
+        self.ok("install", "--uninstall", "--target", str(self.project))
+        self.assertFalse((self.project / ".codex" / "hooks.json").exists(), "the Codex guard was left behind")
+        self.assertFalse((self.project / ".agentsmith" / "guard-policy.json").exists())
+        self.assertFalse(self.state(self.project)["installation"]["capabilities"]["guard"])
 
     def test_uninstall_removes_settings_files_the_guard_created(self):
         self.project_install("--with-guard")
@@ -475,6 +513,44 @@ class GlobalInstallTests(InstallFixture):
         self.assertEqual({path: path.read_bytes() for path in before}, before)
         self.assertFalse((self.codex_home / "hooks.json").exists())
         self.assertFalse(policy.exists())
+
+    def test_global_without_guard_and_no_agent_removes_every_client_and_keeps_the_record(self):
+        """The command the guard's own message and the README give must take out every user-wide guard,
+        without a native install as a side effect."""
+        self.ok("install", "--global", "--agent", "claude,codex,freehand", "--assemble-only", "--with-guard")
+        agents = self.state(self.home)["installation"]["agents"]
+        result = self.ok("install", "--global", "--without-guard")
+        self.assertEqual(self.present_guards(self.guard_paths()), [])
+        self.assertFalse((self.home / ".agentsmith" / "guard-policy.json").exists())
+        installation = self.state(self.home)["installation"]
+        self.assertEqual(installation["agents"], agents, "a guard-only change rewrote the record's agents")
+        self.assertFalse(installation["capabilities"]["guard"])
+        self.assertNotIn("installed for", result.stdout, "a guard-only change ran a full install")
+        self.assertEqual(list((self.home / ".claude").glob("agentsmith-statusline*")), [],
+                         "a guard-only change installed the native statusline")
+        removed = self.ok("install", "--global", "--agent", "freehand", "--uninstall")
+        self.assertNotIn("does not list freehand", removed.stderr)
+
+    def test_global_re_pin_without_agent_repairs_the_freehand_guard_only(self):
+        """The fail-closed message names `install --with-guard` with --global; it must repair FreeHand."""
+        self.ok("install", "--global", "--agent", "freehand", "--assemble-only", "--with-guard")
+        policy = self.home / ".agentsmith" / "guard-policy.json"
+        self.edit_policy(policy)
+        command = self.guard_commands(self.guard_paths()["freehand"], "freehand")[0]
+        payload = json.dumps({"event": "pre_bash", "session": "s", "cwd": str(self.base),
+                              "command": "git status"}).encode("utf-8")
+        self.assertEqual(self.run_hook(command, payload).returncode, 2)
+        self.ok("install", "--with-guard", "--global")
+        command = self.guard_commands(self.guard_paths()["freehand"], "freehand")[0]
+        self.assertEqual(self.run_hook(command, payload).returncode, 0, "the re-pin did not reach FreeHand")
+        self.assertEqual(self.present_guards(self.guard_paths()), ["freehand"], "the re-pin added a Claude guard")
+        self.assertEqual(self.state(self.home)["installation"]["agents"], ["freehand"])
+
+    def test_global_uninstall_without_agent_removes_every_client_guard(self):
+        self.ok("install", "--global", "--agent", "claude,codex,freehand", "--assemble-only", "--with-guard")
+        self.ok("install", "--global", "--uninstall")
+        self.assertEqual(self.present_guards(self.guard_paths()), [])
+        self.assertFalse((self.home / ".agentsmith" / "guard-policy.json").exists())
 
     def test_a_project_uninstall_leaves_the_global_guard(self):
         self.ok("install", "--global", "--agent", "claude", "--assemble-only", "--with-guard")

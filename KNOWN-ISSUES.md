@@ -3,6 +3,19 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-13 — Found in a review of the guard installer, and reproduced in a temporary home: the
+  commands that the guard's fail-closed message and `hooks/README.md` give for a user-wide guard
+  acted on Claude only. A `--global` run with no `--profile` took the full install path, where a
+  missing `--agent` means `claude`. After a guard install for Claude, Codex and FreeHand,
+  `install --global --without-guard` left the Codex and FreeHand guards and the policy in place,
+  recorded the guard as off, ran a native Claude install and cut the record's agents down to
+  `claude`, after which `--uninstall --global --agent freehand` refused to touch FreeHand. With a
+  FreeHand-only guard and an edited policy, `install --with-guard --global` added a Claude guard and
+  left every FreeHand shell call blocked on the old hash. `--uninstall` without `--agent` also left
+  the Codex and FreeHand guards. Fixed: a global guard-only change takes the same path as a project
+  one (recorded agents, record unchanged, no native install); a re-pin rewrites every guard hook that
+  uses the policy; without `--agent`, `--without-guard` and uninstall remove the guard from every
+  client in the scope; the guard stays recorded while one of its hooks remains.
 - [ ] 2026-12-13 — Found while fixing the guard's interpreter check, and reproduced with a
   `python3.14t` link to Python: `managed_hook_name` in `agentsmith.py` still knows AgentSmith's own
   hooks (memory-startup, handoff and the DESIGN.md reminder) by an interpreter name that matches

@@ -4580,9 +4580,12 @@ def copy_guard_runtime(root: Path, *, dry_run: bool) -> None:
         contained_copy(source, root / ".agentsmith" / name)
 
 
-def install_guard(target: Path, agents: list[str], args: argparse.Namespace) -> None:
+def install_guard(target: Path, agents: list[str], args: argparse.Namespace) -> bool | None:
     """--with-guard writes or pins the policy and registers the hooks; --without-guard removes them.
-    With neither, a selected guard keeps its policy and hooks and only gets the current runtime."""
+    With neither, a selected guard keeps its policy and hooks and only gets the current runtime.
+
+    Without --agent, --without-guard (and uninstall) take the guard out of every client of the scope.
+    Returns whether a guard hook is in place afterwards, or None when nothing was asked."""
     root = home_dir() if args.global_mode else target
     state = load_state(root)
     prior = state.get("installation", {})
@@ -4597,61 +4600,86 @@ def install_guard(target: Path, agents: list[str], args: argparse.Namespace) -> 
         if args.with_guard or selected or state.get(STATE_GUARD_FILES):
             raise CliError("This copy of AgentSmith has no guard_install.py, so it cannot change the guard. "
                            "Run the command from a complete release.") from exc
-        return  # an uninstall where no guard was ever installed: nothing to remove
+        return None  # an uninstall where no guard was ever installed: nothing to remove
+    scope_configs = guard_config_paths(target, guard_install.AGENTS, args.global_mode, strict=False)
     try:
         if args.without_guard:
-            guard_install.remove(
-                guard_host(), root=root, configs=guard_config_paths(target, agents, args.global_mode),
-                scope_configs=guard_config_paths(target, guard_install.AGENTS, args.global_mode, strict=False),
-                dry_run=args.dry_run,
+            named = bool(getattr(args, "agent", None) or getattr(args, "platform", None))
+            return guard_install.remove(
+                guard_host(), root=root,
+                configs=guard_config_paths(target, agents, args.global_mode) if named else scope_configs,
+                scope_configs=scope_configs, dry_run=args.dry_run,
             )
-            return
         if "freehand" in agents and not args.global_mode:
             warn("FreeHand reads hooks only from its user configuration ($FREEHAND_HOME/config.json), so a project "
                  "install cannot guard it. Run install --global --agent freehand --with-guard for that.")
         configs = guard_config_paths(target, agents, args.global_mode)
         if not configs:
             warn("--with-guard wrote nothing: none of the selected agents runs the guard (claude, codex, freehand)")
-            return
+            return None
         copy_guard_runtime(root, dry_run=args.dry_run)
         if not args.dry_run:
             contained_mkdir(root / ".agentsmith" / "logs")  # the guard appends its decision log here
         guard_install.install(
             guard_host(), root=root, scope="global" if args.global_mode else "project",
             target=None if args.global_mode else target, configs=configs, python=guard_python(),
-            quote=native_command, dry_run=args.dry_run,
+            quote=native_command, dry_run=args.dry_run, scope_configs=scope_configs,
         )
+        return True
     except guard_install.GuardInstallError as exc:
         raise CliError(str(exc)) from exc
 
 
+def guard_only_change(args: argparse.Namespace) -> bool:
+    """Whether `install --with-guard` or `--without-guard` without --profile changes only the guard.
+
+    A project always does. A global run does when it asks for nothing else and either removes the
+    guard or finds a global installation; the first `--global --with-guard` still installs the rules."""
+    if not args.global_mode:
+        return True
+    others = [name for name in CAPABILITY_EFFECTS if name != "guard" and getattr(args, "with_" + name, False)]
+    others += [name for name in ("memory_startup", "handoff_hooks", "ui_design_hook")
+               if getattr(args, "without_" + name, False)]
+    if others:
+        return False
+    installation = load_state(home_dir()).get("installation")
+    return bool(args.without_guard) or (isinstance(installation, dict) and installation.get("scope") == "global")
+
+
 def change_guard_only(args: argparse.Namespace, target: Path) -> int:
     """`install --with-guard` or `--without-guard` with no profile: change only the guard of the
-    project already installed at target, for its recorded agents unless --agent names others."""
-    installation = load_state(target).get("installation")
-    if not isinstance(installation, dict) or installation.get("scope") != "project":
-        raise CliError(f"No AgentSmith project installation at {target}. Add --profile to install one, or --global "
-                       "for the user-wide guard.")
-    recorded = [agent_id for agent_id in installation.get("agents", []) if agent_id in AGENT_IDS]
+    installation in this scope (the project at target, or the user's with --global), for its recorded
+    agents unless --agent names others. The record keeps its agents, and nothing else is installed."""
+    scope = "global" if args.global_mode else "project"
+    root = home_dir() if args.global_mode else target
+    installation = load_state(root).get("installation")
+    if not isinstance(installation, dict) or installation.get("scope") != scope:
+        if not (args.global_mode and args.without_guard):
+            raise CliError(f"No AgentSmith project installation at {target}. Add --profile to install one, or "
+                           "--global for the user-wide guard.")
+        installation = None  # no record to update, but any user-wide guard hook still comes out
+    recorded = [agent_id for agent_id in (installation or {}).get("agents", []) if agent_id in AGENT_IDS]
     agents = resolve_agents(args.agent, args.platform) if (args.agent or args.platform) else recorded
-    capabilities = dict(installation.get("capabilities", {}))
-    capabilities["guard"] = bool(args.with_guard)
     if args.with_guard:
         show_capability_effects({"guard": True})
-    with contained_writes([target]):
-        install_guard(target, agents, args)
-        if args.dry_run:
+    roots = [path for path in global_roots().values() if path.is_absolute()] if args.global_mode else [target]
+    with contained_writes(roots):
+        in_place = install_guard(target, agents, args)
+        if args.dry_run or installation is None:
+            ok("guard " + ("installed" if args.with_guard else "removed") + f" for {root}")
             return 0
+        capabilities = dict(installation.get("capabilities", {}))
+        capabilities["guard"] = bool(in_place)
         installation["capabilities"] = capabilities
         installation["effects"] = capability_effects(capabilities)
         recorded_files = {item.get("path"): item for item in installation.get("runtime_files", []) if isinstance(item, dict)}
         for relative in GUARD_RUNTIME_FILES:
-            path = target / relative
+            path = root / relative
             if path.is_file() and not path.is_symlink():
                 recorded_files[relative] = {"path": relative, "sha256": file_sha256(path)}
         installation["runtime_files"] = [recorded_files[key] for key in sorted(recorded_files)]
-        record_state(target, "installation", installation, dry_run=False)
-    ok("guard " + ("installed" if args.with_guard else "removed") + f" for {target}")
+        record_state(root, "installation", installation, dry_run=False)
+    ok("guard " + ("installed" if args.with_guard else "removed") + f" for {root}")
     return 0
 
 
@@ -4806,6 +4834,7 @@ def remove_owned_skills(
 
 def uninstall(args: argparse.Namespace, agents: list[str], target: Path) -> int:
     ownership = load_state(home_dir() if args.global_mode else target)
+    guard_agents = list(agents)  # the guard's entries are AgentSmith's wherever the record points
     if args.global_mode:
         # PI_CODING_AGENT_DIR and FREEHAND_HOME can point anywhere, so their files are removed only
         # when the global record says AgentSmith installed that agent. Claude, Codex and OpenCode keep
@@ -4822,7 +4851,7 @@ def uninstall(args: argparse.Namespace, agents: list[str], target: Path) -> int:
         global_instruction_destinations(agents)  # refuse before anything is removed
     # The guard comes out first: its files still hold the bytes it recorded, so they go back exactly.
     without_guard = argparse.Namespace(**{**vars(args), "without_guard": True, "with_guard": False})
-    install_guard(target, agents, without_guard)
+    guard_in_place = bool(install_guard(target, guard_agents, without_guard))
     remove_default_statuslines(agents, target, args.global_mode, dry_run=args.dry_run)
     canonical, generated = instruction_paths(target, agents, args.global_mode)
     for path in [*canonical, *generated]:
@@ -4904,6 +4933,8 @@ def uninstall(args: argparse.Namespace, agents: list[str], target: Path) -> int:
     prior = load_state(manifest_root).get("installation", {})
     for name in ("memory_startup", "guard"):
         if isinstance(prior, dict) and name in prior.get("capabilities", {}):
+            if name == "guard" and guard_in_place:
+                continue  # --agent named some clients; the others keep their guard
             prior["capabilities"][name] = False
             prior.get("effects", {}).pop(name, None)
             record_state(manifest_root, "installation", prior, dry_run=args.dry_run)
@@ -5029,7 +5060,7 @@ def cmd_install(args: argparse.Namespace) -> int:
         roots = [root for root in global_roots().values() if root.is_absolute()]
         with contained_writes([*roots, *([] if args.global_mode else [target])]):
             return uninstall(args, agents, target)
-    if not profiles and not args.global_mode and (args.with_guard or args.without_guard):
+    if not profiles and (args.with_guard or args.without_guard) and guard_only_change(args):
         return change_guard_only(args, target)
     if not profiles and not args.global_mode:
         raise CliError("Pick a profile with --profile <name[,name]> or use --global")
@@ -10110,7 +10141,8 @@ def add_common_install_flags(parser: argparse.ArgumentParser) -> None:
              "a tripwire, not a sandbox). Without --profile it changes only the guard of an existing install",
     )
     guard_selection.add_argument("--without-guard", action="store_true",
-                                 help="remove the guard's hooks and its unchanged policy")
+                                 help="remove the guard's hooks (from every client unless --agent names some) "
+                                      "and its unchanged policy")
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--uninstall", action="store_true")

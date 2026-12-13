@@ -196,6 +196,11 @@ Know these limits before you rely on it:
   `guard-codex-fail-open`.
 - FreeHand reads hooks only from its user configuration, so a project install cannot guard it.
 
+Without `--profile`, `--with-guard` and `--without-guard` change only the guard of the installation in
+that scope, for the clients it records, and install nothing else. The first `install --global
+--with-guard` also writes the user-wide rules. A re-pin reaches every guard hook that uses the policy.
+Without `--agent`, `--without-guard` and uninstall take the guard out of every client in that scope.
+
 `install --without-guard` and uninstall remove only what the guard wrote. A settings file that has not
 changed since the install goes back to its exact earlier bytes, and a file the guard created is
 deleted. If you changed the file in between, only the guard's entry is removed and your change stays.

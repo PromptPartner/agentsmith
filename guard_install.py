@@ -334,13 +334,41 @@ def _records(host: Host, root: Path) -> dict[str, Any]:
     return dict(records) if isinstance(records, dict) else {}
 
 
+def _same_file(first: str, second: Path) -> bool:
+    return bool(first) and os.path.normcase(os.path.realpath(first)) == os.path.normcase(os.path.realpath(second))
+
+
+def _pinned_elsewhere(host: Host, policy: Path, configs: list[tuple[str, Path]],
+                      scope_configs: Iterable[tuple[str, Path]]) -> list[tuple[str, Path]]:
+    """Files of this scope outside `configs` whose guard hook runs this policy. A re-pin must reach them
+    too: a hook left on the old hash blocks every call of its client."""
+    chosen = {(agent, str(path)) for agent, path in configs}
+    found = []
+    for agent, path in scope_configs:
+        if (agent, str(path)) in chosen:
+            continue
+        try:
+            handlers = guard_handlers(agent, _read_config(path)[1])
+        except (GuardInstallError, ValueError) as exc:
+            host.warn(f"could not check {path} for a guard hook to re-pin: {exc}")
+            continue
+        if any(_same_file((parse_command(handler.get("command")) or {}).get("policy", ""), policy)
+               for _, handler in handlers):
+            found.append((agent, path))
+            chosen.add((agent, str(path)))
+    return found
+
+
 def install(host: Host, *, root: Path, scope: str, target: Path | None, configs: Iterable[tuple[str, Path]],
-            python: str, quote: Callable[..., str], dry_run: bool) -> None:
-    """Write or keep the policy, then register one guard hook per (agent, configuration file)."""
+            python: str, quote: Callable[..., str], dry_run: bool,
+            scope_configs: Iterable[tuple[str, Path]] = ()) -> None:
+    """Write or keep the policy, then register one guard hook per (agent, configuration file). Any other
+    file in scope_configs whose guard hook runs this policy gets the new pin as well."""
     configs = list(configs)
     policy = policy_path(root)
     records = _records(host, root)
     recorded = dict(records)
+    configs += _pinned_elsewhere(host, policy, configs, scope_configs)
     for agent, path in configs:  # read every file first: a bad one stops the install before any write
         try:
             _entries(agent, _read_config(path)[1])
@@ -409,11 +437,11 @@ def _backup_bytes(path: Path, record: Any) -> bytes | None:
 
 
 def remove(host: Host, *, root: Path, configs: Iterable[tuple[str, Path]], scope_configs: Iterable[tuple[str, Path]],
-           dry_run: bool) -> None:
+           dry_run: bool) -> bool:
     """Take the guard hook out of each configuration file, then the policy once no hook uses it.
 
     scope_configs are every file this scope's guard may use; the policy stays while one still has a
-    guard hook (an uninstall of one agent leaves the others guarded)."""
+    guard hook (an uninstall of one agent leaves the others guarded). Returns whether one does."""
     records = _records(host, root)
     recorded = dict(records)
     for agent, path in configs:
@@ -470,6 +498,7 @@ def remove(host: Host, *, root: Path, configs: Iterable[tuple[str, Path]], scope
         host.say(f"DRY RUN — would remove the guard policy {policy} if it is unchanged")
     if not dry_run and records != recorded:
         host.record_state(root, STATE_KEY, records)
+    return bool(still_used)
 
 
 # --- doctor -----------------------------------------------------------------------------------------
