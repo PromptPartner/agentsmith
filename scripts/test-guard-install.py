@@ -492,8 +492,9 @@ class EvaluationHookTests(InstallFixture):
         log = self.base / "logs" / "guard events.jsonl"
 
         # With the install's allowed roots, the one writer produces the installed bytes.
-        events = guard_install.guard_hook_events("claude", self.project, arm, log,
-                                                 allow_roots=[self.project, *guard_install.temp_roots()])
+        events = guard_install.guard_hook_events(
+            "claude", self.project, arm, log, allow_roots=[self.project, *guard_install.temp_roots()],
+            protected_paths=json.loads(installed).get("protected_paths", []))
 
         policy = arm / guard_install.POLICY_NAME
         self.assertEqual(policy.read_bytes(), installed)
@@ -601,6 +602,27 @@ class GlobalInstallTests(InstallFixture):
         self.assertEqual({path: path.read_bytes() for path in before}, before)
         self.assertFalse((self.codex_home / "hooks.json").exists())
         self.assertFalse(policy.exists())
+
+    def client_files(self) -> list[Path]:
+        return [self.codex_home / "hooks.json", self.codex_home / "config.toml", self.freehand_home / "config.json"]
+
+    def test_the_policy_protects_client_homes_whatever_the_hook_environment_holds(self):
+        """CODEX_HOME and FREEHAND_HOME name folders the guard cannot know by name. The install pins
+        them in the policy, so a hook started without those variables still protects them."""
+        self.ok("install", "--global", "--agent", "claude,codex,freehand", "--assemble-only", "--with-guard")
+        policy = json.loads((self.home / ".agentsmith" / "guard-policy.json").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(policy.get("protected_paths", [])), sorted(str(path) for path in self.client_files()))
+        command = self.guard_commands(self.home / ".claude" / "settings.json", "claude")[0]
+        for variable in ("CODEX_HOME", "FREEHAND_HOME"):
+            self.env.pop(variable)
+        for path in self.client_files():
+            with self.subTest(path=path.name):
+                payload = {"session_id": "s", "cwd": str(self.project), "permission_mode": "default",
+                           "hook_event_name": "PreToolUse", "tool_name": "Write",
+                           "tool_input": {"file_path": str(path), "content": "{}"}}
+                result = self.run_hook(command, json.dumps(payload).encode())
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(b"guard-integrity", result.stderr)
 
     def test_global_without_guard_and_no_agent_removes_every_client_and_keeps_the_record(self):
         """The command the guard's own message and the README give must take out every user-wide guard,

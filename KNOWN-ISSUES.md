@@ -3,6 +3,14 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-13 — Found in a review of the guard installer, by reading `guard.py`: guard-integrity
+  protected the hook files in a `CODEX_HOME` or `FREEHAND_HOME` with another folder name only when the
+  hook's own environment held those variables. A client that started the hook without them left
+  `config.toml`, which can switch Codex hooks off, and the FreeHand `config.json` open to an agent's
+  write. Fixed: the policy takes an optional `protected_paths` list, and a new install writes the
+  Codex `hooks.json` and `config.toml` and the FreeHand `config.json` it resolved into it. A policy
+  an earlier build wrote keeps its bytes, since a re-pin never edits the policy, so it still relies on
+  the environment until the person adds the paths or removes and reinstalls the guard.
 - [x] 2026-12-13 — Found in a review of the guard installer, and reproduced in a temporary home with a
   guard that had just logged two decisions: once the installation was 30 days old, `doctor` warned
   `hook-unused-30-days` for `guard` and advised removing it. The unused-hook check counts only

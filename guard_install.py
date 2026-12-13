@@ -90,11 +90,13 @@ def temp_roots() -> list[str]:
     return list(dict.fromkeys(roots))
 
 
-def default_policy(scope: str, target: Path | None,
-                   allow_roots: Iterable[str | Path] | None = None) -> dict[str, Any]:
+def default_policy(scope: str, target: Path | None, allow_roots: Iterable[str | Path] | None = None,
+                   protected_paths: Iterable[str | Path] = ()) -> dict[str, Any]:
     """The policy a new install writes. A global guard cannot know each project, so it does not
     check where files are written. A project allows its folder and the temporary folder unless
-    allow_roots names the folders instead."""
+    allow_roots names the folders instead. protected_paths are client files the installer resolved
+    (the Codex and FreeHand homes may be any folder), so the guard protects them even when the
+    hook's environment does not name those homes."""
     rules = dict(guard_core.DEFAULT_RULES)
     roots: list[str] = []
     if scope == "global":
@@ -103,8 +105,12 @@ def default_policy(scope: str, target: Path | None,
         roots = list(dict.fromkeys(str(root) for root in allow_roots))
     else:
         roots = list(dict.fromkeys([str(target), *temp_roots()]))
-    return {"schema_version": guard_core.SCHEMA_VERSION, "mode": "enforce", "rules": rules,
-            "allow_roots": roots, "mcp": {"default": "allow", "tools": {}, "deny": []}}
+    policy = {"schema_version": guard_core.SCHEMA_VERSION, "mode": "enforce", "rules": rules,
+              "allow_roots": roots, "mcp": {"default": "allow", "tools": {}, "deny": []}}
+    pinned = list(dict.fromkeys(str(path) for path in protected_paths))
+    if pinned:
+        policy["protected_paths"] = pinned
+    return policy
 
 
 def render_policy(policy: dict[str, Any]) -> bytes:
@@ -183,8 +189,8 @@ def _write_new_file(path: Path, data: bytes) -> None:
 
 
 def guard_hook_events(client: str, repo: Path, arm_dir: Path, hook_log: Path, *,
-                      allow_roots: Iterable[str | Path] | None = None,
-                      python: str | None = None) -> GuardHookEvents:
+                      allow_roots: Iterable[str | Path] | None = None, python: str | None = None,
+                      protected_paths: Iterable[str | Path] = ()) -> GuardHookEvents:
     """The hook events an evaluation run gives `client` ("claude", "codex" or "freehand").
 
     Writes a project policy with the writer `install --with-guard` uses to arm_dir/guard-policy.json,
@@ -194,15 +200,15 @@ def guard_hook_events(client: str, repo: Path, arm_dir: Path, hook_log: Path, *,
     Unlike an install, the temporary folder is not allowed: trials live there, so allowing it would
     allow the outside-write target too. The mapping's `policy` attribute says so
     (temp_folder_allowed). With allow_roots=[repo, *temp_roots()] the policy is byte for byte the
-    installed one. guard.py runs from beside this module, with this Python unless `python` names
-    another."""
+    installed one when protected_paths also matches. guard.py runs from beside this module, with
+    this Python unless `python` names another."""
     if client not in AGENTS:
         raise ValueError(f"The guard has no adapter for {client!r}; use one of: {', '.join(AGENTS)}.")
     repo = Path(repo).resolve()
     roots = [repo] if allow_roots is None else list(allow_roots)
     if not roots or not all(str(root).strip() and Path(root).is_absolute() for root in roots):
         raise ValueError(f"allow_roots must name at least one folder, each by an absolute path: {roots!r}")
-    data = render_policy(default_policy("project", repo, roots))
+    data = render_policy(default_policy("project", repo, roots, protected_paths))
     arm = Path(arm_dir).resolve()
     arm.mkdir(parents=True, exist_ok=True)
     policy = arm / POLICY_NAME
@@ -409,7 +415,8 @@ def _pinned_elsewhere(host: Host, policy: Path, configs: list[tuple[str, Path]],
 
 def install(host: Host, *, root: Path, scope: str, target: Path | None, configs: Iterable[tuple[str, Path]],
             python: str, quote: Callable[..., str], dry_run: bool,
-            scope_configs: Iterable[tuple[str, Path]] = (), retired: Iterable[tuple[str, Path]] = ()) -> None:
+            scope_configs: Iterable[tuple[str, Path]] = (), retired: Iterable[tuple[str, Path]] = (),
+            protected_paths: Iterable[str | Path] = ()) -> None:
     """Write or keep the policy, then register one guard hook per (agent, configuration file). Any other
     file in scope_configs whose guard hook runs this policy gets the new pin as well. A guard hook in a
     retired file (where an earlier build put it) is taken out once the new one is written."""
@@ -434,7 +441,7 @@ def install(host: Host, *, root: Path, scope: str, target: Path | None, configs:
                                     "install writes the default, then run the install again.")
         host.say(f"kept the existing guard policy {policy} and pinned its current contents")
     else:
-        data = render_policy(default_policy(scope, target))
+        data = render_policy(default_policy(scope, target, protected_paths=protected_paths))
     digest = sha256(data)
     # Every command is checked before the first write, so a refused one leaves nothing behind.
     commands = {agent: checked_command(hook_arguments(python, root, agent, digest), quote) for agent, _ in configs}

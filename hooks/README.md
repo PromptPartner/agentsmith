@@ -173,6 +173,10 @@ The rules live in `.agentsmith/guard-policy.json` (`~/.agentsmith/` for `--globa
 | `mcp-write` | ask | MCP tools the policy marks as write tools (Claude asks the person, Codex blocks); tools marked destructive are blocked |
 | `guard-integrity` | always on | changes to the policy, the hook files and the guard, and agent calls of `--with-guard`, `--without-guard`, uninstall, `update apply` and `update rollback` |
 
+The hook files include the Codex and FreeHand files in `CODEX_HOME` and `FREEHAND_HOME`. The install
+writes the ones it found into the policy's `protected_paths` list, so they stay protected when a
+client starts the hook without those variables. Add your own files to that list if you want.
+
 How the guard is wired:
 
 | Client | Where | Shape |

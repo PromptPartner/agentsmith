@@ -363,6 +363,22 @@ class ClientHomeTests(GuardFixture):
                 self.assertEqual(allowed.returncode, 0, allowed.stderr)
 
 
+    def test_client_files_named_in_the_policy_stay_protected_without_the_environment(self):
+        """The installer pins the client homes it resolved, so a hook started without CODEX_HOME or
+        FREEHAND_HOME still protects them."""
+        home = self.root / "client-home"
+        home.mkdir()
+        files = [home / "hooks.json", home / "config.toml", home / "config.json"]
+        sha = self.write_policy({"protected_paths": [str(path) for path in files]})
+        for path in files:
+            with self.subTest(path=path.name):
+                payload = {**self.claude_payload(), "tool_name": "Write",
+                           "tool_input": {"file_path": str(path), "content": "{}"}}
+                result = self.run_guard("claude", payload, sha)
+                self.assert_denied(result)
+                self.assertIn(b"guard-integrity", result.stderr)
+
+
 class PolicySchemaTests(GuardFixture):
     def test_the_base_policy_compiles_and_normalises(self):
         policy = self.compiled()
@@ -389,6 +405,9 @@ class PolicySchemaTests(GuardFixture):
             {"schema_version": 1, "rules": {"outside-write": "off"}, "mcp": {"tools": {"no-slash": "read"}}},
             {"schema_version": 1, "rules": {"outside-write": "off"}, "mcp": {"deny": "github/*"}},
             {"schema_version": 1, "rules": {"outside-write": "off"}, "mcp": {"other": 1}},
+            {"schema_version": 1, "rules": {"outside-write": "off"}, "protected_paths": "/one/file"},
+            {"schema_version": 1, "rules": {"outside-write": "off"}, "protected_paths": ["relative/file"]},
+            {"schema_version": 1, "rules": {"outside-write": "off"}, "protected_paths": [""]},
         ]
         for raw in bad:
             with self.subTest(raw=raw), self.assertRaises(guard_core.PolicyError):

@@ -26,13 +26,16 @@ Policy, JSON, schema_version 1 (unknown keys or values are refused, omitted ones
         "default": "allow",             # unlisted MCP tools: allow, ask or deny
         "tools": {"github/create_issue": "write", "github/get_*": "read"},  # "server/tool" globs
         "deny": ["*/delete_*"]
-      }
+      },
+      "protected_paths": ["/abs/codex-home/hooks.json"]  # optional; absolute or ~; more files
+                                                        # guard-integrity protects
     }
 
 guard-integrity is always on and cannot be switched off or softened, in observe mode too. It denies
 writes to the policy file; to the hook configuration: .claude/settings*.json, the Codex hooks.json,
 config.toml and requirements.toml (in .codex or /etc/codex), and .freehand/config.json (guard.py adds
-the files under a CODEX_HOME or FREEHAND_HOME with another folder name by path); and to the
+the files under a CODEX_HOME or FREEHAND_HOME with another folder name by path, and the installer
+lists the ones it resolved in protected_paths); to any other file in protected_paths; and to the
 guard, state and runtime files in .agentsmith/ (the folder itself, its top-level files, config/,
 update-backups/, update-receipts/, anything named guard*, and any other folder not left open).
 profiles/, logs/, evaluations/ and templates/ stay writable, because people author profiles there.
@@ -78,7 +81,7 @@ GUARD_RECOVERY = ("To change the guard, the person runs `agentsmith install --wi
 
 _SEVERITY = {"allow": 0, "ask": 1, "deny": 2}
 _PRIORITY = (INTEGRITY, *RULE_SETS)  # breaks ties between equally severe hits
-_POLICY_KEYS = {"schema_version", "mode", "rules", "allow_roots", "mcp"}
+_POLICY_KEYS = {"schema_version", "mode", "rules", "allow_roots", "mcp", "protected_paths"}
 _MCP_KEYS = {"default", "tools", "deny"}
 _MCP_NAME = re.compile(r"[^/\s]+/[^/\s]+")
 
@@ -107,7 +110,7 @@ def compile_policy(raw: Any, *, protected_paths: Iterable[str] = ()) -> dict[str
     """Validate a policy strictly and return its normalised form.
 
     protected_paths are extra files guard-integrity protects, such as the policy file and the event
-    log; the adapter knows them, the policy does not."""
+    log, which the adapter knows; the policy may list more under the same key."""
     if not isinstance(raw, dict):
         raise PolicyError("the policy must be a JSON object")
     unknown = sorted(map(str, set(raw) - _POLICY_KEYS))
@@ -145,7 +148,13 @@ def compile_policy(raw: Any, *, protected_paths: Iterable[str] = ()) -> dict[str
         roots.append(os.path.realpath(expanded))
     if rules["outside-write"] != "off" and not roots:
         raise PolicyError("outside-write needs at least one allow_roots entry, or set it to off")
-    protected = sorted({os.path.realpath(os.path.expanduser(path)) for path in protected_paths if path})
+    listed = raw.get("protected_paths", [])
+    if not isinstance(listed, list) or not all(isinstance(path, str) and path.strip() for path in listed):
+        raise PolicyError("protected_paths must be a list of paths")
+    for path in listed:
+        if not os.path.isabs(os.path.expanduser(path)):
+            raise PolicyError(f"protected_paths entries must be absolute or start with ~: {path!r}")
+    protected = sorted({os.path.realpath(os.path.expanduser(path)) for path in (*protected_paths, *listed) if path})
     return {"schema_version": SCHEMA_VERSION, "mode": mode, "rules": rules, "allow_roots": roots,
             "mcp": _compile_mcp(raw.get("mcp", {})), "protected_paths": protected}
 

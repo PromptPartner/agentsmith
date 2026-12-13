@@ -4549,6 +4549,15 @@ def guard_config_paths(
     return paths
 
 
+def guard_client_files() -> list[Path]:
+    """The Codex and FreeHand files that hold or switch off hooks, resolved now. The guard reads the
+    homes from its own environment too, but a hook may start without them."""
+    files = [codex_home() / "hooks.json", codex_home() / "config.toml"]
+    if freehand_home().is_absolute():  # a relative FREEHAND_HOME has no fixed place to protect
+        files.append(freehand_home() / "config.json")
+    return [path.resolve() if path.is_absolute() else path for path in files if path.is_absolute()]
+
+
 def warn_if_git_shares(target: Path, path: Path) -> None:
     """Name a project hook file that holds paths for this machine when Git would commit it."""
     if not shutil.which("git"):
@@ -4648,6 +4657,7 @@ def install_guard(target: Path, agents: list[str], args: argparse.Namespace) -> 
             guard_host(), root=root, scope="global" if args.global_mode else "project",
             target=None if args.global_mode else target, configs=configs, python=guard_python(),
             quote=native_command, dry_run=args.dry_run, scope_configs=scope_configs, retired=retired,
+            protected_paths=guard_client_files(),
         )
         if not args.global_mode and not args.dry_run:
             for _, path in configs:
