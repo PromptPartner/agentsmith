@@ -1,0 +1,8 @@
+version = "1.0"
+
+[metadata]
+title = "plain international English explains Git to a newer developer"
+
+[agentsmith]
+id = "plain-international-english"
+delegate = "builtin:plain-international-english"

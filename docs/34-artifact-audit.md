@@ -1,0 +1,112 @@
+# Artifact audit
+
+`agentsmith audit` checks a skill, a plugin, an MCP configuration or a pack before you
+install it. It reads files only. It runs nothing, fetches nothing and changes nothing.
+
+```sh
+agentsmith audit skill path/to/my-skill
+agentsmith audit plugin path/to/my-plugin
+agentsmith audit mcp path/to/.mcp.json
+agentsmith audit pack path/to/my-pack --json
+```
+
+Exit status 0 means no gating finding. Advisory findings can still be listed. Status 1
+means at least one gating finding. Status 2 means a usage error, or that some file
+could not be read. An audit that could not read everything never reports a pass.
+
+`audit-config` is a different command. It checks the configuration of a project you
+already use. `audit` checks something you are about to add.
+
+## What it accepts
+
+| Kind | PATH |
+| --- | --- |
+| `skill` | A folder with `SKILL.md`, or the `SKILL.md` file. |
+| `plugin` | A Claude plugin (`.claude-plugin/plugin.json`, or the default folders without a manifest) or an Agent Plugins 1.0.0 plugin (`plugin.json` at the root). Every skill, hook file and MCP configuration inside is audited too. |
+| `mcp` | A `.mcp.json`, `mcp.json` or Codex `config.toml` file, or a folder that holds `.mcp.json` or `mcp.json`. |
+| `pack` | A folder with `agentsmith-pack.toml`. Every skill, plugin and MCP configuration inside is audited too. |
+
+## Gating checks
+
+A gating finding fails the audit.
+
+| Check | Meaning |
+| --- | --- |
+| `skill-frontmatter` | `SKILL.md` does not start with a `---` block that the audit can read as strict YAML. Anchors, tags, flow collections, duplicate keys, tabs and `: ` inside a plain value are refused. |
+| `skill-key-unportable` | A frontmatter key other than `name`, `description`, `license`, `compatibility`, `metadata` and `allowed-tools`. Claude Code accepts more keys, but claude.ai uploads and the Skills API reject the skill. |
+| `skill-name` | The name is missing, longer than 64 characters, uses anything but `a-z`, `0-9` and single hyphens, differs from the folder name, or contains `anthropic` or `claude`. |
+| `skill-description` | The description is missing, empty, longer than 1,024 characters, not a string, or contains `<` or `>`. A placeholder such as `<tool>` counts. |
+| `skill-field` | `license`, `compatibility`, `metadata` or `allowed-tools` has the wrong type, or `compatibility` is longer than 500 characters. |
+| `invisible-unicode` | Bidirectional controls, zero-width characters, tag characters or other invisible format characters in any text file, file name or frontmatter value. A byte order mark at the start of a file and joiners inside emoji or words are allowed. |
+| `oversized` | A file over 5 MiB, a `SKILL.md` over 256 KiB, more than 20 MiB in total, more than 4,000 entries, or folders nested more than 24 levels. |
+| `padding` | 64 KiB of one repeated byte, or a file of at least 256 KiB that is 90% whitespace. Padding like this pushes content past the size limits of other scanners. |
+| `link` | A symlink, junction or reparse point anywhere in the artifact. Installing copies the target's content, so a link can pull in files from outside. |
+| `special-file` | A named pipe, socket or device file. It is never opened. |
+| `path-escape` | A plugin component path that is absolute, uses `..`, or does not start with `./`. |
+| `secret` | Secret-shaped text, found with the same patterns as `agentsmith secret-scan`. The value is never printed. |
+| `download-execute` | A command that downloads code and runs it in one step, such as `curl ... \| bash` or `iex (iwr ...)`, in a script, a shell code block, prose, a hook or an MCP launcher. |
+| `package-unpinned` | `npx` or `uvx` without an exact version, in a script, a shell code block, a hook or an MCP launcher. |
+| `mcp-credential` | A literal credential in an MCP server's `env`, `args`, `headers` or URL. `${NAME}` references are fine. |
+| `mcp-config` | An MCP configuration that cannot be parsed, has duplicate keys or a wrong shape, or breaks the Agent Plugins `mcp.json` schema. |
+| `plugin-manifest` | A plugin manifest that cannot be parsed, has no valid name, uses a reserved name, or points at a component that does not exist. |
+| `pack-manifest` | `agentsmith-pack.toml` cannot be parsed or its `schema_version` is not `0`. |
+
+## Advisory checks
+
+Advisory findings never fail the audit. They point at things a reviewer should look at.
+
+- `skill-license-missing` and `skill-compatibility-missing`.
+- `skill-body-failure-mode`, `skill-body-steps` and `skill-body-traps`: the review of a
+  skill body that the writing-rules skill describes. A good body names the failure it
+  prevents, gives steps an agent can run, and lists the tempting moves to avoid with
+  their reasons. These checks look for words and shapes, so read the body yourself.
+- `skill-body-length`: the body of `SKILL.md` is longer than 500 lines.
+- `allowed-tools`: written as a list. The specification uses a space-separated string.
+- `line-endings`: CRLF in the frontmatter. Some packaging tools only read LF.
+- `yaml-comment`: a ` #` inside a plain value, which YAML reads as a comment.
+- `encoding`, `binary-file`: text that is not valid UTF-8, and files checked for size only.
+- `plugin-manifest-missing`, `plugin-name-style`, `plugin-unknown-field`, `pack-name-missing`.
+
+## Pack manifest
+
+The pack format is not final. The audit checks only that `agentsmith-pack.toml` parses
+and that `schema_version = 0`. It then audits every skill, plugin and MCP configuration
+it finds in the folder. A pack is expected to look like this:
+
+```toml
+schema_version = 0
+
+[pack]
+name = "my-pack"
+version = "0.1.0"
+description = "What the pack is for."
+license = "MIT"
+```
+
+## The report
+
+`--json` prints a version 1 report with `kind`, `target`, `verdict` (`pass`, `fail` or
+`incomplete`), `complete`, `inspected` counts, `findings`, `unreadable`, `rules_checked`
+and `limitations`. Each finding has `check`, `gating`, `path`, `line` and `message`.
+Secret-shaped values are redacted and invisible characters are shown as code points.
+`rules_checked` names each external rule the audit follows, its source and the date it
+was last checked against that source.
+
+## Limits
+
+- The checks are static. A pass says nothing about what the artifact does when it runs.
+- Command recognition is a bounded pattern check, not a shell parser. A command split
+  across lines in unusual ways can be missed. Review scripts by hand.
+- Binary files are checked for size and padding only.
+- Look-alike characters from other alphabets are not reported.
+
+## Sources
+
+The frontmatter and plugin rules were checked on 2026-12-11 against the
+[Agent Skills specification](https://agentskills.io/specification), the
+[Agent Skills overview](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview),
+[Claude Code skills](https://code.claude.com/docs/en/skills),
+[Claude Code plugins reference](https://code.claude.com/docs/en/plugins-reference),
+the skill-creator `quick_validate.py` script in
+[anthropics/skills](https://github.com/anthropics/skills) and the
+[Agent Plugins 1.0.0 specification](https://agent-plugins.org/specification).

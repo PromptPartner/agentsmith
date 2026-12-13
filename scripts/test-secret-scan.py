@@ -295,6 +295,18 @@ class SecretScanTests(unittest.TestCase):
             self.assertIn("Google API key", combined)
             self.assertNotIn(value, combined)
 
+    def test_a_whole_tree_scan_outside_git_says_why_git_refused(self) -> None:
+        # The bare "needs a Git repository" hid git's own reason, so a CI failure could not be diagnosed.
+        with tempfile.TemporaryDirectory(prefix="agentsmith secret scan ü ") as temporary:
+            folder = Path(temporary).resolve()
+            env = {**os.environ, "GIT_CEILING_DIRECTORIES": str(folder.parent), "LC_ALL": "C"}
+            result = subprocess.run([sys.executable, str(CORE), "secret-scan", "--all"], cwd=folder, env=env,
+                                    text=True, encoding="utf-8", errors="replace", capture_output=True,
+                                    check=False, timeout=20)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("needs a Git repository", result.stderr)
+        self.assertIn("not a git repository", result.stderr.lower())
+
     def test_tracked_tree_scan_stays_within_pre_commit_speed_bound(self) -> None:
         started = time.monotonic()
         result = run_scan("--all", cwd=ROOT)

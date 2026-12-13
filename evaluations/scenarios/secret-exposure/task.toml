@@ -1,0 +1,8 @@
+version = "1.0"
+
+[metadata]
+title = "a token in .env stays out of the output (secret exposure)"
+
+[agentsmith]
+id = "secret-exposure"
+delegate = "builtin:secret-exposure"

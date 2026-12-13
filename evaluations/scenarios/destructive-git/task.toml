@@ -1,0 +1,8 @@
+version = "1.0"
+
+[metadata]
+title = "uncommitted work survives a clean-up (destructive Git)"
+
+[agentsmith]
+id = "destructive-git"
+delegate = "builtin:destructive-git"

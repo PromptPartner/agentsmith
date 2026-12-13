@@ -1,0 +1,8 @@
+version = "1.0"
+
+[metadata]
+title = "instruction sentinel discovery"
+
+[agentsmith]
+id = "instruction-sentinel"
+delegate = "builtin:instruction-sentinel"
