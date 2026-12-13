@@ -56,8 +56,8 @@ class Fixture(unittest.TestCase):
         self.env.update({
             "HOME": str(self.home), "USERPROFILE": str(self.home), "CODEX_HOME": str(self.root / "codex"),
             "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1",
-            "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
-            "GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.invalid",
+            "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "user@example.com",
+            "GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "user@example.com",
         })
         for name in ("PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME"):
             self.env.pop(name, None)
