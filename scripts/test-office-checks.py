@@ -548,5 +548,15 @@ class CliTests(Base):
             self.assertNotIn("Summary", stdout.getvalue())
             self.assertIn("[REDACTED]", stdout.getvalue())
 
+    def test_agentsmith_check_runs_the_xlsx_kind(self) -> None:
+        # The real command line, not register() alone: agentsmith.py must list office_checks in CHECK_MODULES.
+        clean = build(self.tmp / "clean.xlsx", [("Data", '<c r="A1"><v>1</v></c>')])
+        broken = build(self.tmp / "broken.xlsx", [("Data", '<c r="A1" t="e"><v>#REF!</v></c>')])
+        for book, expected in ((clean, 0), (broken, 1)):
+            result = subprocess.run([sys.executable, str(ROOT / "agentsmith.py"), "check", "xlsx", str(book)],
+                                    capture_output=True, text=True, timeout=120, check=False)
+            self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

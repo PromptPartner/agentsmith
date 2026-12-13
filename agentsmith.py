@@ -8124,7 +8124,7 @@ def optional_check_module(name: str) -> Any | None:
 
 # Each module adds its kinds to `agentsmith check` through `register(kinds, *, redact)`, where `kinds` is the
 # subparsers action. A new check module is one more name here and a hiddenimports entry in agentsmith.spec.
-CHECK_MODULES = ("checks",)
+CHECK_MODULES = ("checks", "office_checks")
 
 
 def register_check_kinds(check: argparse.ArgumentParser) -> None:
@@ -10115,8 +10115,9 @@ def parser() -> argparse.ArgumentParser:
     verify_apply.add_argument("--target", default=argparse.SUPPRESS)
     verify_apply.add_argument("--dry-run", action="store_true", help="show the verification-config diff without writing")
     check = sub.add_parser(
-        "check", description="Run one check on data files, for a verify phase. "
-                             "Exit 0 passed, 1 failed, 2 could not run. Each kind has its own --help.")
+        "check", description="Run one check on data files or spreadsheets, for a verify phase. "
+                             "Exit 0 passed, 1 failed, 2 could not run; xlsx also exits 3 when it could not "
+                             "recalculate. Each kind has its own --help.")
     register_check_kinds(check)
     integration = sub.add_parser(
         "validate-integration",
