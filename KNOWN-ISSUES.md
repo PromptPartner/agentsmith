@@ -68,7 +68,10 @@ been authorized, so the entries are kept here.
   the Codex and FreeHand guards. Fixed: a global guard-only change takes the same path as a project
   one (recorded agents, record unchanged, no native install); a re-pin rewrites every guard hook that
   uses the policy; without `--agent`, `--without-guard` and uninstall remove the guard from every
-  client in the scope; the guard stays recorded while one of its hooks remains.
+  client in the scope; the guard stays recorded while one of its hooks remains. A guard-only change
+  that names with `--agent` a client the record does not list now stops with exit 2 and names the
+  install command that adds it, because a guard the record does not know is one that uninstall and
+  update never see.
 - [ ] 2026-12-13 — Found while fixing the guard's interpreter check, and reproduced with a
   `python3.14t` link to Python: `managed_hook_name` in `agentsmith.py` still knows AgentSmith's own
   hooks (memory-startup, handoff and the DESIGN.md reminder) by an interpreter name that matches

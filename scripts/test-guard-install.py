@@ -362,6 +362,22 @@ class ProjectInstallTests(InstallFixture):
         again = self.ok("install", "--target", str(self.project), "--with-guard")
         self.assertNotIn("paths for this machine", again.stderr)
 
+    def test_a_guard_change_for_an_agent_the_project_does_not_record_is_refused(self):
+        """A guard for a client the record does not list would be one that uninstall and update never see."""
+        self.ok("install", "--agent", "claude", "--profile", "software-dev", "--assemble-only",
+                "--target", str(self.project), "--with-guard")
+        files = [self.project / ".agentsmith" / "state.json", self.project / ".agentsmith" / "guard-policy.json",
+                 self.project / ".claude" / "settings.local.json"]
+        before = {path: path.read_bytes() for path in files}
+        for flag in ("--with-guard", "--without-guard"):
+            with self.subTest(flag=flag):
+                result = self.run_core("install", "--target", str(self.project), "--agent", "codex", flag)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("codex is not installed here", result.stderr)
+                self.assertIn("--agent claude,codex --profile software-dev", result.stderr)
+                self.assertFalse((self.project / ".codex").exists(), "a refused change wrote the Codex hook")
+                self.assertEqual({path: path.read_bytes() for path in files}, before)
+
     def test_uninstall_removes_settings_files_the_guard_created(self):
         self.project_install("--with-guard")
         self.ok("install", "--agent", "claude,codex", "--uninstall", "--target", str(self.project))
@@ -623,6 +639,19 @@ class GlobalInstallTests(InstallFixture):
                 result = self.run_hook(command, json.dumps(payload).encode())
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertIn(b"guard-integrity", result.stderr)
+
+    def test_a_guard_change_for_an_agent_the_global_record_does_not_list_is_refused(self):
+        self.ok("install", "--global", "--agent", "freehand", "--assemble-only", "--with-guard")
+        files = [self.home / ".agentsmith" / "state.json", self.home / ".agentsmith" / "guard-policy.json",
+                 self.freehand_home / "config.json"]
+        before = {path: path.read_bytes() for path in files}
+        result = self.run_core("install", "--global", "--agent", "codex", "--with-guard")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("codex is not installed here", result.stderr)
+        self.assertIn("install --global --agent freehand,codex", result.stderr)
+        self.assertFalse((self.codex_home / "hooks.json").exists())
+        self.assertFalse((self.home / ".claude" / "settings.json").exists())
+        self.assertEqual({path: path.read_bytes() for path in files}, before)
 
     def test_global_without_guard_and_no_agent_removes_every_client_and_keeps_the_record(self):
         """The command the guard's own message and the README give must take out every user-wide guard,

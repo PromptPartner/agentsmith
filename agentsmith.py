@@ -4697,6 +4697,16 @@ def change_guard_only(args: argparse.Namespace, target: Path) -> int:
         installation = None  # no record to update, but any user-wide guard hook still comes out
     recorded = [agent_id for agent_id in (installation or {}).get("agents", []) if agent_id in AGENT_IDS]
     agents = resolve_agents(args.agent, args.platform) if (args.agent or args.platform) else recorded
+    missing = [agent_id for agent_id in agents if agent_id not in recorded]
+    if installation is not None and missing:
+        # A guard for a client the record does not list is one that uninstall and update never see.
+        place = ["--global"] if args.global_mode else ["--target", str(target)]
+        profiles = [str(name) for name in installation.get("profiles", []) if name]
+        command = native_command("agentsmith", "install", *place, "--agent", ",".join(recorded + missing),
+                                 *(["--profile", ",".join(profiles)] if profiles else []),
+                                 *(["--with-guard"] if args.with_guard else []))
+        raise CliError(f"{', '.join(missing)} {'is' if len(missing) == 1 else 'are'} not installed here, so "
+                       f"AgentSmith did not change the guard. To add it, run: {command}")
     if args.with_guard:
         show_capability_effects({"guard": True})
     roots = [path for path in global_roots().values() if path.is_absolute()] if args.global_mode else [target]
