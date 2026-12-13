@@ -7,9 +7,13 @@ An evaluation run calls guard_hook_events, which writes the same policy into the
 
 What it writes, per scope (the guard itself is guard.py + guard_core.py in .agentsmith/):
 
-    project  <target>/.agentsmith/guard-policy.json; Claude <target>/.claude/settings.json;
-             Codex <target>/.codex/hooks.json. FreeHand reads hooks only from its user
-             configuration, so a project install skips it.
+    project  <target>/.agentsmith/guard-policy.json; Claude <target>/.claude/settings.local.json
+             (the per-person file: the hook holds paths for this machine, and Claude adds hooks
+             from every settings file); Codex <target>/.codex/hooks.json (Codex has no per-person
+             project file). FreeHand reads hooks only from its user configuration, so a project
+             install skips it. A guard hook found in .claude/settings.json (where the first guard
+             builds put it) moves out of that shared file on the next --with-guard; uninstall
+             looks there too.
     global   ~/.agentsmith/guard-policy.json (outside-write off); Claude ~/.claude/settings.json;
              Codex $CODEX_HOME/hooks.json; FreeHand $FREEHAND_HOME/config.json.
 
@@ -361,14 +365,16 @@ def _pinned_elsewhere(host: Host, policy: Path, configs: list[tuple[str, Path]],
 
 def install(host: Host, *, root: Path, scope: str, target: Path | None, configs: Iterable[tuple[str, Path]],
             python: str, quote: Callable[..., str], dry_run: bool,
-            scope_configs: Iterable[tuple[str, Path]] = ()) -> None:
+            scope_configs: Iterable[tuple[str, Path]] = (), retired: Iterable[tuple[str, Path]] = ()) -> None:
     """Write or keep the policy, then register one guard hook per (agent, configuration file). Any other
-    file in scope_configs whose guard hook runs this policy gets the new pin as well."""
+    file in scope_configs whose guard hook runs this policy gets the new pin as well. A guard hook in a
+    retired file (where an earlier build put it) is taken out once the new one is written."""
     configs = list(configs)
+    retired = list(retired)
     policy = policy_path(root)
     records = _records(host, root)
     recorded = dict(records)
-    configs += _pinned_elsewhere(host, policy, configs, scope_configs)
+    configs += _pinned_elsewhere(host, policy, configs + retired, scope_configs)
     for agent, path in configs:  # read every file first: a bad one stops the install before any write
         try:
             _entries(agent, _read_config(path)[1])
@@ -421,6 +427,8 @@ def install(host: Host, *, root: Path, scope: str, target: Path | None, configs:
             if new_folder:
                 records[str(path)]["created_folder"] = True  # removed again once it is empty
         host.ok(f"registered the guard hook in {path}")
+    for agent, path in retired:
+        _take_out(host, root, agent, path, records, dry_run)
     if not dry_run and records != recorded:
         host.record_state(root, STATE_KEY, records)
 
@@ -436,6 +444,45 @@ def _backup_bytes(path: Path, record: Any) -> bytes | None:
     return candidate.read_bytes()
 
 
+def _take_out(host: Host, root: Path, agent: str, path: Path, records: dict[str, Any], dry_run: bool) -> None:
+    """Take the guard hook out of one file: its earlier bytes back, the file deleted if the guard made
+    it, or only the guard's entry removed when the file changed since."""
+    try:
+        current, data = _read_config(path)
+        found = bool(guard_handlers(agent, data))
+    except (GuardInstallError, ValueError) as exc:
+        host.warn(f"guard hook not removed from {path}: {exc}. Remove its guard.py entry by hand.")
+        return
+    if not found:
+        records.pop(str(path), None)
+        return
+    if dry_run:
+        host.say(f"DRY RUN — would remove the guard hook from {path}")
+        return
+    record = records.pop(str(path), None)
+    action = restore_action(record, current, _backup_bytes(path, record))
+    if action == "restore":
+        host.write_bytes(path, _backup_bytes(path, record) or b"")
+        host.ok(f"restored {path} to its contents before the guard")
+    elif action == "delete":
+        host.remove_emptied(path, root, "{}\n")
+        host.ok(f"removed {path}, which the guard created")
+        folder = path.parent
+        if record.get("created_folder") and folder.is_dir() and not folder.is_symlink() and not any(folder.iterdir()):
+            folder.rmdir()
+            host.ok(f"removed the empty folder {folder}, which the guard created")
+    else:
+        remaining, _ = remove_hook(agent, data)
+        host.backup(path)
+        if remaining:
+            host.write_text(path, render_config(agent, remaining))
+        else:
+            host.remove_emptied(path, root, "{}\n")
+        if record is not None:
+            host.warn(f"{path} changed after the guard was installed, so only the guard's entry was removed")
+        host.ok(f"removed the guard hook from {path}")
+
+
 def remove(host: Host, *, root: Path, configs: Iterable[tuple[str, Path]], scope_configs: Iterable[tuple[str, Path]],
            dry_run: bool) -> bool:
     """Take the guard hook out of each configuration file, then the policy once no hook uses it.
@@ -445,40 +492,7 @@ def remove(host: Host, *, root: Path, configs: Iterable[tuple[str, Path]], scope
     records = _records(host, root)
     recorded = dict(records)
     for agent, path in configs:
-        try:
-            current, data = _read_config(path)
-            found = bool(guard_handlers(agent, data))
-        except (GuardInstallError, ValueError) as exc:
-            host.warn(f"guard hook not removed from {path}: {exc}. Remove its guard.py entry by hand.")
-            continue
-        if not found:
-            records.pop(str(path), None)
-            continue
-        if dry_run:
-            host.say(f"DRY RUN — would remove the guard hook from {path}")
-            continue
-        record = records.pop(str(path), None)
-        action = restore_action(record, current, _backup_bytes(path, record))
-        if action == "restore":
-            host.write_bytes(path, _backup_bytes(path, record) or b"")
-            host.ok(f"restored {path} to its contents before the guard")
-        elif action == "delete":
-            host.remove_emptied(path, root, "{}\n")
-            host.ok(f"removed {path}, which the guard created")
-            folder = path.parent
-            if record.get("created_folder") and folder.is_dir() and not folder.is_symlink() and not any(folder.iterdir()):
-                folder.rmdir()
-                host.ok(f"removed the empty folder {folder}, which the guard created")
-        else:
-            remaining, _ = remove_hook(agent, data)
-            host.backup(path)
-            if remaining:
-                host.write_text(path, render_config(agent, remaining))
-            else:
-                host.remove_emptied(path, root, "{}\n")
-            if record is not None:
-                host.warn(f"{path} changed after the guard was installed, so only the guard's entry was removed")
-            host.ok(f"removed the guard hook from {path}")
+        _take_out(host, root, agent, path, records, dry_run)
     policy = policy_path(root)
     still_used = []
     for agent, path in scope_configs:

@@ -4526,14 +4526,20 @@ def install_git_hooks(target: Path, runtime: Path, *, dry_run: bool) -> None:
 
 
 def guard_config_paths(
-    target: Path, agents: Iterable[str], global_mode: bool, *, strict: bool = True
+    target: Path, agents: Iterable[str], global_mode: bool, *, strict: bool = True, retired: bool = False
 ) -> list[tuple[str, Path]]:
     """The hook configuration file the guard uses for each selected agent in one scope. FreeHand
-    reads hooks only from its user configuration, so only a global install reaches it."""
+    reads hooks only from its user configuration, so only a global install reaches it. A project's
+    Claude guard lives in .claude/settings.local.json, because its command holds paths for this
+    machine; retired=True adds .claude/settings.json, where the first guard builds put it."""
     agents = list(agents)
     paths: list[tuple[str, Path]] = []
-    if "claude" in agents:
-        paths.append(("claude", (home_dir() if global_mode else target) / ".claude" / "settings.json"))
+    if "claude" in agents and global_mode:
+        paths.append(("claude", home_dir() / ".claude" / "settings.json"))
+    elif "claude" in agents:
+        paths.append(("claude", target / ".claude" / "settings.local.json"))
+        if retired:
+            paths.append(("claude", target / ".claude" / "settings.json"))
     if "codex" in agents:
         paths.append(("codex", codex_home() / "hooks.json" if global_mode else target / ".codex" / "hooks.json"))
     if "freehand" in agents and global_mode:
@@ -4541,6 +4547,22 @@ def guard_config_paths(
         if home.is_absolute():
             paths.append(("freehand", home / "config.json"))
     return paths
+
+
+def warn_if_git_shares(target: Path, path: Path) -> None:
+    """Name a project hook file that holds paths for this machine when Git would commit it."""
+    if not shutil.which("git"):
+        return
+    try:
+        relative = path.relative_to(target).as_posix()
+    except ValueError:
+        return
+    result = subprocess.run(["git", "-C", str(target), "check-ignore", "-q", "--", relative],
+                            capture_output=True, check=False)
+    if result.returncode == 1:  # 0: ignored; 128: not a repository, so nothing to commit
+        advice = ("Codex has no per-person project hooks file" if path.name == "hooks.json"
+                  else "Claude Code reads it as your own settings")
+        warn(f"{path} holds paths for this machine and Git would commit it ({advice}); add {relative} to .gitignore")
 
 
 def guard_host() -> Any:
@@ -4601,13 +4623,13 @@ def install_guard(target: Path, agents: list[str], args: argparse.Namespace) -> 
             raise CliError("This copy of AgentSmith has no guard_install.py, so it cannot change the guard. "
                            "Run the command from a complete release.") from exc
         return None  # an uninstall where no guard was ever installed: nothing to remove
-    scope_configs = guard_config_paths(target, guard_install.AGENTS, args.global_mode, strict=False)
+    scope_configs = guard_config_paths(target, guard_install.AGENTS, args.global_mode, strict=False, retired=True)
     try:
         if args.without_guard:
             named = bool(getattr(args, "agent", None) or getattr(args, "platform", None))
             return guard_install.remove(
                 guard_host(), root=root,
-                configs=guard_config_paths(target, agents, args.global_mode) if named else scope_configs,
+                configs=guard_config_paths(target, agents, args.global_mode, retired=True) if named else scope_configs,
                 scope_configs=scope_configs, dry_run=args.dry_run,
             )
         if "freehand" in agents and not args.global_mode:
@@ -4620,11 +4642,16 @@ def install_guard(target: Path, agents: list[str], args: argparse.Namespace) -> 
         copy_guard_runtime(root, dry_run=args.dry_run)
         if not args.dry_run:
             contained_mkdir(root / ".agentsmith" / "logs")  # the guard appends its decision log here
+        retired = [item for item in guard_config_paths(target, agents, args.global_mode, retired=True)
+                   if item not in configs]
         guard_install.install(
             guard_host(), root=root, scope="global" if args.global_mode else "project",
             target=None if args.global_mode else target, configs=configs, python=guard_python(),
-            quote=native_command, dry_run=args.dry_run, scope_configs=scope_configs,
+            quote=native_command, dry_run=args.dry_run, scope_configs=scope_configs, retired=retired,
         )
+        if not args.global_mode and not args.dry_run:
+            for _, path in configs:
+                warn_if_git_shares(target, path)
         return True
     except guard_install.GuardInstallError as exc:
         raise CliError(str(exc)) from exc
@@ -4986,6 +5013,8 @@ def install_destinations(target: Path, agents: list[str], profiles: list[str], a
         add(install_root, *RUNTIME_FILES)
     if args.with_guard or args.without_guard:
         add(install_root, ".agentsmith/guard-policy.json", *GUARD_RUNTIME_FILES)
+        if not args.global_mode and "claude" in agents:
+            add(target, ".claude/settings.local.json")
         if args.global_mode and "freehand" in agents:
             add(absolute_freehand_home(), "config.json")
     if args.with_skills:
@@ -6048,7 +6077,7 @@ def inspect_guard(agent_id: str, target: Path) -> dict[str, Any]:
         return {"state": "unknown", "paths": [], "hooks": [], "findings": []}
     if agent_id not in guard_install.AGENTS:
         return {"state": "unsupported", "paths": [], "hooks": [], "findings": []}
-    sources = [path for _, path in guard_config_paths(target, [agent_id], False)]
+    sources = [path for _, path in guard_config_paths(target, [agent_id], False, retired=True)]
     sources += [path for _, path in guard_config_paths(target, [agent_id], True, strict=False)]
     recorded = False
     for root in (target, home_dir()):

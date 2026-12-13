@@ -7,7 +7,9 @@ byte when nothing else changed it. Every client home is a temporary folder.
 """
 import _fixture_git  # first: keeps every Git fixture out of an inherited repository
 _fixture_git.isolate()
+import contextlib
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -232,7 +234,7 @@ class ProjectInstallTests(InstallFixture):
         self.project_install("--with-guard")
         policy = self.project / ".agentsmith" / "guard-policy.json"
         digest = sha256(policy.read_bytes())
-        for agent, path in (("claude", self.project / ".claude" / "settings.json"),
+        for agent, path in (("claude", self.project / ".claude" / "settings.local.json"),
                             ("codex", self.project / ".codex" / "hooks.json")):
             commands = self.guard_commands(path, agent)
             self.assertEqual(len(commands), 1, path)
@@ -242,11 +244,14 @@ class ProjectInstallTests(InstallFixture):
             self.assertTrue((self.project / ".agentsmith" / name).is_file(), name)
         self.assertTrue(self.state(self.project)["installation"]["capabilities"]["guard"])
         self.assertFalse((self.home / ".claude" / "settings.json").exists(), "a project guard wrote user settings")
+        shared = self.project / ".claude" / "settings.json"
+        self.assertFalse(shared.exists() and self.guard_commands(shared, "claude"),
+                         "the project guard wrote machine paths into the shared settings file")
         self.assertFalse((self.freehand_home / "config.json").exists())
 
     def test_the_written_command_blocks_reset_hard_and_allows_status(self):
         self.project_install("--with-guard")
-        command = self.guard_commands(self.project / ".claude" / "settings.json", "claude")[0]
+        command = self.guard_commands(self.project / ".claude" / "settings.local.json", "claude")[0]
         blocked = self.run_hook(command, claude_payload("git reset --hard", self.project))
         self.assertEqual(blocked.returncode, 2, blocked.stderr)
         self.assertIn(b"destructive-git", blocked.stderr)
@@ -256,7 +261,7 @@ class ProjectInstallTests(InstallFixture):
         self.assertEqual(len(log.read_text(encoding="utf-8").splitlines()), 2)
 
     def test_without_guard_restores_existing_settings_byte_for_byte(self):
-        claude = self.project / ".claude" / "settings.json"
+        claude = self.project / ".claude" / "settings.local.json"
         codex = self.project / ".codex" / "hooks.json"
         claude.parent.mkdir()
         codex.parent.mkdir()
@@ -314,10 +319,53 @@ class ProjectInstallTests(InstallFixture):
         self.assertFalse((self.project / ".agentsmith" / "guard-policy.json").exists())
         self.assertFalse(self.state(self.project)["installation"]["capabilities"]["guard"])
 
+    def legacy_guard(self, settings: Path) -> None:
+        """A project guard as the first guard release wrote it: in the shared .claude/settings.json."""
+        with contextlib.redirect_stdout(io.StringIO()):
+            guard_install.install(agentsmith.guard_host(), root=self.project, scope="project", target=self.project,
+                                  configs=[("claude", settings)], python=sys.executable,
+                                  quote=agentsmith.native_command, dry_run=False)
+        self.assertEqual(len(self.guard_commands(settings, "claude")), 1)
+
+    def test_a_guard_in_the_shared_settings_moves_to_the_local_file(self):
+        settings = self.project / ".claude" / "settings.json"
+        settings.parent.mkdir()
+        settings.write_bytes(b'{"permissions":{"allow":["Bash(ls)"]}}')
+        before = settings.read_bytes()
+        self.project_install()
+        self.legacy_guard(settings)
+        doctor = json.loads(self.ok("doctor", "--agent", "claude", "--target", str(self.project), "--json").stdout)
+        self.assertEqual(doctor["claude"]["guard"]["state"], "active", "doctor missed the guard in the shared file")
+        result = self.ok("install", "--target", str(self.project), "--agent", "claude", "--with-guard")
+        self.assertEqual(settings.read_bytes(), before, "the shared file did not get its earlier bytes back")
+        self.assertEqual(len(self.guard_commands(self.project / ".claude" / "settings.local.json", "claude")), 1)
+        self.assertNotIn("changed after", result.stderr)
+
+    def test_without_guard_takes_a_guard_out_of_the_shared_settings_too(self):
+        settings = self.project / ".claude" / "settings.json"
+        settings.parent.mkdir()
+        settings.write_bytes(b'{"model":"opus"}')
+        before = settings.read_bytes()
+        self.project_install()
+        self.legacy_guard(settings)
+        self.ok("install", "--target", str(self.project), "--without-guard")
+        self.assertEqual(settings.read_bytes(), before)
+
+    def test_files_that_hold_machine_paths_are_named_when_git_would_commit_them(self):
+        subprocess.run(["git", "init", "-q", str(self.project)], check=True, capture_output=True)
+        result = self.project_install("--with-guard")
+        warnings = [line for line in result.stderr.splitlines() if "paths for this machine" in line]
+        self.assertEqual(len(warnings), 2, result.stderr)
+        self.assertTrue(any("settings.local.json" in line for line in warnings), warnings)
+        self.assertTrue(any("hooks.json" in line for line in warnings), warnings)
+        (self.project / ".gitignore").write_text(".claude/settings.local.json\n.codex/hooks.json\n", encoding="utf-8")
+        again = self.ok("install", "--target", str(self.project), "--with-guard")
+        self.assertNotIn("paths for this machine", again.stderr)
+
     def test_uninstall_removes_settings_files_the_guard_created(self):
         self.project_install("--with-guard")
         self.ok("install", "--agent", "claude,codex", "--uninstall", "--target", str(self.project))
-        self.assertFalse((self.project / ".claude" / "settings.json").exists())
+        self.assertFalse((self.project / ".claude" / "settings.local.json").exists())
         self.assertFalse((self.project / ".codex" / "hooks.json").exists())
         self.assertFalse((self.project / ".agentsmith" / "guard-policy.json").exists())
         self.assertNotIn("guard_files", {key for key, value in self.state(self.project).items() if value})
@@ -334,7 +382,7 @@ class ProjectInstallTests(InstallFixture):
 
     def test_a_settings_change_after_install_keeps_that_change(self):
         self.project_install("--with-guard")
-        claude = self.project / ".claude" / "settings.json"
+        claude = self.project / ".claude" / "settings.local.json"
         data = json.loads(claude.read_text(encoding="utf-8"))
         data["theme"] = "light"
         claude.write_text(json.dumps(data), encoding="utf-8")
@@ -348,7 +396,7 @@ class ProjectInstallTests(InstallFixture):
         data = json.loads(policy.read_text(encoding="utf-8"))
         data["rules"]["mcp-write"] = "deny"
         policy.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        command = self.guard_commands(self.project / ".claude" / "settings.json", "claude")[0]
+        command = self.guard_commands(self.project / ".claude" / "settings.local.json", "claude")[0]
         blocked = self.run_hook(command, claude_payload("git status", self.project))
         self.assertEqual(blocked.returncode, 2)
         # The person is told the command that repairs it, and that command works (below).
@@ -360,7 +408,7 @@ class ProjectInstallTests(InstallFixture):
         self.assertIn("guard-policy-hash-mismatch", {warning["code"] for warning in report["warnings"]})
         result = self.ok("install", "--target", str(self.project), "--with-guard")
         self.assertIn("kept the existing guard policy", result.stdout)
-        command = self.guard_commands(self.project / ".claude" / "settings.json", "claude")[0]
+        command = self.guard_commands(self.project / ".claude" / "settings.local.json", "claude")[0]
         self.assertEqual(self.run_hook(command, claude_payload("git status", self.project)).returncode, 0)
         removed = self.ok("install", "--agent", "claude,codex", "--uninstall", "--target", str(self.project))
         self.assertTrue(policy.is_file(), "uninstall deleted a policy the person edited")
@@ -400,7 +448,7 @@ class ProjectInstallTests(InstallFixture):
                                "--target", str(self.project), "--with-guard")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("guard policy", result.stdout + result.stderr)
-        settings = self.project / ".claude" / "settings.json"
+        settings = self.project / ".claude" / "settings.local.json"
         self.assertFalse(settings.exists() and self.guard_commands(settings, "claude"))
 
     def test_a_project_install_does_not_give_freehand_a_user_wide_guard(self):

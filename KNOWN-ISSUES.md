@@ -3,6 +3,32 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-13 — Found while checking how other project hooks are written, during the guard fix:
+  `--with-memory-startup` writes its SessionStart hook into the project's `.claude/settings.json`
+  and `.codex/hooks.json` with the absolute paths of this machine's Python and AgentSmith runtime.
+  Teams often commit `.claude/settings.json`, so a clone, a moved folder or another machine gets a
+  hook that cannot start. A SessionStart hook failure does not block the session, so the effect is an
+  error at each start, not a lockout. `--with-hooks` is not affected: its pre-commit hook lives in
+  `.git/hooks`, which Git never commits. Fix direction: write the Claude hook to
+  `.claude/settings.local.json`, as the guard now does.
+- [ ] 2026-12-13 — Found in a review of the guard installer: a project's Codex guard hook stays in
+  `.codex/hooks.json` with the absolute paths of this machine. Codex reads project hooks only from
+  the trusted project's `.codex/` folder and has no per-person project file (Codex hooks and config
+  reference, read 2026-12-13). If that file is committed, a clone or moved folder gets a hook that
+  cannot start, and Codex may run the tool when a hook fails (doctor says so). Codex's hooks page
+  says a linked Git worktree can read hooks from the main checkout; that hook uses the main
+  checkout's policy, which allows only the main checkout, so writes in the worktree count as
+  outside-write. The install now names the file when Git would commit it. Fix direction: none
+  inside the project while Codex has no local hooks file; a user-wide guard avoids it.
+- [x] 2026-12-13 — Found in a review of the guard installer, and reproduced with a committed project
+  and a linked worktree: the project's Claude guard went into `.claude/settings.json`, the settings
+  file teams commit, with absolute paths for this machine and `"onFailure": "block"`. In a moved
+  or cloned checkout every Claude tool call was blocked, because Python could not open the old
+  `guard.py`. In a worktree the hook used the main checkout's policy, which allows only the main
+  checkout and the temporary folder. Fixed: the project guard goes into
+  `.claude/settings.local.json`, the per-person file; a guard hook found in `.claude/settings.json`
+  moves out of it on the next `--with-guard` (byte for byte when that file did not change) and is
+  removed by uninstall; the install names a hook file that Git would commit.
 - [x] 2026-12-13 — Found in a review of the guard installer, and reproduced in a temporary home: the
   commands that the guard's fail-closed message and `hooks/README.md` give for a user-wide guard
   acted on Claude only. A `--global` run with no `--profile` took the full install path, where a

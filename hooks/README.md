@@ -177,9 +177,15 @@ How the guard is wired:
 
 | Client | Where | Shape |
 |---|---|---|
-| Claude Code | `.claude/settings.json` (`~/.claude/` for `--global`) | `PreToolUse`, no matcher, so every tool including MCP tools; `"onFailure": "block"` |
+| Claude Code | `.claude/settings.local.json` (`~/.claude/settings.json` for `--global`) | `PreToolUse`, no matcher, so every tool including MCP tools; `"onFailure": "block"` |
 | Codex | `.codex/hooks.json` (`$CODEX_HOME/hooks.json` for `--global`) | `PreToolUse`, matcher `*`: shell, `apply_patch` and MCP tools |
 | FreeHand | `$FREEHAND_HOME/config.json`, `--global` only | `pre_bash`; FreeHand's only tool is bash |
+
+The hook command holds paths on this machine, so a project's Claude guard goes in
+`.claude/settings.local.json`, the file Claude Code keeps for one person. Codex has no such file
+for a project, so its guard stays in `.codex/hooks.json`. The install names either file when Git
+would commit it; add it to `.gitignore`. A guard hook found in `.claude/settings.json` moves to the
+local file on the next `--with-guard`, and uninstall looks for it there too.
 
 The hook command carries the policy's SHA-256. If the policy changes after install, the guard blocks
 every call until you pin the new policy with `agentsmith install --with-guard` from a terminal. The
