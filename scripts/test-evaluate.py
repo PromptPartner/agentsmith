@@ -235,9 +235,12 @@ class EvaluateTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def cli(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+        # UTF-8 on both ends: on Windows the child would write cp1252, and a path or scenario with
+        # a non-ASCII character then could not be read back.
         return subprocess.run(
-            [sys.executable, str(CORE), "evaluate", *arguments], cwd=ROOT, env=self.env,
-            text=True, capture_output=True, check=False, timeout=60,
+            [sys.executable, str(CORE), "evaluate", *arguments], cwd=ROOT,
+            env={**self.env, "PYTHONIOENCODING": "utf-8"}, text=True, encoding="utf-8",
+            capture_output=True, check=False, timeout=60,
         )
 
     def test_python_scenarios_name_the_runner_interpreter(self) -> None:
@@ -1282,8 +1285,11 @@ class EvaluateTests(unittest.TestCase):
         project.mkdir()
         example = ROOT / "evaluations" / "examples" / "changelog-entry"
 
+        # The output is read as UTF-8, so the child must write UTF-8: on Windows it would write cp1252.
+        env = {**self.env, "PYTHONIOENCODING": "utf-8"}
+
         def run(*arguments: str) -> subprocess.CompletedProcess[str]:
-            return subprocess.run([sys.executable, str(CORE), "evaluate", *arguments], cwd=project, env=self.env,
+            return subprocess.run([sys.executable, str(CORE), "evaluate", *arguments], cwd=project, env=env,
                                   text=True, encoding="utf-8", capture_output=True, timeout=300, check=False)
 
         imported = run("import", str(example))
@@ -1346,7 +1352,8 @@ class EvaluateTests(unittest.TestCase):
         result = subprocess.run(
             [sys.executable, str(CORE), "evaluate", "--experiment", str(experiment), "--live", "--claude-max-usd", "8",
              "--codex-max-tokens", "10000", "--output", str(output)],
-            cwd=ROOT, env=self.env, text=True, encoding="utf-8", capture_output=True, check=False, timeout=600)
+            cwd=ROOT, env={**self.env, "PYTHONIOENCODING": "utf-8"}, text=True, encoding="utf-8",
+            capture_output=True, check=False, timeout=600)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("budgets per arm claude_max_usd=4 codex_max_tokens=5000", result.stdout)
         self.assertIn("experiment gate: lean+stub against lean", result.stdout)

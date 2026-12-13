@@ -3,6 +3,12 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-13 — Found by the Windows CI runner on the pull request for the evaluation runner 7:
+  two evaluation tests read the output of `agentsmith evaluate` as UTF-8, but the child process
+  wrote it in the Windows default, cp1252. A "ü" in the output (byte 0xfc) stopped the reader
+  thread, the output came back empty, and the assertion message itself raised a TypeError.
+  Forcing cp1252 on a Mac gives the same failure. Fixed: every `agentsmith evaluate` child in these
+  tests runs with `PYTHONIOENCODING=utf-8` and is read as UTF-8.
 - [x] 2026-12-13 — Found by CI on the pull request for the evaluation runner 7: the test
   that keeps the committed head-to-head records comparable failed on Linux, macOS and Windows
   runners and passed on the Mac that made the records. A scenario prompt names the Python
