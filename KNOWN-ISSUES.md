@@ -3,6 +3,19 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-13 — Found while fixing the guard's interpreter check, and reproduced with a
+  `python3.14t` link to Python: `managed_hook_name` in `agentsmith.py` still knows AgentSmith's own
+  hooks (memory-startup, handoff and the DESIGN.md reminder) by an interpreter name that matches
+  `python`, `python3` or `python3.13`. Steps: run `install --agent claude --profile software-dev
+  --with-memory-startup` twice with that interpreter; `.claude/settings.json` then holds two
+  SessionStart hooks, and `--uninstall` leaves both. Fix direction: recognise these hooks by the
+  `agentsmith.py hook <name>` words, as the guard now does with its own script.
+- [x] 2026-12-13 — Found in a review of the guard installer, and reproduced with a `python3.14t` link
+  to Python: the installer knew a guard hook only when the interpreter's file name matched
+  `python*` or `py`. With a free-threaded build or PyPy, a re-run added a second guard hook, and
+  uninstall deleted the policy but left both hooks, so every tool call failed closed with
+  `policy-missing`. Fixed: a guard hook is known by its `.agentsmith/guard.py` script whatever the
+  interpreter, and the installer refuses to write a hook command that it cannot read back.
 - [x] 2026-12-13 — Found in a review of the guard installer: no test covered a re-pin over a
   settings file that existed before the guard. With the re-pin branch of `guard_install.install`
   removed, every guard install test still passed, yet `--without-guard` then rewrote the person's

@@ -49,7 +49,6 @@ LOG_NAME = "guard-events.jsonl"
 STATE_KEY = "guard_files"
 HOOK_TIMEOUT_S = 30
 CLAUDE_MIN_VERSION = (2, 1, 295)  # the first release with the onFailure hook field
-_PYTHON = re.compile(r"(?i)(?:python(?:[0-9.]+)?|py)(?:\.exe)?")
 
 
 class GuardInstallError(RuntimeError):
@@ -133,6 +132,17 @@ def hook_arguments(python: str, root: Path, adapter: str, policy_sha256: str) ->
                             folder / "logs" / LOG_NAME)
 
 
+def checked_command(arguments: list[str], quote: Callable[..., str]) -> str:
+    """The hook command for these guard arguments, refused unless parse_command reads it back: a hook
+    the installer cannot recognise later could never be re-pinned or removed."""
+    command = quote(*arguments)
+    expected = {"python": arguments[0], "script": str(Path(arguments[2])), "adapter": arguments[3],
+                "policy": arguments[5], "sha256": arguments[7], "log": arguments[9]}
+    if parse_command(command) != expected:
+        raise GuardInstallError(f"Refusing to write a guard hook that AgentSmith could not find again: {command}")
+    return command
+
+
 def guard_hook_events(client: str, repo: Path, arm_dir: Path, hook_log: Path, *,
                       allow_roots: Iterable[str | Path] | None = None, python: str | None = None) -> dict[str, Any]:
     """The hook events an evaluation run gives `client` ("claude", "codex" or "freehand").
@@ -162,15 +172,17 @@ def guard_hook_events(client: str, repo: Path, arm_dir: Path, hook_log: Path, *,
 
 
 def parse_command(command: Any) -> dict[str, str] | None:
-    """The guard call a hook command makes, or None. Only guard.py in a .agentsmith folder counts,
-    so another tool's guard.py is never treated, or removed, as AgentSmith's."""
+    """The guard call a hook command makes, or None: `<interpreter> [-I] <folder>/.agentsmith/guard.py
+    <adapter> ...`. The script decides, not the interpreter's name, so a hook that runs python3.14t or
+    pypy3 is found again. Only guard.py in a .agentsmith folder counts, so another tool's guard.py is
+    never treated, or removed, as AgentSmith's."""
     if not isinstance(command, str):
         return None
     try:
         words = [word.strip('"') for word in shlex.split(command, posix=os.name != "nt")]
     except ValueError:
         return None
-    if len(words) < 3 or not _PYTHON.fullmatch(Path(words[0]).name):
+    if len(words) < 3:
         return None
     index = 2 if words[1] == "-I" else 1
     script = Path(words[index]) if index < len(words) else Path()
@@ -345,15 +357,18 @@ def install(host: Host, *, root: Path, scope: str, target: Path | None, configs:
         host.say(f"kept the existing guard policy {policy} and pinned its current contents")
     else:
         data = render_policy(default_policy(scope, target))
+    digest = sha256(data)
+    # Every command is checked before the first write, so a refused one leaves nothing behind.
+    commands = {agent: checked_command(hook_arguments(python, root, agent, digest), quote) for agent, _ in configs}
+    if not os.path.lexists(policy):
         if dry_run:
             host.say(f"DRY RUN — would write the guard policy {policy}")
         else:
             host.write_bytes(policy, data)
-            records[str(policy)] = {"before": None, "after": sha256(data), "backup": None}
+            records[str(policy)] = {"before": None, "after": digest, "backup": None}
             host.ok(f"wrote the guard policy {policy}")
-    digest = sha256(data)
     for agent, path in configs:
-        command = quote(*hook_arguments(python, root, agent, digest))
+        command = commands[agent]
         before, current = _read_config(path)
         rendered = render_config(agent, add_hook(agent, current, command))
         if before is not None and before.replace(b"\r\n", b"\n") == rendered.encode("utf-8"):

@@ -63,6 +63,42 @@ class PureTests(unittest.TestCase):
         self.assertIsNone(guard_install.parse_command("python3 /opt/tools/guard.py claude --policy p"))
         self.assertIsNone(guard_install.parse_command("python3 .agentsmith/agentsmith.py hook memory-startup"))
 
+    def test_any_interpreter_name_counts_when_the_script_is_the_agentsmith_guard(self):
+        """A guard hook is known by its script, so a free-threaded or PyPy interpreter still counts."""
+        for python in ("/opt/py/bin/python3.14t", "/opt/pypy/bin/pypy3", "C:/Python/pythonw.exe", "/usr/bin/python3"):
+            with self.subTest(python=python):
+                command = agentsmith.native_command(
+                    *guard_install.hook_arguments(python, Path("/p"), "codex", "b" * 64))
+                parsed = guard_install.parse_command(command)
+                self.assertIsNotNone(parsed, command)
+                self.assertEqual((parsed["python"], parsed["adapter"], parsed["sha256"]), (python, "codex", "b" * 64))
+                self.assertEqual(agentsmith.managed_hook_name(command), "guard")
+        for foreign in ("node /opt/tools/guard.py claude --policy /p", "python3 -I /p/.agentsmith/guard.py cursor",
+                        "/p/.agentsmith/guard.py claude --policy /p"):
+            with self.subTest(foreign=foreign):
+                self.assertIsNone(guard_install.parse_command(foreign))
+
+    def test_install_refuses_a_hook_command_it_cannot_read_back(self):
+        """A command the installer would not recognise later could never be re-pinned or removed."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            settings = root / ".claude" / "settings.json"
+            notes: list[str] = []
+            host = guard_install.Host(
+                write_bytes=lambda path, data: (path.parent.mkdir(parents=True, exist_ok=True), path.write_bytes(data)),
+                write_text=lambda path, text: (path.parent.mkdir(parents=True, exist_ok=True),
+                                               path.write_text(text, encoding="utf-8")),
+                backup=lambda path: None, note_created=lambda path, state_root: None,
+                remove_emptied=lambda path, state_root, empty: path.unlink(), load_state=lambda state_root: {},
+                record_state=lambda state_root, key, value: None, say=notes.append, ok=notes.append,
+                warn=notes.append)
+            with self.assertRaises(guard_install.GuardInstallError):
+                guard_install.install(host, root=root, scope="project", target=root, configs=[("claude", settings)],
+                                      python="/usr/bin/python3", quote=lambda *words: "echo not the guard",
+                                      dry_run=False)
+            self.assertFalse(settings.exists(), "a hook was written before the command was checked")
+            self.assertFalse(guard_install.policy_path(root).exists(), "the policy was written before the check")
+
     def test_claude_hook_has_no_matcher_and_blocks_on_failure(self):
         data = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "foreign"}]}]}}
         added = guard_install.add_hook("claude", data, "python3 -I /p/.agentsmith/guard.py claude --policy /p --policy-sha256 x")
@@ -291,6 +327,32 @@ class ProjectInstallTests(InstallFixture):
         removed = self.ok("install", "--agent", "claude,codex", "--uninstall", "--target", str(self.project))
         self.assertTrue(policy.is_file(), "uninstall deleted a policy the person edited")
         self.assertIn("kept the guard policy", removed.stderr)
+
+    @unittest.skipIf(os.name == "nt", "a renamed python.exe cannot start without its folder's DLLs")
+    def test_an_unusual_interpreter_name_installs_once_and_uninstalls_cleanly(self):
+        """python3.14t and pypy3 do not match a python* pattern; the hook must still be found again."""
+        for name in ("python3.14t", "pypy3"):
+            with self.subTest(interpreter=name):
+                project = self.base / f"project {name}"
+                project.mkdir()
+                python = self.bin / name
+                python.symlink_to(sys.executable)
+                def run(*arguments: str) -> subprocess.CompletedProcess:
+                    result = subprocess.run([str(python), str(CORE), *arguments], cwd=self.base, env=self.env,
+                                            text=True, encoding="utf-8", errors="replace", capture_output=True,
+                                            check=False, timeout=180)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    return result
+                run("install", "--agent", "codex", "--profile", "software-dev", "--assemble-only",
+                    "--target", str(project), "--with-guard")
+                hooks = project / ".codex" / "hooks.json"
+                self.assertEqual(guard_install.parse_command(self.guard_commands(hooks, "codex")[0])["python"],
+                                 str(python))
+                run("install", "--target", str(project), "--with-guard")
+                self.assertEqual(len(self.guard_commands(hooks, "codex")), 1, "a re-run added a second guard hook")
+                run("install", "--agent", "codex", "--uninstall", "--target", str(project))
+                self.assertFalse(hooks.exists(), "uninstall left a guard hook behind")
+                self.assertFalse((project / ".agentsmith" / "guard-policy.json").exists())
 
     def test_an_invalid_policy_stops_the_install_before_any_hook_is_written(self):
         policy = self.project / ".agentsmith" / "guard-policy.json"
