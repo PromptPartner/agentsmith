@@ -6487,7 +6487,9 @@ def hook_firing_report(target: Path, hooks: dict[str, Any], counts: dict[str, in
         age_days = (time.time() - record.stat().st_mtime) / 86400
     except OSError:
         age_days = 0.0
-    unused = sorted(installed - set(counts)) if age_days >= HOOK_LOG_WINDOW_DAYS else []
+    # The guard logs to its own guard-events.jsonl and runs on every tool call; its row in the
+    # doctor report says whether it is active, so silence here would be a false alarm.
+    unused = sorted(installed - set(counts) - {"guard"}) if age_days >= HOOK_LOG_WINDOW_DAYS else []
     warnings = []
     if unused:
         warnings.append(doctor_warning(

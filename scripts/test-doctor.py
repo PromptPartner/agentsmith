@@ -1052,6 +1052,25 @@ class HookFiringLogTests(unittest.TestCase):
         ).stdout
         self.assertIn("hook firings (30 days): handoff-on-keyword=1", text)
 
+    def test_the_guard_is_not_called_unused_for_logging_elsewhere(self) -> None:
+        """The guard logs to guard-events.jsonl, not hook-events.jsonl, and fires on every tool call.
+        Doctor reads the user's settings file, so the user-wide guard is the one it would see."""
+        guarded = subprocess.run(
+            [sys.executable, str(CORE), "install", "--global", "--agent", "claude", "--with-guard"],
+            cwd=ROOT, env=self.env, text=True, capture_output=True, check=False,
+        )
+        self.assertEqual(guarded.returncode, 0, guarded.stdout + guarded.stderr)
+        os.utime(self.project / ".agentsmith" / "state.json", (0, 0))
+        result = subprocess.run(
+            [sys.executable, str(CORE), "doctor", "--agent", "claude", "--target", str(self.project), "--json"],
+            cwd=ROOT, env=self.env, text=True, capture_output=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        report = json.loads(result.stdout)["claude"]
+        self.assertIn("guard", report["hook_firings"]["installed"], "doctor did not see the guard hook at all")
+        self.assertNotIn("guard", report["hook_firings"]["unused"])
+        self.assertTrue(report["hook_firings"]["unused"], "the check itself stopped naming silent hooks")
+
     @unittest.skipIf(os.name == "nt" or not shutil.which("bash") or not shutil.which("git"), "POSIX Git hook")
     def test_shell_git_hook_records_a_block(self) -> None:
         subprocess.run(["git", "-C", str(self.project), "init", "-q", "-b", "master"], check=True)

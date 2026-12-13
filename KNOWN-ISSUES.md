@@ -3,6 +3,16 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-13 — Found in a review of the guard installer, and reproduced in a temporary home with a
+  guard that had just logged two decisions: once the installation was 30 days old, `doctor` warned
+  `hook-unused-30-days` for `guard` and advised removing it. The unused-hook check counts only
+  `hook-events.jsonl`, and the guard logs to `guard-events.jsonl`. Fixed: the guard is left out of
+  that check; doctor's guard row already says whether it is active.
+- [ ] 2026-12-13 — Found while testing the doctor fix above: doctor's hook check reads
+  `~/.claude/settings.json` and the project's `.claude/settings.json`, not
+  `.claude/settings.local.json`. AgentSmith's own project hooks are not written there except the
+  guard, which doctor checks on its own row, so nothing is misreported today. A hook a person moves
+  into the local file is not listed. Fix direction: read the local file too.
 - [x] 2026-12-13 — Found in a review of the guard installer, by reading `guard_install.py`: the module
   docstring said evaluation runs write "the same policy" as an install, but `guard_hook_events`
   leaves out the temporary folder on purpose (trials run there, so allowing it would allow the
