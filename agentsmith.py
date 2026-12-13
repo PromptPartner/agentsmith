@@ -9285,6 +9285,9 @@ def secret_scan_root(target: str | None) -> Path:
         ["git", "-C", str(candidate), "rev-parse", "--show-toplevel"],
         capture_output=True,
         text=True,
+        # Git prints paths in UTF-8; the Windows default (cp1252) would garble a non-ASCII folder.
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     return Path(result.stdout.strip()).resolve() if result.returncode == 0 else candidate
@@ -9339,7 +9342,8 @@ def tracked_secret_records(root: Path) -> Iterable[tuple[str, int, str]]:
         ["git", "-C", str(root), "ls-files", "-z"], capture_output=True, check=False
     )
     if result.returncode:
-        raise CliError(f"secret-scan --all needs a Git repository: {root}")
+        reason = result.stderr.decode("utf-8", "replace").strip()
+        raise CliError(f"secret-scan --all needs a Git repository: {root}" + (f"\n{reason}" if reason else ""))
     for raw in result.stdout.split(b"\0"):
         if not raw:
             continue
