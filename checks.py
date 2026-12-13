@@ -14,7 +14,7 @@ run (a missing or undecodable file, an unsupported suffix, a bad option).
 
 Each check module registers its kinds with `register(kinds, redact=...)`: one parser per kind, with
 `check_handler` set to a function that takes the parsed arguments and returns the exit code.
-`agentsmith.py` calls every module's `register` from `register_check_kinds`.
+`agentsmith.py` calls `register` on every module named in its `CHECK_MODULES`.
 
 This module also serves verification discovery (`discover_data`) and the preset launcher rewrite.
 """

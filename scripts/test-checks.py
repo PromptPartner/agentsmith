@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -352,6 +353,32 @@ class CliTests(Fixture):
                                 capture_output=True, check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout.strip(), "keys True")
+
+    def test_agentsmith_still_works_without_checks_beside_it(self) -> None:
+        # Helper modules are optional: only their own command may need them (as in copy_runtime).
+        bare = self.root / "bare"
+        for directory in ("core", "profiles", "config", "templates"):
+            shutil.copytree(ROOT / directory, bare / directory)
+        shutil.copy2(CORE, bare / "agentsmith.py")
+        project = self.root / "project"
+        project.mkdir()
+        self.write("data/orders.csv", ORDERS, base=project)
+        core = [sys.executable, str(bare / "agentsmith.py")]
+
+        def run(*arguments: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run([*core, *arguments], cwd=self.home, env=self.env, text=True,
+                                  capture_output=True, check=False)
+
+        installed = run("install", "--agent", "codex", "--profile", "data-crunching", "--assemble-only",
+                        "--target", str(project))
+        self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)
+        discovered = run("verify", "discover", "--target", str(project), "--json")
+        self.assertEqual(discovered.returncode, 0, discovered.stdout + discovered.stderr)
+        self.assertNotIn("data-structure", {item["label"] for item in json.loads(discovered.stdout)["proposed_phases"]})
+        missing = run("check", "schema", str(project / "data" / "orders.csv"))
+        self.assertEqual(missing.returncode, 2, missing.stdout + missing.stderr)
+        self.assertIn("checks.py", missing.stdout + missing.stderr)
+        self.assertNotIn("Traceback", missing.stdout + missing.stderr)
 
     def test_exit_codes_and_the_json_report(self) -> None:
         self.write("raw.csv", ORDERS)

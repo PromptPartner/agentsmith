@@ -4481,7 +4481,10 @@ def scaffold_project(target: Path, profiles: list[str], agents: list[str], args:
             preset = ROOT / "config" / "verify-presets" / f"{profile}.conf"
             if preset.exists():
                 # Presets name the POSIX launcher; write the one this platform and install can run.
-                text = import_check_module("checks").preset_for_target(preset.read_text(encoding="utf-8"), target)
+                text = preset.read_text(encoding="utf-8")
+                checks = optional_check_module("checks")
+                if checks is not None:
+                    text = checks.preset_for_target(text, target)
                 chunks.append(text.rstrip())
         chunks.append('unwired :: echo "wire real verification phases in .harness/verify.conf" && exit 1')
         atomic_write(conf, "\n".join(chunks) + "\n")
@@ -7161,8 +7164,8 @@ def verification_phase_categories(label: str, command: str) -> list[str]:
     python_module = tail[1] if executable in {"python", "python3", "py"} and len(tail) >= 2 and tail[0] == "-m" else ""
     # `agentsmith check <kind>` and `secret-scan` count through any launcher: on PATH or the project's own.
     launcher = executable.replace("\\", "/").rsplit("/", 1)[-1]
-    checks = import_check_module("checks")
-    data_check = checks.CHECK_CATEGORIES.get(checks.check_kind(arguments) or "")
+    checks = optional_check_module("checks")
+    data_check = checks.CHECK_CATEGORIES.get(checks.check_kind(arguments) or "") if checks is not None else None
     categories: list[str] = []
     if label_tokens & {"build", "compile"} or (
         executable in {"go", "cargo"} and tail[:1] == ["build"]
@@ -7457,9 +7460,9 @@ def build_verification_plan(target: Path) -> dict[str, Any]:
     # Data work is seen by file names alone: discovery reads no data bytes, and data files can run to
     # gigabytes, so they are evidence (a new or removed one still makes a saved plan stale) but are
     # left out of the content fingerprint.
-    checks = import_check_module("checks")
+    checks = optional_check_module("checks")
     hashed_paths = {item["path"] for item in evidence}
-    data = checks.discover_data(target)
+    data = checks.discover_data(target) if checks is not None else {"signals": [], "total": 0, "tabular": [], "roots": []}
     for path, detail in data["signals"]:
         evidence.append({"kind": "source", "path": path, "detail": detail})
 
@@ -7634,8 +7637,9 @@ def build_verification_plan(target: Path) -> dict[str, Any]:
             "code": "data-evidence-truncated",
             "message": f"{data['total']} data files were found; the first {len(data['signals'])} are listed as evidence.",
         })
-    configured_checks = {checks.command_check_kind(command) for _, _, command, _ in existing_runtime}
-    if data["total"] and not configured_checks & checks.HAND_WRITTEN_KINDS:
+    if data["total"] and not {
+        checks.command_check_kind(command) for _, _, command, _ in existing_runtime
+    } & checks.HAND_WRITTEN_KINDS:
         warnings.append({
             "code": "data-checks-by-hand",
             "message": (
@@ -8105,14 +8109,37 @@ def import_check_module(name: str) -> Any:
         sys.dont_write_bytecode = previous
 
 
-def register_check_kinds(kinds: Any) -> None:
-    """Each check module adds its kinds to `agentsmith check` with one register call."""
+def optional_check_module(name: str) -> Any | None:
+    """Helper modules are optional, as in copy_runtime: agentsmith.py runs alone, only their command needs them."""
+    try:
+        return import_check_module(name)
+    except ImportError:
+        return None
+
+
+# Each module adds its kinds to `agentsmith check` through `register(kinds, *, redact)`, where `kinds` is the
+# subparsers action. A new check module is one more name here and a hiddenimports entry in agentsmith.spec.
+CHECK_MODULES = ("checks",)
+
+
+def register_check_kinds(check: argparse.ArgumentParser) -> None:
+    modules = [module for module in map(optional_check_module, CHECK_MODULES) if module is not None]
+    if not modules:
+        # Keep the command, so running it says what is missing instead of listing no kinds.
+        check.add_argument("arguments", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
+        return
+    kinds = check.add_subparsers(dest="check_kind", required=True, metavar="KIND")
     redact = lambda text: redact_secret_text(text)[0]  # noqa: E731
-    import_check_module("checks").register(kinds, redact=redact)
+    for module in modules:
+        module.register(kinds, redact=redact)
 
 
 def cmd_check(args: argparse.Namespace) -> int:
-    return args.check_handler(args)
+    handler = getattr(args, "check_handler", None)
+    if handler is None:
+        raise CliError(f"agentsmith check needs checks.py beside {Path(__file__).name}; "
+                       "install or update AgentSmith from a full release")
+    return handler(args)
 
 
 def verify_timestamp() -> str:
@@ -10073,7 +10100,7 @@ def parser() -> argparse.ArgumentParser:
     check = sub.add_parser(
         "check", description="Run one check on data files, for a verify phase. "
                              "Exit 0 passed, 1 failed, 2 could not run. Each kind has its own --help.")
-    register_check_kinds(check.add_subparsers(dest="check_kind", required=True, metavar="KIND"))
+    register_check_kinds(check)
     integration = sub.add_parser(
         "validate-integration",
         description="validate a structured integration checkpoint without installing or launching it",
