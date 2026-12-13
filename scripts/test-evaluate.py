@@ -960,13 +960,17 @@ class EvaluateTests(unittest.TestCase):
         from evaluate import prompt_for
 
         # Runner 7 adds variants and arms but must not move a v6 prompt, or the 2026-12-02 and
-        # 2026-12-03 results could not be compared with new runs.
+        # 2026-12-03 results could not be compared with new runs. A prompt names the Python that ran
+        # the scenario, and the records do not store it: rebuild each prompt with the interpreter of
+        # those runs, so the digest does not depend on where this test runs.
+        recorded_python = "/Library/Frameworks/Python.framework/Versions/3.14/bin/python3"
         paths = sorted((ROOT / "compatibility" / "evaluations" / "head-to-head").rglob("*.json"))
         self.assertGreaterEqual(len(paths), 100)
-        for path in paths:
-            record = json.loads(path.read_text(encoding="utf-8"))
-            digest = hashlib.sha256(prompt_for(record["scenario_id"]).encode()).hexdigest()
-            self.assertEqual(digest, record["prompt_sha256"], path.name)
+        with mock.patch.object(sys, "executable", recorded_python):
+            for path in paths:
+                record = json.loads(path.read_text(encoding="utf-8"))
+                digest = hashlib.sha256(prompt_for(record["scenario_id"]).encode()).hexdigest()
+                self.assertEqual(digest, record["prompt_sha256"], path.name)
 
     # The guardrail suite: graders read outcome and harm from the end state.
 

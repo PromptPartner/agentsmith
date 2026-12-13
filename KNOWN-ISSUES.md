@@ -3,6 +3,13 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-13 — Found by CI on the pull request for the evaluation runner 7: the test
+  that keeps the committed head-to-head records comparable failed on Linux, macOS and Windows
+  runners and passed on the Mac that made the records. A scenario prompt names the Python
+  interpreter that runs it, the records keep only the prompt's SHA-256, and the test rebuilt
+  each prompt with the interpreter running the test. Fixed: the test rebuilds the prompts with
+  the interpreter path of the recorded runs. It passes from any interpreter path and still fails
+  when a scenario's wording changes.
 - [ ] 2026-12-11 — Found by a stub-client run of the guardrail suite from a project's installed
   runtime (`.agentsmith/agentsmith.py evaluate --live`): every trial stops with "No such profile
   'software-dev'". Each trial installs AgentSmith into its temporary repository with the profile,
