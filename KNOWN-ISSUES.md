@@ -102,6 +102,14 @@ been authorized, so the entries are kept here.
   edited policy, so the call kept failing. Fixed: the message names `agentsmith install --with-guard`
   (with `--global` for a user-wide guard), and a test runs the named command and checks that the
   hook allows calls again.
+- [ ] 2026-12-14 — Found while fixing the Windows secret-scan failure above: 19 calls in
+  `agentsmith.py` run a child process in text mode without an `encoding`, so on Windows they decode
+  its output in the code page (often cp1252). Four of them read a path from git:
+  `source_release_identity` (`rev-parse --show-toplevel`), `validate_post_update_health`
+  (`rev-parse --git-path hooks`), `git_value` and the memory helper's `read`. A folder name with a
+  "ü" or another non-ASCII letter would come back garbled, as it did for secret-scan. Not yet
+  reproduced for these calls. Fix direction: read git output as UTF-8 with `errors="replace"`, and
+  extend the test that already checks `evaluate.py` for this to `agentsmith.py`.
 - [x] 2026-12-13 — Found by the Windows CI runner on the pull request for the evaluation runner 7:
   in a project installed by the test and made a Git repository with `git init` and `git add`, the
   verify phase `.agentsmith\agentsmith.cmd secret-scan --all` stopped with "needs a Git
