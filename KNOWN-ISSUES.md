@@ -102,13 +102,13 @@ been authorized, so the entries are kept here.
   edited policy, so the call kept failing. Fixed: the message names `agentsmith install --with-guard`
   (with `--global` for a user-wide guard), and a test runs the named command and checks that the
   hook allows calls again.
-- [ ] 2026-12-13 — Found by the Windows CI runner on the pull request for the evaluation runner 7:
+- [x] 2026-12-13 — Found by the Windows CI runner on the pull request for the evaluation runner 7:
   in a project installed by the test and made a Git repository with `git init` and `git add`, the
   verify phase `.agentsmith\agentsmith.cmd secret-scan --all` stopped with "needs a Git
-  repository". The same test passes on Linux and macOS. The folder name holds a "ü". The cause
-  is not known yet, because the message dropped git's own reason. Changed so far: the message now
-  includes git's reason, and `secret_scan_root` reads git's path as UTF-8 (the Windows default,
-  cp1252, would garble a non-ASCII folder name).
+  repository". The same test passes on Linux and macOS. The folder name holds a "ü". Fixed:
+  `secret_scan_root` reads git's path as UTF-8 (the Windows default, cp1252, garbled the folder
+  name), and the message includes git's own reason. The test passed on both Windows runs that
+  followed, so the decoding was the cause.
 - [x] 2026-12-13 — Found by the Windows CI runner on the pull request for the evaluation runner 7:
   two evaluation tests read the output of `agentsmith evaluate` as UTF-8, but the child process
   wrote it in the Windows default, cp1252. A "ü" in the output (byte 0xfc) stopped the reader
