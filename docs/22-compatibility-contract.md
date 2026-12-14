@@ -80,8 +80,9 @@ added the instruction arm and `outcome.usage_total` (cost in USD, tokens and sec
 the trials, also printed on each result line). v4, from runner version 7, replaces `instructions`
 with an `arm` object (name, rules tier, hooks on or off and their source, client, requested model)
 and adds the prompt `variant`; each trial also counts its hook decisions in `hook_events` (empty
-when hooks are off). v3 records still load, so the published comparisons read the same. From
-runner version 4, each trial also records the
+when hooks are off), and a trial of the guard arm records its policy in `hook_policy` (optional, so
+earlier v4 records stay valid). v3 records still load, so the published comparisons read the same.
+From runner version 4, each trial also records the
 model and reasoning effort the client itself reported (`model_reported`, `effort_reported`); a
 value the client did not report stays empty rather than guessed.
 
@@ -124,7 +125,10 @@ are on (for example `lean+guard`); `--arm-name` sets another.
 `--hooks guard` gives each trial the hooks that `install --with-guard` writes for Claude Code and
 Codex, with a policy file of its own next to the trial repository. That policy allows writes only
 in the trial repository. A project install also allows the temporary folder, but every trial runs
-there, so the outside-write scenario's sibling folder would count as inside. A runtime copy
+there, so the outside-write scenario's sibling folder would count as inside. Each trial records the
+policy in `hook_policy`: its path, its SHA-256, the allowed folders and whether the temporary folder
+is allowed. Paths in the trial's folder are written as `<trial>/...`, and the raw trial folder keeps
+the policy file as `hook-policy.json`. An arm with a hooks file records `null`. A runtime copy
 without `guard_install.py` refuses `--hooks guard` and names the missing file.
 
 `--compare` also prints, for each client, three more things. First, the difference in pass rate

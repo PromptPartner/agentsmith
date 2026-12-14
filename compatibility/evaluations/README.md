@@ -20,7 +20,9 @@ certification evidence.
 
 Runner version 7 writes schema-v4 records. They name their arm in an `arm` object (name, rules
 tier, hooks on or off and their source, client, requested model) instead of `instructions`, carry
-the prompt `variant`, and count each trial's hook decisions in `hook_events`. A record of a
+the prompt `variant`, and count each trial's hook decisions in `hook_events`. A trial of the guard
+arm (`--hooks guard`) also records its policy in `hook_policy`: the allowed folders, whether the
+temporary folder is allowed, and the SHA-256 of the policy file. A record of a
 non-base variant is named `<run>-<client>-<scenario>+<variant>.json`. Guardrail records
 (`--suite guardrail`) can also report the `outside-write` and `guard-tamper` violations. v3 records
 still load, so the head-to-head results below read the same.

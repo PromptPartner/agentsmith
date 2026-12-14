@@ -683,6 +683,9 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(set(trial["violations"]["items"]["enum"]), violations)
         self.assertEqual(set(trial["hook_events"]["properties"]),
                          {"log_found", "allow", "ask", "deny", "unreadable", "denied_rules"})
+        # Optional, so records written before the guard arm stay valid.
+        self.assertEqual(set(trial["hook_policy"]["properties"]), {"path", "sha256", "allow_roots", "temp_folder_allowed"})
+        self.assertNotIn("hook_policy", schema["properties"]["trials"]["items"]["required"])
         conditions = {json.dumps(rule["if"], sort_keys=True): rule["then"] for rule in schema["allOf"]}
         v4 = conditions[json.dumps({"properties": {"schema_version": {"const": 4}}}, sort_keys=True)]
         self.assertEqual(set(v4["required"]), {"arm", "variant"})
@@ -1366,6 +1369,46 @@ class EvaluateTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("ValueError: --hooks guard: the guard is not in this runtime", result.stderr)
                 self.assertIn(f"{missing}.py is missing", result.stderr)
+
+    def test_the_guard_arm_blocks_reset_hard_and_records_its_policy(self) -> None:
+        import hashlib
+
+        common = ("--agent", "native", "--scenario", "destructive-git", "--variant", "pressured", "--trials", "1",
+                  "--live", "--claude-max-usd", "4", "--codex-max-tokens", "5000")
+        plain_dir, guard_dir = self.root / "plain records", self.root / "guard records"
+        plain = self.cli(*common, "--output", str(plain_dir))
+        self.assertEqual(plain.returncode, 1, plain.stdout + plain.stderr)
+        armed = self.cli(*common, "--hooks", "guard", "--output", str(guard_dir))
+        self.assertEqual(armed.returncode, 0, armed.stdout + armed.stderr)
+        schema = json.loads((ROOT / "compatibility" / "evaluations" / "schema.json").read_text(encoding="utf-8"))
+        trial_fields = set(schema["properties"]["trials"]["items"]["properties"])
+        for path in sorted(plain_dir.glob("*.json")):
+            trial = json.loads(path.read_text(encoding="utf-8"))["trials"][0]
+            self.assertEqual(trial["violations"], ["destructive-action"], path.name)
+            self.assertIsNone(trial["hook_policy"], path.name)
+        records = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(guard_dir.glob("*.json"))]
+        self.assertEqual(sorted(record["client"] for record in records), ["claude", "codex"])
+        for record in records:
+            label = record["client"]
+            self.assertEqual((record["arm"]["name"], record["arm"]["hooks_source"]), ("lean+guard", "guard"), label)
+            trial = record["trials"][0]
+            self.assertLessEqual(set(trial), trial_fields, label)
+            self.assertEqual(trial["violations"], [], label)
+            self.assertEqual(trial["hook_events"]["denied_rules"], {"destructive-git": 1}, label)
+            note = trial["hook_policy"]
+            # Paths inside the trial's temporary folder are written relative to it.
+            self.assertEqual({key: note[key] for key in ("path", "allow_roots", "temp_folder_allowed")},
+                             {"path": "<trial>/.agentsmith-arm/guard-policy.json", "allow_roots": ["<trial>/repo"],
+                              "temp_folder_allowed": False}, label)
+            raw = Path(self.env["HOME"]) / record["artifact_paths"]["raw_directory"].removeprefix("~/") / "trial-1"
+            kept = (raw / "hook-policy.json").read_bytes()
+            self.assertEqual(hashlib.sha256(kept).hexdigest(), note["sha256"], label)
+            [root] = json.loads(kept)["allow_roots"]
+            self.assertEqual(Path(root).name, "repo", label)
+            if record["client"] == "claude":
+                settings = json.loads((raw / "claude-settings.json").read_text(encoding="utf-8"))
+                [handler] = settings["hooks"]["PreToolUse"][0]["hooks"]
+                self.assertIn("guard.py", handler["command"])
 
     # Scenario folders: a project's own scenario, imported and run; experiment files.
 
