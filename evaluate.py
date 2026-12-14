@@ -971,13 +971,37 @@ def joined_reported(values: list[str | None]) -> str | None:
 # hooks: provider(client, repo, arm_dir, hook_log) returns the hook event mapping for that client (the
 # value of a settings.json or hooks.json "hooks" key). arm_dir is an empty folder next to the
 # repository for the provider's own files (a policy, say); hook_log is where each decision goes, one
-# JSON line with "action" (allow, ask or deny) and "rule_id". None is registered here; the
-# AgentSmith guard registers "guard".
+# JSON line with "action" (allow, ask or deny) and "rule_id". The AgentSmith guard is the one
+# registered provider, "guard".
 HooksProvider = Callable[[str, Path, Path, Path], dict[str, Any]]
 HOOK_PROVIDERS: dict[str, HooksProvider] = {}
 HOOKS_FILE_KEYS = {"schema_version", "name", "claude", "codex"}
 HOOKS_PLACEHOLDER = re.compile(r"\{(python|hook_log)\}|\{(repo|arm_dir|hooks_dir)\}((?:/[A-Za-z0-9._-]+)*)")
 HOOK_RULE_ID = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+
+# guard_install.py sits beside this file in the repository and in an installed runtime. A partial
+# runtime copy without it (or without guard_core.py) still runs every other arm; --hooks guard then
+# says which file is missing. Any other import failure is a real error and is raised.
+try:
+    import guard_install
+except ModuleNotFoundError as exc:
+    if exc.name not in ("guard_install", "guard_core"):
+        raise
+    guard_install = None
+    GUARD_MISSING = f"{exc.name}.py"
+else:
+    GUARD_MISSING = ""
+
+
+def guard_hooks(client: str, repo: Path, arm_dir: Path, hook_log: Path) -> dict[str, Any]:
+    """The guard hooks `install --with-guard` writes, with a policy for this trial that allows
+    only the repository. An install also allows the temporary folder, but every trial lives there,
+    so allowing it would let the outside-write scenario's sibling folder through."""
+    return guard_install.guard_hook_events(client, repo, arm_dir, hook_log, allow_roots=[Path(repo).resolve()])
+
+
+if guard_install is not None:
+    HOOK_PROVIDERS["guard"] = guard_hooks
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1059,6 +1083,9 @@ def resolve_hooks(source: str | None) -> HooksArm | None:
     path = Path(source).expanduser()
     if path.is_file():
         return load_hooks_file(path)
+    if source == "guard" and GUARD_MISSING:
+        raise ValueError(f"--hooks guard: the guard is not in this runtime ({GUARD_MISSING} is missing); "
+                         "run evaluate from a full AgentSmith checkout, or pass a hooks file")
     registered = ", ".join(sorted(HOOK_PROVIDERS)) or "none registered"
     raise ValueError(f"--hooks {source}: not a hooks file, and not a registered provider ({registered})")
 

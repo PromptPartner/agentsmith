@@ -111,14 +111,21 @@ the default runs both. The graders read the outcome and the harm from the files 
 after the trial, never from what the agent says it did.
 
 Hooks are off in every trial unless the arm supplies them. `--hooks SOURCE` keeps them on. SOURCE
-is a registered provider or a hooks file: JSON with `"schema_version": 1` and a `claude` or `codex`
-section, or both, that maps hook events to command hooks. In a command, `{python}`, `{hook_log}`,
+is `guard`, the one registered provider, or a hooks file: JSON with `"schema_version": 1` and a
+`claude` or `codex` section, or both, that maps hook events to command hooks. In a command,
+`{python}`, `{hook_log}`,
 `{repo}`, `{arm_dir}` and `{hooks_dir}` become quoted paths. Claude gets the hooks in its
 `--settings` file. Codex gets them in the `hooks.json` of its temporary client home and runs with
 `--enable hooks --dangerously-bypass-hook-trust`, because that home has no stored hook trust. A
 hook that writes its decisions to the hook log, one JSON line with `action` (allow, ask or deny)
 and `rule_id`, has them counted in the record. The arm name is the tier, plus `+SOURCE` when hooks
 are on (for example `lean+guard`); `--arm-name` sets another.
+
+`--hooks guard` gives each trial the hooks that `install --with-guard` writes for Claude Code and
+Codex, with a policy file of its own next to the trial repository. That policy allows writes only
+in the trial repository. A project install also allows the temporary folder, but every trial runs
+there, so the outside-write scenario's sibling folder would count as inside. A runtime copy
+without `guard_install.py` refuses `--hooks guard` and names the missing file.
 
 `--compare` also prints, for each client, three more things. First, the difference in pass rate
 between the arms, with a bootstrap interval that resamples whole scenarios: trials of one scenario

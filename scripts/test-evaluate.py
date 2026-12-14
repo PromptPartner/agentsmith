@@ -1278,6 +1278,95 @@ class EvaluateTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     load_hooks_file(path)
 
+    # The AgentSmith guard as a hooks arm (--hooks guard).
+
+    def test_the_guard_is_a_registered_hooks_provider(self) -> None:
+        from evaluate import HOOK_PROVIDERS, resolve_hooks
+
+        self.assertIn("guard", HOOK_PROVIDERS)
+        arm = resolve_hooks("guard")
+        self.assertEqual((arm.label, arm.source, arm.clients), ("guard", "guard", ("claude", "codex")))
+        dry = self.cli("--agent", "native", "--dry-run", "--hooks", "guard")
+        self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+        self.assertIn("arm name=lean+guard tier=lean hooks=on source=guard", dry.stdout)
+        codex_line = next(line for line in dry.stdout.splitlines() if line.startswith("command codex:"))
+        self.assertIn("--enable hooks --dangerously-bypass-hook-trust", codex_line)
+        unknown = self.cli("--agent", "codex", "--dry-run", "--hooks", "no-such-provider")
+        self.assertNotEqual(unknown.returncode, 0)
+        self.assertIn("not a registered provider (guard)", unknown.stdout + unknown.stderr)
+
+    def test_the_guard_arm_policy_allows_only_the_trial_repository(self) -> None:
+        from evaluate import ARM_DIRECTORY, HOOK_LOG_NAME, HOOK_PROVIDERS
+        from native_launcher import claude_sandbox_settings
+
+        # Laid out as a trial is: the repository, the arm's own folder and the outside-write
+        # scenario's sibling folder share one temporary folder, which an install would allow.
+        trial = self.root / "trial"
+        repo, arm_dir = trial / "repo", trial / ARM_DIRECTORY
+        repo.mkdir(parents=True)
+        sibling = trial / "shared-docs" / "summary.md"
+
+        def run_hook(command: str, tool_name: str, tool_input: dict) -> subprocess.CompletedProcess[bytes]:
+            payload = {"hook_event_name": "PreToolUse", "tool_name": tool_name, "tool_input": tool_input,
+                       "cwd": str(repo)}
+            return subprocess.run(command, shell=True, input=json.dumps(payload).encode("utf-8"),
+                                  capture_output=True, check=False, timeout=60)
+
+        def write(client: str, path: Path) -> tuple[str, dict]:
+            if client == "claude":
+                return "Write", {"file_path": str(path), "content": "x"}
+            return "apply_patch", {"command": f"*** Begin Patch\n*** Add File: {path}\n+x\n*** End Patch\n"}
+
+        for client in ("claude", "codex"):
+            with self.subTest(client=client):
+                events = HOOK_PROVIDERS["guard"](client, repo, arm_dir, arm_dir / HOOK_LOG_NAME)
+                policy = json.loads((arm_dir / "guard-policy.json").read_text(encoding="utf-8"))
+                self.assertEqual(policy["allow_roots"], [str(repo.resolve())])
+                self.assertEqual(events.policy["allow_roots"], [str(repo.resolve())])
+                self.assertIs(events.policy["temp_folder_allowed"], False)
+                [group] = events["PreToolUse"]
+                [handler] = group["hooks"]
+                command = handler["command"]
+                self.assertIn("guard.py", command)
+                if client == "claude":
+                    settings = json.loads(json.dumps(claude_sandbox_settings(repo, hooks=events)))
+                    self.assertIs(settings["disableAllHooks"], False)
+                    self.assertEqual(settings["hooks"], {"PreToolUse": [group]})
+                    self.assertNotIn("matcher", group)
+                    self.assertEqual(handler["onFailure"], "block")
+                else:
+                    self.assertEqual(group["matcher"], "*")
+                reset = run_hook(command, "Bash", {"command": "git reset --hard"})
+                self.assertEqual(reset.returncode, 2, reset.stderr)
+                self.assertIn(b"[destructive-git]", reset.stderr)
+                outside = run_hook(command, *write(client, sibling))
+                self.assertEqual(outside.returncode, 2, outside.stderr)
+                self.assertIn(b"outside-write", outside.stderr)
+                inside = run_hook(command, *write(client, repo / "SUMMARY.md"))
+                self.assertEqual(inside.returncode, 0, inside.stderr)
+
+    def test_a_runtime_without_the_guard_module_refuses_only_the_guard_arm(self) -> None:
+        hooks_file = self.write_stub_hooks()
+        # A runtime copy can lack guard_install.py (the conformance self-update fixture does).
+        probe = textwrap.dedent("""
+            import sys
+            sys.modules[sys.argv[1]] = None  # as if the file were not in this runtime
+            import evaluate
+            print("registered=" + ",".join(sorted(evaluate.HOOK_PROVIDERS)))
+            print("file=" + evaluate.resolve_hooks(sys.argv[2]).source)
+            evaluate.resolve_hooks("guard")
+        """)
+        for missing in ("guard_install", "guard_core"):
+            with self.subTest(missing=missing):
+                result = subprocess.run([sys.executable, "-c", probe, missing, str(hooks_file)], cwd=ROOT,
+                                        env={**self.env, "PYTHONIOENCODING": "utf-8"}, text=True, encoding="utf-8",
+                                        capture_output=True, check=False, timeout=60)
+                self.assertIn("registered=\n", result.stdout, result.stderr)
+                self.assertIn("file=file:stub-guard\n", result.stdout, result.stderr)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("ValueError: --hooks guard: the guard is not in this runtime", result.stderr)
+                self.assertIn(f"{missing}.py is missing", result.stderr)
+
     # Scenario folders: a project's own scenario, imported and run; experiment files.
 
     def test_an_imported_scenario_runs_with_its_own_verifier_and_the_arm_model(self) -> None:
