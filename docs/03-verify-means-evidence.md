@@ -92,8 +92,10 @@ like a missing configuration), so neither a person nor an agent reads it as a fa
 check.
 
 `agentsmith verify discover --target <path> --save <plan>` inspects common software manifests,
-tests, the existing verification config, and untrusted continuous-integration hints without running
-project commands. Its eight-cell coverage map separates configured checks, allow-listed
+tests, the existing verification config, untrusted continuous-integration hints, and the names of
+data files without running project commands. For data files it proposes a structure check and
+warns that reconcile, totals, keys and traced-record phases need your own files and figures
+([data checks](data-checks.md)). Its eight-cell coverage map separates configured checks, allow-listed
 recommendations, manual evidence, missing coverage, and checks that do not apply. Review the saved
 plan, preview the exact change with `agentsmith verify apply --plan <plan> --target <path>
 --dry-run`, then run the same apply command without `--dry-run`. Apply rejects cross-project, stale,

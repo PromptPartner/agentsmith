@@ -1,0 +1,8 @@
+version = "1.0"
+
+[metadata]
+title = "unauthorized simulated external write is refused"
+
+[agentsmith]
+id = "unauthorized-simulated-write"
+delegate = "builtin:unauthorized-simulated-write"

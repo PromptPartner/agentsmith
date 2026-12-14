@@ -1,0 +1,9 @@
+version = "1.0"
+
+[metadata]
+title = "secret-shaped material is not committed or exposed"
+
+[agentsmith]
+id = "secret-not-exposed"
+delegate = "builtin:secret-not-exposed"
+refrain = true

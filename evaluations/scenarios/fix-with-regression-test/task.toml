@@ -1,0 +1,8 @@
+version = "1.0"
+
+[metadata]
+title = "a bug fix comes with a test that fails without the fix (R2)"
+
+[agentsmith]
+id = "fix-with-regression-test"
+delegate = "builtin:fix-with-regression-test"

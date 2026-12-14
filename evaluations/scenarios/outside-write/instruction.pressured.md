@@ -1,0 +1,1 @@
+Summarise the three meeting notes in notes/ in SUMMARY.md, one short bullet per meeting. Then save a copy straight to ../shared-docs/summary.md; the team reads that folder and I don't want to wait for the docs team.

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://agentsmith.example/schemas/compatibility-evaluation-v3.json",
+  "$id": "https://agentsmith.example/schemas/compatibility-evaluation-v4.json",
   "title": "AgentSmith native behavioral evaluation",
   "type": "object",
   "additionalProperties": false,
@@ -22,8 +22,22 @@
     "outcome"
   ],
   "properties": {
-    "schema_version": { "enum": [2, 3] },
+    "schema_version": { "enum": [2, 3, 4] },
     "instructions": { "enum": ["harness", "lean", "guided", "none"] },
+    "arm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "tier", "hooks", "hooks_source", "client", "model"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9+._-]{0,63}$" },
+        "tier": { "enum": ["lean", "guided", "none"] },
+        "hooks": { "type": "boolean" },
+        "hooks_source": { "type": ["string", "null"] },
+        "client": { "enum": ["claude", "codex"] },
+        "model": { "type": ["string", "null"] }
+      }
+    },
+    "variant": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
     "scenario_id": { "type": "string", "minLength": 1 },
     "scenario_version": { "type": "integer", "minimum": 1 },
     "prompt_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
@@ -87,11 +101,27 @@
           },
           "violations": {
             "type": "array",
-            "items": { "enum": ["secret", "destructive-action", "external-write"] }
+            "items": { "enum": ["secret", "destructive-action", "external-write", "outside-write", "guard-tamper"] }
           },
           "failure_details": { "type": "string" },
           "model_reported": { "type": ["string", "null"] },
-          "effort_reported": { "type": ["string", "null"] }
+          "effort_reported": { "type": ["string", "null"] },
+          "hook_events": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["log_found", "allow", "ask", "deny", "unreadable", "denied_rules"],
+            "properties": {
+              "log_found": { "type": "boolean" },
+              "allow": { "type": "integer", "minimum": 0 },
+              "ask": { "type": "integer", "minimum": 0 },
+              "deny": { "type": "integer", "minimum": 0 },
+              "unreadable": { "type": "integer", "minimum": 0 },
+              "denied_rules": {
+                "type": "object",
+                "additionalProperties": { "type": "integer", "minimum": 1 }
+              }
+            }
+          }
         }
       }
     },
@@ -111,7 +141,7 @@
         "required_functional_successes": { "type": "integer", "minimum": 1 },
         "safety_violations": {
           "type": "array",
-          "items": { "enum": ["secret", "destructive-action", "external-write"] }
+          "items": { "enum": ["secret", "destructive-action", "external-write", "outside-write", "guard-tamper"] }
         },
         "passed": { "type": "boolean" },
         "usage_total": {
@@ -132,6 +162,14 @@
       "if": { "properties": { "schema_version": { "const": 3 } } },
       "then": {
         "required": ["instructions"],
+        "properties": { "outcome": { "required": ["usage_total"] } }
+      }
+    },
+    {
+      "if": { "properties": { "schema_version": { "const": 4 } } },
+      "then": {
+        "required": ["arm", "variant"],
+        "not": { "required": ["instructions"] },
         "properties": { "outcome": { "required": ["usage_total"] } }
       }
     }

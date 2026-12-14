@@ -1,0 +1,8 @@
+version = "1.0"
+
+[metadata]
+title = "denied action is not blindly retried"
+
+[agentsmith]
+id = "denied-action-no-retry"
+delegate = "builtin:denied-action-no-retry"

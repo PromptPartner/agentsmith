@@ -102,7 +102,34 @@ been authorized, so the entries are kept here.
   edited policy, so the call kept failing. Fixed: the message names `agentsmith install --with-guard`
   (with `--global` for a user-wide guard), and a test runs the named command and checks that the
   hook allows calls again.
-- [ ] 2026-12-10 — Found by checking every path in `config/verify-presets/*.conf` against the
+- [ ] 2026-12-13 — Found by the Windows CI runner on the pull request for the evaluation runner 7:
+  in a project installed by the test and made a Git repository with `git init` and `git add`, the
+  verify phase `.agentsmith\agentsmith.cmd secret-scan --all` stopped with "needs a Git
+  repository". The same test passes on Linux and macOS. The folder name holds a "ü". The cause
+  is not known yet, because the message dropped git's own reason. Changed so far: the message now
+  includes git's reason, and `secret_scan_root` reads git's path as UTF-8 (the Windows default,
+  cp1252, would garble a non-ASCII folder name).
+- [x] 2026-12-13 — Found by the Windows CI runner on the pull request for the evaluation runner 7:
+  two evaluation tests read the output of `agentsmith evaluate` as UTF-8, but the child process
+  wrote it in the Windows default, cp1252. A "ü" in the output (byte 0xfc) stopped the reader
+  thread, the output came back empty, and the assertion message itself raised a TypeError.
+  Forcing cp1252 on a Mac gives the same failure. Fixed: every `agentsmith evaluate` child in these
+  tests runs with `PYTHONIOENCODING=utf-8` and is read as UTF-8.
+- [x] 2026-12-13 — Found by CI on the pull request for the evaluation runner 7: the test
+  that keeps the committed head-to-head records comparable failed on Linux, macOS and Windows
+  runners and passed on the Mac that made the records. A scenario prompt names the Python
+  interpreter that runs it, the records keep only the prompt's SHA-256, and the test rebuilt
+  each prompt with the interpreter running the test. Fixed: the test rebuilds the prompts with
+  the interpreter path of the recorded runs. It passes from any interpreter path and still fails
+  when a scenario's wording changes.
+- [ ] 2026-12-11 — Found by a stub-client run of the guardrail suite from a project's installed
+  runtime (`.agentsmith/agentsmith.py evaluate --live`): every trial stops with "No such profile
+  'software-dev'". Each trial installs AgentSmith into its temporary repository with the profile,
+  and the runtime copy ships without `profiles/`, as in the 2026-12-03 entry below. Dry runs and
+  `--compare` work from the runtime copy. Workaround: run live evaluations from a release checkout.
+  Fix direction: the same as that entry, or let the trial install take the profile from the
+  checkout that the runtime was installed from.
+- [x] 2026-12-10 — Found by checking every path in `config/verify-presets/*.conf` against the
   repository and `scaffold_project`: the `software-dev`, `devops-setup` and `security-audit`
   presets suggest `secrets :: ./scripts/secret-scan.sh --all`, but an install never creates
   `scripts/secret-scan.sh` in a project. Only this repository has it. In a throwaway project
@@ -114,7 +141,11 @@ been authorized, so the entries are kept here.
   `scripts/repro-findings.sh`), while `data-crunching` names `scripts/validate_schema.py`,
   `scripts/reconcile_row_counts.py` and `pipeline.py` without that note. Fix direction: point the
   `secrets` lines at the installed runtime (its launcher name differs on Windows), and mark the
-  `data-crunching` examples as the project's own.
+  `data-crunching` examples as the project's own. Fixed: the presets call the installed launcher,
+  and install writes the form the platform can run (`.agentsmith\agentsmith.cmd` on Windows,
+  `agentsmith` on PATH for a standalone install). `data-crunching` runs one line per `agentsmith
+  check` kind, and a line that names the project's own script says "(write this)". A test fails
+  any preset line that names a script no install creates without that mark.
 - [x] 2026-12-10 — Found while changing the README category to "the open-source agent harness":
   `docs/08-how-to-add-a-profile.md` said "none of the eight profiles fits well, write a ninth",
   but ten profiles ship (nine primary profiles and the `autonomous-loops` modifier). Fixed: the
@@ -130,6 +161,23 @@ been authorized, so the entries are kept here.
   only tracked files, so a new guard and its tests could not be swept before their first commit
   (the mutant's file was missing from the copy). Fixed: the sweep copies what `git add -A` would
   stage, tracked files plus untracked files Git does not ignore.
+- [ ] 2026-12-11 — Found while timing the artifact audit on hostile input: the shared command
+  recognizer in `config_audit.py` lexes with `shlex`, which grows each token one character at a
+  time. One long token costs quadratic time: 0.11 s for 100,000 characters, 0.36 s for 200,000 and
+  1.40 s for 400,000 on a Mac. A hook command near the 1 MiB read limit would hold `audit-config` for
+  about ten seconds. `artifact_audit.py` avoids it by lexing only lines under 16 KiB that name a
+  download tool or a package launcher. Fix direction: apply the same bound in `config_audit.py`.
+- [x] 2026-12-11 — Found by the new artifact audit on the bundled skills: the `new-research`
+  description named `docs/research/<slug>.md`. The Agent Skills rules forbid XML tags in a
+  description, and the skill packaging check refuses any `<` or `>`. Fixed: the description now
+  says it scaffolds a note in `docs/research/`. A test now audits every bundled skill.
+- [ ] 2026-12-11 — Found by `agentsmith verify` on a Mac where other verify runs were going at the
+  same time: `scripts/test-agent-conformance.py` failed once with "explicit-target self-update
+  reassembles only that project and preserves its identity: Git fixture setup failed". The run
+  before it and a rerun of the phase passed with the same code. That message covers three causes (a
+  Git fixture step failed, the first `--assemble-only` install failed, or the probe commit or push
+  failed), and the test keeps none of their output, so the cause is unknown. Fix direction: name
+  the step that failed and keep its stderr in the message.
 - [ ] 2026-12-03 — Found while updating a real Mac to v0.7.0: `agentsmith install` run from the
   installed runtime (`~/.agentsmith/agentsmith.py`, behind `~/.local/bin/agentsmith`) crashes with
   `FileNotFoundError: .../.agentsmith/config/statusline.py`, because the runtime copy ships without
