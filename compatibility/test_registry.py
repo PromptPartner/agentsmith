@@ -37,6 +37,7 @@ EXPECTED_IDS = {
     "zed",
     "jules",
     "pi",
+    "freehand",
 }
 
 
@@ -62,10 +63,10 @@ class RegistryContractTest(unittest.TestCase):
             {"fixture", "observed", "manual"},
         )
 
-    def test_exactly_the_seventeen_planned_targets_are_registered(self) -> None:
+    def test_exactly_the_eighteen_planned_targets_are_registered(self) -> None:
         agents = self.registry["agents"]
         ids = [agent["id"] for agent in agents]
-        self.assertEqual(len(ids), 17)
+        self.assertEqual(len(ids), 18)
         self.assertEqual(len(ids), len(set(ids)))
         self.assertEqual(set(ids), EXPECTED_IDS)
 
@@ -82,6 +83,18 @@ class RegistryContractTest(unittest.TestCase):
         self.assertIn("~/.agents/skills", pi["skills_tools"]["skill_directories"])
         self.assertNotIn("pi", self.registry["groups"]["local"])
         self.assertNotEqual(pi["certification"], "passed")
+
+    def test_freehand_reads_rules_and_hooks_from_its_own_folder(self) -> None:
+        freehand = next(agent for agent in self.registry["agents"] if agent["id"] == "freehand")
+        self.assertEqual(freehand["instructions"]["global_paths"], ["$FREEHAND_HOME/AGENTS.md"])
+        self.assertEqual(freehand["instructions"]["project_paths"], ["AGENTS.md"])
+        self.assertIn("$FREEHAND_HOME/skills", freehand["skills_tools"]["skill_directories"])
+        self.assertIn("$FREEHAND_HOME/config.json", freehand["native_runtime"]["hooks"]["notes"])
+        self.assertNotIn("windows", freehand["operating_systems"]["targets"])
+        self.assertNotIn("freehand", self.registry["groups"]["local"])
+        self.assertIn("freehand", self.registry["groups"]["standard"])
+        self.assertEqual(freehand["certification"], "pending")
+        self.assertEqual({item["type"] for item in freehand["evidence"]}, {"fixture"})
 
     def test_native_tier_is_limited_to_claude_and_codex(self) -> None:
         native = {

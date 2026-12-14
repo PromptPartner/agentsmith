@@ -1417,6 +1417,84 @@
         ]
       },
       "target_tier": "certified"
+    },
+    {
+      "adapter": "direct",
+      "certification": "pending",
+      "evidence": [
+        {
+          "artifact": null,
+          "client_version": null,
+          "scope": "registry contract, global instruction lifecycle and guard hook",
+          "type": "fixture",
+          "verified_at": null
+        }
+      ],
+      "id": "freehand",
+      "instructions": {
+        "adapter_config_paths": [],
+        "discovery": "direct",
+        "global_paths": [
+          "$FREEHAND_HOME/AGENTS.md"
+        ],
+        "nesting": "supported",
+        "project_paths": [
+          "AGENTS.md"
+        ]
+      },
+      "local_models": {
+        "client_support": "supported",
+        "notes": "FreeHand calls any Chat Completions or Responses endpoint through api_base; no AgentSmith client-plus-model scenario has run.",
+        "providers": [
+          "other-openai-compatible"
+        ]
+      },
+      "name": "FreeHand",
+      "native_runtime": {
+        "doctor": {
+          "agentsmith_management": "native",
+          "client_support": "supported",
+          "notes": "Instruction discovery and the guard hook are inspected from disk."
+        },
+        "hooks": {
+          "agentsmith_management": "native",
+          "client_support": "supported",
+          "notes": "Hooks live only in $FREEHAND_HOME/config.json, never in a repository. install --global --with-guard adds the guard as a pre_bash hook, which sees every shell call (the only tool FreeHand gives the model); any non-zero exit blocks the call."
+        },
+        "lifecycle": {
+          "agentsmith_management": "planned",
+          "client_support": "supported",
+          "notes": "--global writes $FREEHAND_HOME/AGENTS.md (default ~/.freehand/AGENTS.md); update and uninstall manage it. FreeHand reads a project's AGENTS.md (or CLAUDE.md when no AGENTS.md exists) from the repository root down, and only in a folder the person trusts. FREEHAND_HOME is not ~-expanded."
+        }
+      },
+      "operating_systems": {
+        "constraints": [
+          "FreeHand supports macOS and Linux (and Linux under WSL2); native Windows is not supported yet.",
+          "FreeHand requires Python 3.10 or newer; the shared AgentSmith runtime requires 3.11."
+        ],
+        "targets": [
+          "macos",
+          "linux"
+        ]
+      },
+      "skills_tools": {
+        "agent_skills": {
+          "agentsmith_management": "planned",
+          "client_support": "supported",
+          "notes": "Reads $FREEHAND_HOME/skills, and in a folder the person trusts .agents/skills and .freehand/skills at the repository root and the working folder."
+        },
+        "mcp": {
+          "agentsmith_management": "none",
+          "client_support": "supported",
+          "notes": "MCP servers live in mcp_servers in $FREEHAND_HOME/config.json, written by freehand mcp add."
+        },
+        "skill_directories": [
+          "$FREEHAND_HOME/skills",
+          ".agents/skills",
+          ".freehand/skills"
+        ]
+      },
+      "target_tier": "certified"
     }
   ],
   "contract_version": 1,

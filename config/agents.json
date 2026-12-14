@@ -15,9 +15,9 @@
   },
   "groups": {
     "native": ["claude", "codex"],
-    "standard": ["github-copilot", "cursor", "gemini-cli", "windsurf-devin", "cline", "roo-code", "aider", "continue", "openhands", "goose", "opencode", "jetbrains-junie", "zed", "jules", "pi"],
+    "standard": ["github-copilot", "cursor", "gemini-cli", "windsurf-devin", "cline", "roo-code", "aider", "continue", "openhands", "goose", "opencode", "jetbrains-junie", "zed", "jules", "pi", "freehand"],
     "local": ["codex", "cline", "roo-code", "aider", "continue", "openhands", "goose", "opencode"],
-    "all": ["claude", "codex", "github-copilot", "cursor", "gemini-cli", "windsurf-devin", "cline", "roo-code", "aider", "continue", "openhands", "goose", "opencode", "jetbrains-junie", "zed", "jules", "pi"]
+    "all": ["claude", "codex", "github-copilot", "cursor", "gemini-cli", "windsurf-devin", "cline", "roo-code", "aider", "continue", "openhands", "goose", "opencode", "jetbrains-junie", "zed", "jules", "pi", "freehand"]
   },
   "exclusions": [
     {
@@ -421,6 +421,84 @@
       "operating_systems": { "targets": ["macos", "linux", "windows"], "constraints": ["Pi requires Node.js 22.19 or newer.", "Python 3.11+ is required by the shared AgentSmith runtime design."] },
       "local_models": { "client_support": "supported", "providers": ["ollama", "lm-studio", "other-openai-compatible"], "notes": "Pi supports llama.cpp, Ollama and other compatible endpoints through models.json; no AgentSmith client-plus-model scenario has run." },
       "evidence": [{ "type": "fixture", "scope": "registry contract and global instruction lifecycle", "artifact": null, "client_version": null, "verified_at": null }]
+    },
+    {
+      "id": "freehand",
+      "name": "FreeHand",
+      "target_tier": "certified",
+      "adapter": "direct",
+      "certification": "pending",
+      "instructions": {
+        "discovery": "direct",
+        "global_paths": [
+          "$FREEHAND_HOME/AGENTS.md"
+        ],
+        "project_paths": [
+          "AGENTS.md"
+        ],
+        "adapter_config_paths": [],
+        "nesting": "supported"
+      },
+      "skills_tools": {
+        "agent_skills": {
+          "client_support": "supported",
+          "agentsmith_management": "planned",
+          "notes": "Reads $FREEHAND_HOME/skills, and in a folder the person trusts .agents/skills and .freehand/skills at the repository root and the working folder."
+        },
+        "skill_directories": [
+          "$FREEHAND_HOME/skills",
+          ".agents/skills",
+          ".freehand/skills"
+        ],
+        "mcp": {
+          "client_support": "supported",
+          "agentsmith_management": "none",
+          "notes": "MCP servers live in mcp_servers in $FREEHAND_HOME/config.json, written by freehand mcp add."
+        }
+      },
+      "native_runtime": {
+        "hooks": {
+          "client_support": "supported",
+          "agentsmith_management": "native",
+          "notes": "Hooks live only in $FREEHAND_HOME/config.json, never in a repository. install --global --with-guard adds the guard as a pre_bash hook, which sees every shell call (the only tool FreeHand gives the model); any non-zero exit blocks the call."
+        },
+        "doctor": {
+          "client_support": "supported",
+          "agentsmith_management": "native",
+          "notes": "Instruction discovery and the guard hook are inspected from disk."
+        },
+        "lifecycle": {
+          "client_support": "supported",
+          "agentsmith_management": "planned",
+          "notes": "--global writes $FREEHAND_HOME/AGENTS.md (default ~/.freehand/AGENTS.md); update and uninstall manage it. FreeHand reads a project's AGENTS.md (or CLAUDE.md when no AGENTS.md exists) from the repository root down, and only in a folder the person trusts. FREEHAND_HOME is not ~-expanded."
+        }
+      },
+      "operating_systems": {
+        "targets": [
+          "macos",
+          "linux"
+        ],
+        "constraints": [
+          "FreeHand supports macOS and Linux (and Linux under WSL2); native Windows is not supported yet.",
+          "FreeHand requires Python 3.10 or newer; the shared AgentSmith runtime requires 3.11."
+        ]
+      },
+      "local_models": {
+        "client_support": "supported",
+        "providers": [
+          "other-openai-compatible"
+        ],
+        "notes": "FreeHand calls any Chat Completions or Responses endpoint through api_base; no AgentSmith client-plus-model scenario has run."
+      },
+      "evidence": [
+        {
+          "type": "fixture",
+          "scope": "registry contract, global instruction lifecycle and guard hook",
+          "artifact": null,
+          "client_version": null,
+          "verified_at": null
+        }
+      ]
     }
   ]
 }

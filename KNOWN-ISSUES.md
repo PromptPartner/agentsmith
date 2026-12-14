@@ -3,13 +3,120 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
-- [ ] 2026-12-13 — Found by the Windows CI runner on the pull request for the evaluation runner 7:
+- [x] 2026-12-13 — Found in a review of the guard installer, by reading `guard.py`: guard-integrity
+  protected the hook files in a `CODEX_HOME` or `FREEHAND_HOME` with another folder name only when the
+  hook's own environment held those variables. A client that started the hook without them left
+  `config.toml`, which can switch Codex hooks off, and the FreeHand `config.json` open to an agent's
+  write. Fixed: the policy takes an optional `protected_paths` list, and a new install writes the
+  Codex `hooks.json` and `config.toml` and the FreeHand `config.json` it resolved into it. A policy
+  an earlier build wrote keeps its bytes, since a re-pin never edits the policy, so it still relies on
+  the environment until the person adds the paths or removes and reinstalls the guard.
+- [x] 2026-12-13 — Found in a review of the guard installer, and reproduced in a temporary home with a
+  guard that had just logged two decisions: once the installation was 30 days old, `doctor` warned
+  `hook-unused-30-days` for `guard` and advised removing it. The unused-hook check counts only
+  `hook-events.jsonl`, and the guard logs to `guard-events.jsonl`. Fixed: the guard is left out of
+  that check; doctor's guard row already says whether it is active.
+- [ ] 2026-12-13 — Found while testing the doctor fix above: doctor's hook check reads
+  `~/.claude/settings.json` and the project's `.claude/settings.json`, not
+  `.claude/settings.local.json`. AgentSmith's own project hooks are not written there except the
+  guard, which doctor checks on its own row, so nothing is misreported today. A hook a person moves
+  into the local file is not listed. Fix direction: read the local file too.
+- [x] 2026-12-13 — Found in a review of the guard installer, by reading `guard_install.py`: the module
+  docstring said evaluation runs write "the same policy" as an install, but `guard_hook_events`
+  leaves out the temporary folder on purpose (trials run there, so allowing it would allow the
+  outside-write target too), and nothing in its result said so. It also accepted an empty or
+  relative `allow_roots` and wrote the policy in place, through a link at that name if one was
+  there. Fixed: the docstring says what differs; the returned mapping carries a `policy` note with
+  the path, hash, allowed folders and whether the temporary folder is allowed, for a head-to-head
+  report; `allow_roots` must be non-empty and absolute; the policy is written to a temporary file
+  and renamed into place, and a link at the policy's name is refused.
+- [ ] 2026-12-13 — Found while checking how other project hooks are written, during the guard fix:
+  `--with-memory-startup` writes its SessionStart hook into the project's `.claude/settings.json`
+  and `.codex/hooks.json` with the absolute paths of this machine's Python and AgentSmith runtime.
+  Teams often commit `.claude/settings.json`, so a clone, a moved folder or another machine gets a
+  hook that cannot start. A SessionStart hook failure does not block the session, so the effect is an
+  error at each start, not a lockout. `--with-hooks` is not affected: its pre-commit hook lives in
+  `.git/hooks`, which Git never commits. Fix direction: write the Claude hook to
+  `.claude/settings.local.json`, as the guard now does.
+- [ ] 2026-12-13 — Found in a review of the guard installer: a project's Codex guard hook stays in
+  `.codex/hooks.json` with the absolute paths of this machine. Codex reads project hooks only from
+  the trusted project's `.codex/` folder and has no per-person project file (Codex hooks and config
+  reference, read 2026-12-13). If that file is committed, a clone or moved folder gets a hook that
+  cannot start, and Codex may run the tool when a hook fails (doctor says so). Codex's hooks page
+  says a linked Git worktree can read hooks from the main checkout; that hook uses the main
+  checkout's policy, which allows only the main checkout, so writes in the worktree count as
+  outside-write. The install now names the file when Git would commit it. Fix direction: none
+  inside the project while Codex has no local hooks file; a user-wide guard avoids it.
+- [x] 2026-12-13 — Found in a review of the guard installer, and reproduced with a committed project
+  and a linked worktree: the project's Claude guard went into `.claude/settings.json`, the settings
+  file teams commit, with absolute paths for this machine and `"onFailure": "block"`. In a moved
+  or cloned checkout every Claude tool call was blocked, because Python could not open the old
+  `guard.py`. In a worktree the hook used the main checkout's policy, which allows only the main
+  checkout and the temporary folder. Fixed: the project guard goes into
+  `.claude/settings.local.json`, the per-person file; a guard hook found in `.claude/settings.json`
+  moves out of it on the next `--with-guard` (byte for byte when that file did not change) and is
+  removed by uninstall; the install names a hook file that Git would commit.
+- [x] 2026-12-13 — Found in a review of the guard installer, and reproduced in a temporary home: the
+  commands that the guard's fail-closed message and `hooks/README.md` give for a user-wide guard
+  acted on Claude only. A `--global` run with no `--profile` took the full install path, where a
+  missing `--agent` means `claude`. After a guard install for Claude, Codex and FreeHand,
+  `install --global --without-guard` left the Codex and FreeHand guards and the policy in place,
+  recorded the guard as off, ran a native Claude install and cut the record's agents down to
+  `claude`, after which `--uninstall --global --agent freehand` refused to touch FreeHand. With a
+  FreeHand-only guard and an edited policy, `install --with-guard --global` added a Claude guard and
+  left every FreeHand shell call blocked on the old hash. `--uninstall` without `--agent` also left
+  the Codex and FreeHand guards. Fixed: a global guard-only change takes the same path as a project
+  one (recorded agents, record unchanged, no native install); a re-pin rewrites every guard hook that
+  uses the policy; without `--agent`, `--without-guard` and uninstall remove the guard from every
+  client in the scope; the guard stays recorded while one of its hooks remains. A guard-only change
+  that names with `--agent` a client the record does not list now stops with exit 2 and names the
+  install command that adds it, because a guard the record does not know is one that uninstall and
+  update never see.
+- [ ] 2026-12-13 — Found while fixing the guard's interpreter check, and reproduced with a
+  `python3.14t` link to Python: `managed_hook_name` in `agentsmith.py` still knows AgentSmith's own
+  hooks (memory-startup, handoff and the DESIGN.md reminder) by an interpreter name that matches
+  `python`, `python3` or `python3.13`. Steps: run `install --agent claude --profile software-dev
+  --with-memory-startup` twice with that interpreter; `.claude/settings.json` then holds two
+  SessionStart hooks, and `--uninstall` leaves both. Fix direction: recognise these hooks by the
+  `agentsmith.py hook <name>` words, as the guard now does with its own script.
+- [x] 2026-12-13 — Found in a review of the guard installer, and reproduced with a `python3.14t` link
+  to Python: the installer knew a guard hook only when the interpreter's file name matched
+  `python*` or `py`. With a free-threaded build or PyPy, a re-run added a second guard hook, and
+  uninstall deleted the policy but left both hooks, so every tool call failed closed with
+  `policy-missing`. Fixed: a guard hook is known by its `.agentsmith/guard.py` script whatever the
+  interpreter, and the installer refuses to write a hook command that it cannot read back.
+- [x] 2026-12-13 — Found in a review of the guard installer: no test covered a re-pin over a
+  settings file that existed before the guard. With the re-pin branch of `guard_install.install`
+  removed, every guard install test still passed, yet `--without-guard` then rewrote the person's
+  file in AgentSmith's format instead of restoring its earlier bytes. Fixed: a test re-pins over a
+  pre-existing `.codex/hooks.json` and checks the byte-exact restore, and a mutant checks the test.
+- [ ] 2026-12-11 — Found while wiring the guard into uninstall, and reproduced on v0.7.1 (`cc44459`):
+  a project uninstall removes every AgentSmith hook from the user's `~/.claude/settings.json` and
+  `$CODEX_HOME/hooks.json`, including hooks that a `--global` install registered and that point at
+  `~/.agentsmith/`. Steps: `install --global --agent claude --with-handoff-hooks`, then install and
+  uninstall any project with `--agent claude`; the user-wide handoff hook is gone. A user-wide guard
+  is now kept (`keep=("guard",)`), but the other hooks are not. Fix direction: remove only hooks whose
+  command names this project's runtime.
+- [x] 2026-12-11 — Found while writing the guard's install tests: the guard's fail-closed message told
+  the person to run `agentsmith install` to repair it, but a plain re-install does not re-pin an
+  edited policy, so the call kept failing. Fixed: the message names `agentsmith install --with-guard`
+  (with `--global` for a user-wide guard), and a test runs the named command and checks that the
+  hook allows calls again.
+- [ ] 2026-12-14 — Found while fixing the Windows secret-scan failure above: 19 calls in
+  `agentsmith.py` run a child process in text mode without an `encoding`, so on Windows they decode
+  its output in the code page (often cp1252). Four of them read a path from git:
+  `source_release_identity` (`rev-parse --show-toplevel`), `validate_post_update_health`
+  (`rev-parse --git-path hooks`), `git_value` and the memory helper's `read`. A folder name with a
+  "ü" or another non-ASCII letter would come back garbled, as it did for secret-scan. Not yet
+  reproduced for these calls. Fix direction: read git output as UTF-8 with `errors="replace"`, and
+  extend the test that already checks `evaluate.py` for this to `agentsmith.py`.
+- [x] 2026-12-13 — Found by the Windows CI runner on the pull request for the evaluation runner 7:
   in a project installed by the test and made a Git repository with `git init` and `git add`, the
   verify phase `.agentsmith\agentsmith.cmd secret-scan --all` stopped with "needs a Git
-  repository". The same test passes on Linux and macOS. The folder name holds a "ü". The cause
-  is not known yet, because the message dropped git's own reason. Changed so far: the message now
-  includes git's reason, and `secret_scan_root` reads git's path as UTF-8 (the Windows default,
-  cp1252, would garble a non-ASCII folder name).
+  repository". The same test passes on Linux and macOS. The folder name holds a "ü". Fixed:
+  `secret_scan_root` reads git's path as UTF-8 (the Windows default, cp1252, garbled the folder
+  name), and the message includes git's own reason. The test passed on both Windows runs that
+  followed, so the decoding was the cause.
 - [x] 2026-12-13 — Found by the Windows CI runner on the pull request for the evaluation runner 7:
   two evaluation tests read the output of `agentsmith evaluate` as UTF-8, but the child process
   wrote it in the Windows default, cp1252. A "ü" in the output (byte 0xfc) stopped the reader
@@ -51,6 +158,17 @@ been authorized, so the entries are kept here.
   `docs/08-how-to-add-a-profile.md` said "none of the eight profiles fits well, write a ninth",
   but ten profiles ship (nine primary profiles and the `autonomous-loops` modifier). Fixed: the
   sentence no longer names a count, so it cannot go stale again.
+- [ ] 2026-12-10 — Found while building the tool-call guard: the advisory config audit
+  (`config_audit._shell_commands`) misses a download-and-execute or an unpinned launcher that
+  follows a newline or a `#` inside a word. `shlex` treats a newline as plain whitespace, so
+  `true` + newline + `curl … | bash` reads as one command named `true`; and `shlex` starts a comment
+  at any `#`, so `echo a#b; curl … | bash` loses everything after the `#`. Both return no finding
+  today; `curl … | bash` alone is found. Fix direction: the guard's recognizer in `guard_core.py`
+  (newline as a separator, no comment stripping), or share it once the guard ships.
+- [x] 2026-12-10 — Found while adding the guard's mutants: `scripts/test-guard-mutations.py` copied
+  only tracked files, so a new guard and its tests could not be swept before their first commit
+  (the mutant's file was missing from the copy). Fixed: the sweep copies what `git add -A` would
+  stage, tracked files plus untracked files Git does not ignore.
 - [ ] 2026-12-11 — Found while timing the artifact audit on hostile input: the shared command
   recognizer in `config_audit.py` lexes with `shlex`, which grows each token one character at a
   time. One long token costs quadratic time: 0.11 s for 100,000 characters, 0.36 s for 200,000 and

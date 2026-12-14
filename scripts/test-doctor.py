@@ -41,7 +41,7 @@ class DoctorTests(unittest.TestCase):
         # Client settings from the operator's own shell must not redirect or silence fixtures.
         for name in (
             "PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME", "OPENCODE_DISABLE_CLAUDE_CODE",
-            "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS",
+            "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS", "FREEHAND_HOME",
         ):
             self.env.pop(name, None)
 
@@ -792,6 +792,42 @@ class DoctorTests(unittest.TestCase):
                 self.assertEqual(removed.returncode, 0, removed.stdout + removed.stderr)
                 self.assertFalse(rules.exists())
 
+    def test_global_freehand_install_honors_freehand_home(self) -> None:
+        home = Path(self.env["HOME"])
+        project = self.root / "freehand project"
+        project.mkdir()
+        folder = self.root / "freehand home ü"
+        self.env["FREEHAND_HOME"] = str(folder)
+        rules = folder / "AGENTS.md"
+
+        installed = self.run_core("install", "--agent", "freehand", "--global", "--profile", "software-dev")
+
+        self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)
+        self.assertIn("installed for freehand", installed.stdout)
+        self.assertIn("<!-- BEGIN AGENTSMITH", rules.read_text(encoding="utf-8"))
+        self.assertFalse((home / ".freehand").exists())
+        strict = self.run_core("doctor", "--agent", "freehand", "--target", str(project), "--strict", "--json")
+        self.assertEqual(strict.returncode, 0, strict.stdout + strict.stderr)
+        source = json.loads(strict.stdout)["freehand"]["instructions"]["sources"][0]
+        self.assertEqual(Path(source["path"]), rules.resolve())
+        self.assertEqual((source["scope"], source["managed_status"]), ("global", "managed"))
+
+        removed = self.run_core("install", "--agent", "freehand", "--global", "--uninstall")
+
+        self.assertEqual(removed.returncode, 0, removed.stdout + removed.stderr)
+        self.assertFalse(rules.exists())
+
+    def test_global_freehand_refuses_a_home_freehand_would_read_elsewhere(self) -> None:
+        # FreeHand does not expand "~" and resolves a relative folder against its working directory.
+        for configured in ("relative freehand", "~/freehand"):
+            with self.subTest(FREEHAND_HOME=configured):
+                self.env["FREEHAND_HOME"] = configured
+                refused = self.run_core("install", "--agent", "freehand", "--global", "--profile", "software-dev")
+                self.assertNotEqual(refused.returncode, 0, refused.stdout + refused.stderr)
+                self.assertIn("FREEHAND_HOME", refused.stderr)
+                self.assertFalse((self.root / "relative freehand").exists())
+                self.assertFalse((Path(self.env["HOME"]) / "freehand").exists())
+
     def test_global_pi_uninstall_refuses_another_installations_rules(self) -> None:
         codex_rules = Path(self.env["CODEX_HOME"]) / "AGENTS.md"
         project = self.root / "project rules"
@@ -1015,6 +1051,25 @@ class HookFiringLogTests(unittest.TestCase):
             cwd=ROOT, env=self.env, text=True, capture_output=True, check=False,
         ).stdout
         self.assertIn("hook firings (30 days): handoff-on-keyword=1", text)
+
+    def test_the_guard_is_not_called_unused_for_logging_elsewhere(self) -> None:
+        """The guard logs to guard-events.jsonl, not hook-events.jsonl, and fires on every tool call.
+        Doctor reads the user's settings file, so the user-wide guard is the one it would see."""
+        guarded = subprocess.run(
+            [sys.executable, str(CORE), "install", "--global", "--agent", "claude", "--with-guard"],
+            cwd=ROOT, env=self.env, text=True, capture_output=True, check=False,
+        )
+        self.assertEqual(guarded.returncode, 0, guarded.stdout + guarded.stderr)
+        os.utime(self.project / ".agentsmith" / "state.json", (0, 0))
+        result = subprocess.run(
+            [sys.executable, str(CORE), "doctor", "--agent", "claude", "--target", str(self.project), "--json"],
+            cwd=ROOT, env=self.env, text=True, capture_output=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        report = json.loads(result.stdout)["claude"]
+        self.assertIn("guard", report["hook_firings"]["installed"], "doctor did not see the guard hook at all")
+        self.assertNotIn("guard", report["hook_firings"]["unused"])
+        self.assertTrue(report["hook_firings"]["unused"], "the check itself stopped naming silent hooks")
 
     @unittest.skipIf(os.name == "nt" or not shutil.which("bash") or not shutil.which("git"), "POSIX Git hook")
     def test_shell_git_hook_records_a_block(self) -> None:

@@ -59,7 +59,7 @@ TRACKER_ALLOWED = (
 )
 AGENT_IDS = (
     "claude", "codex", "github-copilot", "cursor", "gemini-cli", "windsurf-devin", "cline", "roo-code", "aider",
-    "continue", "openhands", "goose", "opencode", "jetbrains-junie", "zed", "jules", "pi",
+    "continue", "openhands", "goose", "opencode", "jetbrains-junie", "zed", "jules", "pi", "freehand",
 )
 GROUPS = {
     "native": ("claude", "codex"),
@@ -76,6 +76,7 @@ GLOBAL_INSTRUCTION_TARGETS: dict[str, tuple[str, str]] = {
     "claude": ("home", ".claude/CLAUDE.md"),
     "opencode": ("home", ".config/opencode/AGENTS.md"),
     "pi": ("pi_home", "AGENTS.md"),
+    "freehand": ("freehand_home", "AGENTS.md"),
 }
 SAFETY_MODES = ("cautious", "trusted", "container")
 # The native settings each safety mode writes. Container keeps human approval but turns off the
@@ -121,6 +122,9 @@ RUNTIME_FILES = (
     ".agentsmith/evaluate.py",
     ".agentsmith/native_launcher.py",
     ".agentsmith/windows_verifier_sandbox.py",
+    ".agentsmith/guard.py",
+    ".agentsmith/guard_core.py",
+    ".agentsmith/guard_install.py",
     ".agentsmith/office_checks.py",
     ".agentsmith/checks.py",
     *(f".agentsmith/templates/first-loop/{path}" for path in DEMO_TEMPLATE_FILES),
@@ -128,6 +132,9 @@ RUNTIME_FILES = (
     ".agentsmith/eval_stats.py",
     ".agentsmith/eval_scenarios.py",
 )
+STATE_GUARD_FILES = "guard_files"  # guard_install.STATE_KEY, readable without importing it
+# What a user-wide guard needs in ~/.agentsmith when no other hook brings the whole runtime.
+GUARD_RUNTIME_FILES = (".agentsmith/guard.py", ".agentsmith/guard_core.py", ".agentsmith/guard_install.py")
 AUTONOMOUS_PAYLOADS = (".agentsmith/autonomous-run.py", ".harness/templates/autonomous-run.json")
 SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("PEM private key", re.compile(r"BEGIN [A-Z ]*PRIVATE KEY")),
@@ -270,8 +277,26 @@ def absolute_pi_home() -> Path:
     return path
 
 
+def freehand_home() -> Path:
+    # FreeHand's folder. FreeHand does not expand "~" in FREEHAND_HOME, so AgentSmith does not either.
+    configured = os.environ.get("FREEHAND_HOME")
+    return Path(configured) if configured else home_dir() / ".freehand"
+
+
+def absolute_freehand_home() -> Path:
+    """FreeHand's folder for a managed write or update; a relative setting is refused."""
+    path = freehand_home()
+    if not path.is_absolute():
+        raise CliError(
+            f"FREEHAND_HOME is a relative path ({os.environ.get('FREEHAND_HOME')!r}); FreeHand resolves it against "
+            "its own working directory and does not expand ~, so AgentSmith cannot know where FreeHand reads its "
+            "rules and hooks. Set an absolute path and rerun."
+        )
+    return path
+
+
 def global_roots() -> dict[str, Path]:
-    return {"home": home_dir(), "codex_home": codex_home(), "pi_home": pi_home()}
+    return {"home": home_dir(), "codex_home": codex_home(), "pi_home": pi_home(), "freehand_home": freehand_home()}
 
 
 def update_roots(target: Path, installation: dict[str, Any]) -> dict[str, Path]:
@@ -279,6 +304,8 @@ def update_roots(target: Path, installation: dict[str, Any]) -> dict[str, Path]:
     roots = {"target": target, "home": home_dir().resolve(), "codex_home": codex_home().resolve()}
     if installation["scope"] == "global" and "pi" in installation["agents"]:
         roots["pi_home"] = absolute_pi_home().resolve()
+    if installation["scope"] == "global" and "freehand" in installation["agents"]:
+        roots["freehand_home"] = absolute_freehand_home().resolve()
     return roots
 
 
@@ -303,6 +330,8 @@ def global_instruction_destinations(agents: Iterable[str]) -> dict[str, Path]:
     selected = [agent_id for agent_id in GLOBAL_INSTRUCTION_TARGETS if agent_id in agents]
     if "pi" in selected:
         roots["pi_home"] = absolute_pi_home()
+    if "freehand" in selected:
+        roots["freehand_home"] = absolute_freehand_home()
     destinations: dict[str, Path] = {}
     for agent_id in selected:
         root_name, relative = GLOBAL_INSTRUCTION_TARGETS[agent_id]
@@ -316,7 +345,8 @@ def global_instruction_destinations(agents: Iterable[str]) -> dict[str, Path]:
             ):
                 raise CliError(
                     f"{agent_id} and {other} resolve to the same instruction file {path}; give each its own "
-                    "location (for example a different CODEX_HOME or PI_CODING_AGENT_DIR) or install them separately"
+                    "location (for example a different CODEX_HOME, PI_CODING_AGENT_DIR or FREEHAND_HOME) or install them "
+                    "separately"
                 )
         if project_installation_at(path.parent):
             raise CliError(
@@ -1214,6 +1244,7 @@ CAPABILITY_EFFECTS = {
     "ui_design_hook": {"version": 1, "files": "native hook configuration and local runtime", "process_control": "local Python before edits; fail open", "egress": "no separate export; existing agent provider processes injected context", "context": "DESIGN.md reminder", "records": "installation ownership and backups"},
     "skills": {"version": 1, "files": "portable skills and client adapters", "process_control": "agent may invoke skill procedures", "egress": "existing agent provider processes skill context; procedures may call services", "context": "skill instructions on discovery/invocation", "records": "procedure-dependent; ownership and backups"},
     "mcp": {"version": 1, "files": "selected MCP declarations", "process_control": "client launches selected server processes", "egress": "selected servers may access network and send tool data", "context": "server tools and responses", "records": "server-dependent; ownership and backups"},
+    "guard": {"version": 1, "files": "guard policy, PreToolUse or pre_bash hook registration, and local runtime", "process_control": "local Python before every tool call; may block the call; fails closed", "egress": "none", "context": "the reason for a blocked call", "records": "decision log with rule and action only (no command text or paths); ownership and backups"},
 }
 
 
@@ -1390,6 +1421,10 @@ def record_installation_manifest(
     }
     if args.with_memory_startup or getattr(args, "without_memory_startup", False) or "memory_startup" in prior_capabilities:
         state["installation"]["capabilities"]["memory_startup"] = bool(args.with_memory_startup and not args.without_memory_startup)
+    if getattr(args, "with_guard", False) or getattr(args, "without_guard", False) or "guard" in prior_capabilities:
+        state["installation"]["capabilities"]["guard"] = bool(
+            (getattr(args, "with_guard", False) or prior_capabilities.get("guard")) and not getattr(args, "without_guard", False)
+        )
     state["installation"]["effects"] = capability_effects(state["installation"]["capabilities"])
     path = state_path(manifest_root)
     rendered = json.dumps(state, indent=2, ensure_ascii=False) + "\n"
@@ -2040,6 +2075,7 @@ def copy_runtime(target: Path, *, dry_run: bool) -> Path:
         for helper_name in ("native_launcher.py", "evaluate.py", "work_graph.py",
                             "windows_verifier_sandbox.py", "project_memory.py", "config_audit.py",
                             "ci_watch.py", "factory.py", "risk_map.py", "lenses.py", "inbox.py",
+                            "guard.py", "guard_core.py", "guard_install.py",
                             "artifact_audit.py", "office_checks.py", "eval_stats.py",
                             "eval_scenarios.py", "checks.py"):
             helper_source = ROOT / helper_name
@@ -2508,6 +2544,7 @@ def validate_installation_manifest(state: dict[str, Any]) -> dict[str, Any]:
     allowed_state = {
         "schema_version", "installation", "gemini_context_added", "native_statuslines",
         "native_safety", "claude_mcp_added", "skills_installed", "update_policy", CLAUDE_MODE_RECORD, CREATED_RECORD,
+        "guard_files",
     }
     unknown_state = sorted(set(state) - allowed_state)
     if unknown_state:
@@ -2903,8 +2940,12 @@ def installation_fingerprints(
             add_owned_skills("home", skill_target / ".agents" / "skills", classification)
             if skill_agent == "claude":
                 add_owned_skills("home", skill_target / ".claude" / "skills", classification)
-        if installation["capabilities"].get("handoff_hooks") or installation["capabilities"].get("ui_design_hook") or installation["capabilities"].get("memory_startup"):
+        if (installation["capabilities"].get("handoff_hooks") or installation["capabilities"].get("ui_design_hook")
+                or installation["capabilities"].get("memory_startup")):
             for relative in RUNTIME_FILES:
+                add("home", relative)
+        elif installation["capabilities"].get("guard"):
+            for relative in GUARD_RUNTIME_FILES:
                 add("home", relative)
     add("home", ".agentsmith/state.json")
     home_state = load_update_state(roots["home"])
@@ -3134,7 +3175,9 @@ def validated_plan(path: Path) -> dict[str, Any]:
         raise CliError("Plan scope and installation manifest disagree")
     expected_roots = {name: str(root) for name, root in update_roots(expected_target, installation).items()}
     if plan["roots"] != expected_roots or Path(plan["target"]).resolve() != expected_target:
-        raise CliError("Plan roots do not match the current target, HOME, CODEX_HOME, and PI_CODING_AGENT_DIR")
+        raise CliError(
+            "Plan roots do not match the current target, HOME, CODEX_HOME, PI_CODING_AGENT_DIR, and FREEHAND_HOME"
+        )
     if plan["scope"] == "global":
         global_instruction_destinations(installation["agents"])
     if not isinstance(plan["fingerprints"], list):
@@ -3230,7 +3273,8 @@ def recheck_plan_fingerprints(plan: dict[str, Any]) -> None:
 
 
 def copy_plan_inputs_to_shadow(plan: dict[str, Any], shadow_roots: dict[str, Path]) -> None:
-    current = {"target": Path(plan["target"]), "home": home_dir(), "codex_home": codex_home(), "pi_home": pi_home()}
+    current = {"target": Path(plan["target"]), "home": home_dir(), "codex_home": codex_home(), "pi_home": pi_home(),
+               "freehand_home": freehand_home()}
     # Installed files spell roots as configured, so translate that spelling too, but only for a
     # planned root and only when it is absolute: a relative setting such as "." is not a path in text.
     live_roots = {
@@ -3402,6 +3446,9 @@ def install_arguments_from_manifest(plan: dict[str, Any], shadow_target: Path) -
         arguments.append("--without-memory-startup")
     if capabilities.get("hooks"):
         arguments.append("--with-hooks")
+    # No --with-guard: the staged install would pin a policy written with shadow paths, whose hash no
+    # longer matches once the paths are translated back. The guard's policy and hooks carry over as
+    # they are; a selected guard only gets the release's guard.py and guard_core.py.
     return arguments
 
 
@@ -3564,6 +3611,9 @@ def allowed_update_path(root_name: str, relative: str, installation: dict[str, A
         return relative in {"AGENTS.md", "config.toml", "hooks.json"}
     if root_name == "pi_home":
         return relative == "AGENTS.md" and selected_global_agent("pi", installation)
+    if root_name == "freehand_home":
+        # config.json holds the person's own FreeHand settings; an update never rewrites it.
+        return relative == "AGENTS.md" and selected_global_agent("freehand", installation)
     return False
 
 
@@ -3611,6 +3661,7 @@ def stage_planned_update(
         "home": temporary_root / "home",
         "codex_home": temporary_root / "codex-home",
         "pi_home": temporary_root / "pi-home",
+        "freehand_home": temporary_root / "freehand-home",
     }
     for root in shadow_roots.values():
         root.mkdir(parents=True, exist_ok=True)
@@ -3622,8 +3673,9 @@ def stage_planned_update(
         "HOME": str(shadow_roots["home"]),
         "USERPROFILE": str(shadow_roots["home"]),
         "CODEX_HOME": str(shadow_roots["codex_home"]),
-        # Without this, a staged install would write the user's real Pi agent folder.
+        # Without these, a staged install would write the user's real Pi or FreeHand folder.
         "PI_CODING_AGENT_DIR": str(shadow_roots["pi_home"]),
+        "FREEHAND_HOME": str(shadow_roots["freehand_home"]),
         "GIT_TERMINAL_PROMPT": "0",
     }
     install_arguments = install_arguments_from_manifest(plan, shadow_roots["target"])
@@ -4074,6 +4126,8 @@ def cmd_update_rollback(args: argparse.Namespace) -> int:
     # Receipts written before Pi support carry no pi_home root and cannot name one in a change.
     if "pi_home" in receipt["roots"] and receipt["roots"]["pi_home"] != str(pi_home().resolve()):
         raise CliError("Rollback receipt does not match the current PI_CODING_AGENT_DIR")
+    if "freehand_home" in receipt["roots"] and receipt["roots"]["freehand_home"] != str(freehand_home().resolve()):
+        raise CliError("Rollback receipt does not match the current FREEHAND_HOME")
     if receipt["scope"] == "global" and receipt["roots"].get("target") != expected_home:
         raise CliError("Global rollback receipt target does not match HOME")
     for change in receipt["changes"]:
@@ -4315,7 +4369,27 @@ def org_policy_install(args: argparse.Namespace, agents: list[str]) -> int:
     return 0
 
 
+def guard_module() -> Any:
+    """guard_install, which sits beside this file in the repository and in the installed runtime, and
+    inside the standalone build. Found from this file's folder when agentsmith.py is loaded by path."""
+    try:
+        import guard_install
+    except ImportError:
+        here = str(Path(__file__).resolve().parent)
+        if here in sys.path:
+            raise
+        sys.path.append(here)
+        import guard_install
+    return guard_install
+
+
 def managed_hook_name(command: str) -> str | None:
+    try:
+        guard_install = guard_module()
+    except ImportError:  # a partial runtime copy; its commands are then judged by the rules below
+        guard_install = None
+    if guard_install is not None and guard_install.is_guard_command(command):
+        return guard_install.HOOK_NAME
     try:
         words = [word.strip('"') for word in shlex.split(command, posix=os.name != "nt")]
     except ValueError:
@@ -4458,6 +4532,211 @@ def install_git_hooks(target: Path, runtime: Path, *, dry_run: bool) -> None:
     ok(f"installed native-Python git hook {path}")
 
 
+def guard_config_paths(
+    target: Path, agents: Iterable[str], global_mode: bool, *, strict: bool = True, retired: bool = False
+) -> list[tuple[str, Path]]:
+    """The hook configuration file the guard uses for each selected agent in one scope. FreeHand
+    reads hooks only from its user configuration, so only a global install reaches it. A project's
+    Claude guard lives in .claude/settings.local.json, because its command holds paths for this
+    machine; retired=True adds .claude/settings.json, where the first guard builds put it."""
+    agents = list(agents)
+    paths: list[tuple[str, Path]] = []
+    if "claude" in agents and global_mode:
+        paths.append(("claude", home_dir() / ".claude" / "settings.json"))
+    elif "claude" in agents:
+        paths.append(("claude", target / ".claude" / "settings.local.json"))
+        if retired:
+            paths.append(("claude", target / ".claude" / "settings.json"))
+    if "codex" in agents:
+        paths.append(("codex", codex_home() / "hooks.json" if global_mode else target / ".codex" / "hooks.json"))
+    if "freehand" in agents and global_mode:
+        home = absolute_freehand_home() if strict else freehand_home()
+        if home.is_absolute():
+            paths.append(("freehand", home / "config.json"))
+    return paths
+
+
+def guard_client_files() -> list[Path]:
+    """The Codex and FreeHand files that hold or switch off hooks, resolved now. The guard reads the
+    homes from its own environment too, but a hook may start without them."""
+    files = [codex_home() / "hooks.json", codex_home() / "config.toml"]
+    if freehand_home().is_absolute():  # a relative FREEHAND_HOME has no fixed place to protect
+        files.append(freehand_home() / "config.json")
+    return [path.resolve() if path.is_absolute() else path for path in files if path.is_absolute()]
+
+
+def warn_if_git_shares(target: Path, path: Path) -> None:
+    """Name a project hook file that holds paths for this machine when Git would commit it."""
+    if not shutil.which("git"):
+        return
+    try:
+        relative = path.relative_to(target).as_posix()
+    except ValueError:
+        return
+    result = subprocess.run(["git", "-C", str(target), "check-ignore", "-q", "--", relative],
+                            capture_output=True, check=False)
+    if result.returncode == 1:  # 0: ignored; 128: not a repository, so nothing to commit
+        advice = ("Codex has no per-person project hooks file" if path.name == "hooks.json"
+                  else "Claude Code reads it as your own settings")
+        warn(f"{path} holds paths for this machine and Git would commit it ({advice}); add {relative} to .gitignore")
+
+
+def guard_host() -> Any:
+    guard_install = guard_module()
+    return guard_install.Host(
+        write_bytes=atomic_write_bytes, write_text=atomic_write, backup=backup,
+        note_created=lambda path, root: note_created(path, root, dry_run=False),
+        remove_emptied=remove_emptied_file, load_state=load_state,
+        record_state=lambda root, key, value: record_state(root, key, value, dry_run=False),
+        say=say, ok=ok, warn=warn,
+    )
+
+
+def guard_python() -> str:
+    """The interpreter a guard hook runs: this one, or Python from PATH for the standalone build."""
+    if not getattr(sys, "frozen", False):
+        return sys.executable
+    for name in ("python3", "python"):
+        found = shutil.which(name)
+        if found:
+            return found
+    raise CliError("The guard runs on Python, and none was found on PATH. Install Python 3.11 or newer, then run "
+                   "the install again.")
+
+
+def copy_guard_runtime(root: Path, *, dry_run: bool) -> None:
+    """guard.py and guard_core.py (and the installer module the runtime imports) in root/.agentsmith."""
+    if dry_run:
+        say(f"DRY RUN — would copy the guard runtime to {root / '.agentsmith'}")
+        return
+    for name in ("guard.py", "guard_core.py", "guard_install.py"):
+        source = ROOT / name
+        if not source.is_file() or source.is_symlink():
+            if name == "guard_install.py" and getattr(sys, "frozen", False):
+                continue  # the standalone build carries it inside the executable
+            raise CliError(f"Bundled guard runtime file is missing or unsafe: {source}")
+        contained_copy(source, root / ".agentsmith" / name)
+
+
+def install_guard(target: Path, agents: list[str], args: argparse.Namespace) -> bool | None:
+    """--with-guard writes or pins the policy and registers the hooks; --without-guard removes them.
+    With neither, a selected guard keeps its policy and hooks and only gets the current runtime.
+
+    Without --agent, --without-guard (and uninstall) take the guard out of every client of the scope.
+    Returns whether a guard hook is in place afterwards, or None when nothing was asked."""
+    root = home_dir() if args.global_mode else target
+    state = load_state(root)
+    prior = state.get("installation", {})
+    selected = isinstance(prior, dict) and isinstance(prior.get("capabilities"), dict) and prior["capabilities"].get("guard")
+    if not args.with_guard and not args.without_guard:
+        if selected:
+            copy_guard_runtime(root, dry_run=args.dry_run)
+        return
+    try:
+        guard_install = guard_module()
+    except ImportError as exc:
+        if args.with_guard or selected or state.get(STATE_GUARD_FILES):
+            raise CliError("This copy of AgentSmith has no guard_install.py, so it cannot change the guard. "
+                           "Run the command from a complete release.") from exc
+        return None  # an uninstall where no guard was ever installed: nothing to remove
+    scope_configs = guard_config_paths(target, guard_install.AGENTS, args.global_mode, strict=False, retired=True)
+    try:
+        if args.without_guard:
+            named = bool(getattr(args, "agent", None) or getattr(args, "platform", None))
+            return guard_install.remove(
+                guard_host(), root=root,
+                configs=guard_config_paths(target, agents, args.global_mode, retired=True) if named else scope_configs,
+                scope_configs=scope_configs, dry_run=args.dry_run,
+            )
+        if "freehand" in agents and not args.global_mode:
+            warn("FreeHand reads hooks only from its user configuration ($FREEHAND_HOME/config.json), so a project "
+                 "install cannot guard it. Run install --global --agent freehand --with-guard for that.")
+        configs = guard_config_paths(target, agents, args.global_mode)
+        if not configs:
+            warn("--with-guard wrote nothing: none of the selected agents runs the guard (claude, codex, freehand)")
+            return None
+        copy_guard_runtime(root, dry_run=args.dry_run)
+        if not args.dry_run:
+            contained_mkdir(root / ".agentsmith" / "logs")  # the guard appends its decision log here
+        retired = [item for item in guard_config_paths(target, agents, args.global_mode, retired=True)
+                   if item not in configs]
+        guard_install.install(
+            guard_host(), root=root, scope="global" if args.global_mode else "project",
+            target=None if args.global_mode else target, configs=configs, python=guard_python(),
+            quote=native_command, dry_run=args.dry_run, scope_configs=scope_configs, retired=retired,
+            protected_paths=guard_client_files(),
+        )
+        if not args.global_mode and not args.dry_run:
+            for _, path in configs:
+                warn_if_git_shares(target, path)
+        return True
+    except guard_install.GuardInstallError as exc:
+        raise CliError(str(exc)) from exc
+
+
+def guard_only_change(args: argparse.Namespace) -> bool:
+    """Whether `install --with-guard` or `--without-guard` without --profile changes only the guard.
+
+    A project always does. A global run does when it asks for nothing else and either removes the
+    guard or finds a global installation; the first `--global --with-guard` still installs the rules."""
+    if not args.global_mode:
+        return True
+    others = [name for name in CAPABILITY_EFFECTS if name != "guard" and getattr(args, "with_" + name, False)]
+    others += [name for name in ("memory_startup", "handoff_hooks", "ui_design_hook")
+               if getattr(args, "without_" + name, False)]
+    if others:
+        return False
+    installation = load_state(home_dir()).get("installation")
+    return bool(args.without_guard) or (isinstance(installation, dict) and installation.get("scope") == "global")
+
+
+def change_guard_only(args: argparse.Namespace, target: Path) -> int:
+    """`install --with-guard` or `--without-guard` with no profile: change only the guard of the
+    installation in this scope (the project at target, or the user's with --global), for its recorded
+    agents unless --agent names others. The record keeps its agents, and nothing else is installed."""
+    scope = "global" if args.global_mode else "project"
+    root = home_dir() if args.global_mode else target
+    installation = load_state(root).get("installation")
+    if not isinstance(installation, dict) or installation.get("scope") != scope:
+        if not (args.global_mode and args.without_guard):
+            raise CliError(f"No AgentSmith project installation at {target}. Add --profile to install one, or "
+                           "--global for the user-wide guard.")
+        installation = None  # no record to update, but any user-wide guard hook still comes out
+    recorded = [agent_id for agent_id in (installation or {}).get("agents", []) if agent_id in AGENT_IDS]
+    agents = resolve_agents(args.agent, args.platform) if (args.agent or args.platform) else recorded
+    missing = [agent_id for agent_id in agents if agent_id not in recorded]
+    if installation is not None and missing:
+        # A guard for a client the record does not list is one that uninstall and update never see.
+        place = ["--global"] if args.global_mode else ["--target", str(target)]
+        profiles = [str(name) for name in installation.get("profiles", []) if name]
+        command = native_command("agentsmith", "install", *place, "--agent", ",".join(recorded + missing),
+                                 *(["--profile", ",".join(profiles)] if profiles else []),
+                                 *(["--with-guard"] if args.with_guard else []))
+        raise CliError(f"{', '.join(missing)} {'is' if len(missing) == 1 else 'are'} not installed here, so "
+                       f"AgentSmith did not change the guard. To add it, run: {command}")
+    if args.with_guard:
+        show_capability_effects({"guard": True})
+    roots = [path for path in global_roots().values() if path.is_absolute()] if args.global_mode else [target]
+    with contained_writes(roots):
+        in_place = install_guard(target, agents, args)
+        if args.dry_run or installation is None:
+            ok("guard " + ("installed" if args.with_guard else "removed") + f" for {root}")
+            return 0
+        capabilities = dict(installation.get("capabilities", {}))
+        capabilities["guard"] = bool(in_place)
+        installation["capabilities"] = capabilities
+        installation["effects"] = capability_effects(capabilities)
+        recorded_files = {item.get("path"): item for item in installation.get("runtime_files", []) if isinstance(item, dict)}
+        for relative in GUARD_RUNTIME_FILES:
+            path = root / relative
+            if path.is_file() and not path.is_symlink():
+                recorded_files[relative] = {"path": relative, "sha256": file_sha256(path)}
+        installation["runtime_files"] = [recorded_files[key] for key in sorted(recorded_files)]
+        record_state(root, "installation", installation, dry_run=False)
+    ok("guard " + ("installed" if args.with_guard else "removed") + f" for {root}")
+    return 0
+
+
 def scaffold_project(target: Path, profiles: list[str], agents: list[str], args: argparse.Namespace) -> None:
     if args.dry_run:
         say(f"DRY RUN — would scaffold cross-platform helpers under {target / '.agentsmith'}")
@@ -4535,7 +4814,8 @@ def remove_owned_text_block(path: Path, *, dry_run: bool, state_root: Path | Non
 
 
 def remove_owned_hooks(
-    path: Path, *, dry_run: bool, hook_name: str | None = None, state_root: Path | None = None
+    path: Path, *, dry_run: bool, hook_name: str | None = None, state_root: Path | None = None,
+    keep: tuple[str, ...] = (),
 ) -> None:
     if not path.exists():
         return
@@ -4547,7 +4827,7 @@ def remove_owned_hooks(
         for entry in hooks[event]:
             handlers = entry.get("hooks", [])
             retained = [hook for hook in handlers if not (
-                managed_hook_name(hook.get("command", "")) is not None
+                managed_hook_name(hook.get("command", "")) not in (None, *keep)
                 and (hook_name is None or managed_hook_name(hook.get("command", "")) == hook_name)
             )]
             changed |= len(retained) != len(handlers)
@@ -4613,18 +4893,24 @@ def remove_owned_skills(
 
 def uninstall(args: argparse.Namespace, agents: list[str], target: Path) -> int:
     ownership = load_state(home_dir() if args.global_mode else target)
+    guard_agents = list(agents)  # the guard's entries are AgentSmith's wherever the record points
     if args.global_mode:
-        # PI_CODING_AGENT_DIR can point anywhere, so Pi's file is removed only when the global
-        # record says AgentSmith installed Pi. Claude, Codex and OpenCode keep their existing
-        # behaviour: every global install replaces the record, which would block valid uninstalls.
+        # PI_CODING_AGENT_DIR and FREEHAND_HOME can point anywhere, so their files are removed only
+        # when the global record says AgentSmith installed that agent. Claude, Codex and OpenCode keep
+        # their existing behaviour: every global install replaces the record, which would block valid
+        # uninstalls.
         record = ownership.get("installation")
-        if "pi" in agents and isinstance(record, dict) and "pi" not in record.get("agents", []):
-            warn(
-                "The global installation record does not list pi, so its rules file is left in place. If "
-                "AgentSmith installed it, run install --global --agent pi first, then uninstall."
-            )
-            agents = [agent_id for agent_id in agents if agent_id != "pi"]
+        for movable in ("pi", "freehand"):
+            if movable in agents and isinstance(record, dict) and movable not in record.get("agents", []):
+                warn(
+                    f"The global installation record does not list {movable}, so its rules file is left in place. "
+                    f"If AgentSmith installed it, run install --global --agent {movable} first, then uninstall."
+                )
+                agents = [agent_id for agent_id in agents if agent_id != movable]
         global_instruction_destinations(agents)  # refuse before anything is removed
+    # The guard comes out first: its files still hold the bytes it recorded, so they go back exactly.
+    without_guard = argparse.Namespace(**{**vars(args), "without_guard": True, "with_guard": False})
+    guard_in_place = bool(install_guard(target, guard_agents, without_guard))
     remove_default_statuslines(agents, target, args.global_mode, dry_run=args.dry_run)
     canonical, generated = instruction_paths(target, agents, args.global_mode)
     for path in [*canonical, *generated]:
@@ -4675,8 +4961,10 @@ def uninstall(args: argparse.Namespace, agents: list[str], target: Path) -> int:
                     backup(mcp_path)
                     if data: atomic_write(mcp_path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
                     else: remove_emptied_file(mcp_path, target, "{}\n")
-        remove_owned_hooks(home_dir() / ".claude" / "settings.json", dry_run=args.dry_run, state_root=home_dir())
-        remove_owned_hooks(codex_home() / "hooks.json", dry_run=args.dry_run, state_root=home_dir())
+        # A project uninstall leaves a user-wide guard in place.
+        remove_owned_hooks(home_dir() / ".claude" / "settings.json", dry_run=args.dry_run, state_root=home_dir(),
+                           keep=("guard",))
+        remove_owned_hooks(codex_home() / "hooks.json", dry_run=args.dry_run, state_root=home_dir(), keep=("guard",))
         if "claude" in agents:
             remove_owned_hooks(target / ".claude/settings.json", dry_run=args.dry_run, hook_name="memory-startup",
                                state_root=target)
@@ -4702,10 +4990,13 @@ def uninstall(args: argparse.Namespace, agents: list[str], target: Path) -> int:
                                state_root=home_dir())
     manifest_root = home_dir() if args.global_mode else target
     prior = load_state(manifest_root).get("installation", {})
-    if isinstance(prior, dict) and "memory_startup" in prior.get("capabilities", {}):
-        prior["capabilities"]["memory_startup"] = False
-        prior.get("effects", {}).pop("memory_startup", None)
-        record_state(manifest_root, "installation", prior, dry_run=args.dry_run)
+    for name in ("memory_startup", "guard"):
+        if isinstance(prior, dict) and name in prior.get("capabilities", {}):
+            if name == "guard" and guard_in_place:
+                continue  # --agent named some clients; the others keep their guard
+            prior["capabilities"][name] = False
+            prior.get("effects", {}).pop(name, None)
+            record_state(manifest_root, "installation", prior, dry_run=args.dry_run)
     ok("uninstall removed only Agentsmith-owned instruction/config blocks; scaffolding was retained")
     return 0
 
@@ -4716,7 +5007,8 @@ def install_destinations(target: Path, agents: list[str], profiles: list[str], a
     A path listed here that the run does not write costs nothing; a path the run writes but this
     list misses is caught later by guard_write, after earlier writes, so keep the list complete."""
     home = home_dir()
-    hooks = bool(args.with_handoff_hooks or args.with_ui_design_hook or args.with_memory_startup or args.with_hooks)
+    hooks = bool(args.with_handoff_hooks or args.with_ui_design_hook or args.with_memory_startup or args.with_hooks
+                 or args.with_guard)
     native = not args.assemble_only
     paths: list[tuple[Path, Path]] = []
 
@@ -4724,7 +5016,8 @@ def install_destinations(target: Path, agents: list[str], profiles: list[str], a
         paths.extend((root, root / relative) for relative in relatives)
 
     if args.global_mode:
-        roots = {**global_roots(), **({"pi_home": absolute_pi_home()} if "pi" in agents else {})}
+        roots = {**global_roots(), **({"pi_home": absolute_pi_home()} if "pi" in agents else {}),
+                 **({"freehand_home": absolute_freehand_home()} if "freehand" in agents else {})}
         for agent_id, path in global_instruction_destinations(agents).items():
             paths.append((roots[GLOBAL_INSTRUCTION_TARGETS[agent_id][0]], path))
         add(home, ".agentsmith/state.json")
@@ -4750,6 +5043,12 @@ def install_destinations(target: Path, agents: list[str], profiles: list[str], a
         install_root = target
     if not getattr(sys, "frozen", False) and (not args.global_mode or hooks):
         add(install_root, *RUNTIME_FILES)
+    if args.with_guard or args.without_guard:
+        add(install_root, ".agentsmith/guard-policy.json", *GUARD_RUNTIME_FILES)
+        if not args.global_mode and "claude" in agents:
+            add(target, ".claude/settings.local.json")
+        if args.global_mode and "freehand" in agents:
+            add(absolute_freehand_home(), "config.json")
     if args.with_skills:
         names = [source.name for source in sorted((ROOT / "skills").iterdir()) if (source / "SKILL.md").is_file()]
         add(install_root, *(f".agents/skills/{name}" for name in names))
@@ -4822,6 +5121,8 @@ def cmd_install(args: argparse.Namespace) -> int:
         roots = [root for root in global_roots().values() if root.is_absolute()]
         with contained_writes([*roots, *([] if args.global_mode else [target])]):
             return uninstall(args, agents, target)
+    if not profiles and (args.with_guard or args.without_guard) and guard_only_change(args):
+        return change_guard_only(args, target)
     if not profiles and not args.global_mode:
         raise CliError("Pick a profile with --profile <name[,name]> or use --global")
     # Resolve and record each selector once, before any write: built-ins by bare name, project
@@ -4846,7 +5147,7 @@ def cmd_install(args: argparse.Namespace) -> int:
     for name in CAPABILITY_EFFECTS:
         if getattr(args, "with_" + name, False):
             requested[name] = True
-    for name in ("memory_startup", "handoff_hooks", "ui_design_hook"):
+    for name in ("memory_startup", "handoff_hooks", "ui_design_hook", "guard"):
         if getattr(args, "without_" + name, False):
             requested[name] = False
     show_capability_effects(requested)
@@ -4938,6 +5239,8 @@ def cmd_install(args: argparse.Namespace) -> int:
             )
             record_state(skill_root, "skills_installed", True, dry_run=args.dry_run)
         install_hooks(target, agents, args)
+        # Last write to the hook files, so uninstall can put back the bytes from before the guard.
+        install_guard(target, agents, args)
         record_installation_manifest(target, agents, profiles, args, recovery, installed_skill_directories)
         ok(f"installed for {', '.join(written_agents) or 'no selected agent'}; canonical project instructions: AGENTS.md")
         if not args.global_mode and not args.dry_run:
@@ -5071,6 +5374,8 @@ def resolve_doctor_path(value: str, base: Path | None = None) -> Path:
     for marker, destination in (
         ("${PI_CODING_AGENT_DIR}", pi_home()),
         ("$PI_CODING_AGENT_DIR", pi_home()),
+        ("${FREEHAND_HOME}", freehand_home()),
+        ("$FREEHAND_HOME", freehand_home()),
         ("${CODEX_HOME}", codex_home()),
         ("$CODEX_HOME", codex_home()),
         ("${HOME}", runtime_home),
@@ -5761,7 +6066,9 @@ def inspect_hooks(agent_id: str, agent: dict[str, Any], target: Path) -> dict[st
         command for command in commands
         if any(name in command for name in ("handoff-on-keyword.sh", "context-budget-nudge.sh", "ui-design-reminder.sh"))
     ]
-    stale_commands = [command for command in managed_commands if str(runtime) not in command] + legacy_commands
+    # The guard runs guard.py, not agentsmith.py; doctor checks it on its own row.
+    stale_commands = [command for command in managed_commands
+                      if str(runtime) not in command and managed_hook_name(command) != "guard"] + legacy_commands
     git_hook = ""
     scanner_current = False
     git_root = doctor_project_root(target)
@@ -5792,6 +6099,27 @@ def inspect_hooks(agent_id: str, agent: dict[str, Any], target: Path) -> dict[st
         "scanner_path": git_hook,
         "scanner_current": scanner_current,
     }
+
+
+def inspect_guard(agent_id: str, target: Path) -> dict[str, Any]:
+    """The guard's hooks for one agent in this project and in the user's configuration."""
+    try:
+        guard_install = guard_module()
+    except ImportError:  # a partial runtime copy; the runtime row reports the missing file
+        return {"state": "unknown", "paths": [], "hooks": [], "findings": []}
+    if agent_id not in guard_install.AGENTS:
+        return {"state": "unsupported", "paths": [], "hooks": [], "findings": []}
+    sources = [path for _, path in guard_config_paths(target, [agent_id], False, retired=True)]
+    sources += [path for _, path in guard_config_paths(target, [agent_id], True, strict=False)]
+    recorded = False
+    for root in (target, home_dir()):
+        installation = load_state(root).get("installation", {})
+        capabilities = installation.get("capabilities", {}) if isinstance(installation, dict) else {}
+        recorded |= bool(isinstance(capabilities, dict) and capabilities.get("guard")
+                         and agent_id in installation.get("agents", [])
+                         and (agent_id != "freehand" or installation.get("scope") == "global"))
+    return guard_install.inspect(agent_id, list(dict.fromkeys(sources)), recorded=recorded,
+                                 version=lambda: guard_install.client_version("claude"))
 
 
 def inspect_statusline(agent_id: str) -> dict[str, Any]:
@@ -6191,7 +6519,9 @@ def hook_firing_report(target: Path, hooks: dict[str, Any], counts: dict[str, in
         age_days = (time.time() - record.stat().st_mtime) / 86400
     except OSError:
         age_days = 0.0
-    unused = sorted(installed - set(counts)) if age_days >= HOOK_LOG_WINDOW_DAYS else []
+    # The guard logs to its own guard-events.jsonl and runs on every tool call; its row in the
+    # doctor report says whether it is active, so silence here would be a false alarm.
+    unused = sorted(installed - set(counts) - {"guard"}) if age_days >= HOOK_LOG_WINDOW_DAYS else []
     warnings = []
     if unused:
         warnings.append(doctor_warning(
@@ -6219,6 +6549,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         skills = inspect_skills(agent_id, agent, target)
         mcp = inspect_mcp(agent_id, agent, target)
         hooks = inspect_hooks(agent_id, agent, target)
+        guard = inspect_guard(agent_id, target)
         statusline = inspect_statusline(agent_id)
         runtime = inspect_runtime(agent, target)
         installation = load_state(target).get("installation", {})
@@ -6341,6 +6672,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             )
         hook_firings, firing_warnings = hook_firing_report(target, hooks, firing_counts, firing_logs)
         warnings.extend(firing_warnings)
+        warnings.extend(doctor_warning(code, message, recommendation) for code, message, recommendation in guard["findings"])
         warnings.extend(dict(finding) for finding in project_findings)
         selected_capabilities = {**global_installation.get("capabilities", {}), **installation.get("capabilities", {})}
         effect_records = {"project": installation.get("effects", {}), "user": global_installation.get("effects", {})}
@@ -6348,11 +6680,13 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                             "effects": {**effect_records["user"], **effect_records["project"]},
                             "effect_records": effect_records, "selected_capabilities": selected_capabilities,
                             "memory_startup": {"selected": bool(selected_capabilities.get("memory_startup")),
-                                               "native_delivery": "unverified", "orca_delivery": "unverified"}}
+                                               "native_delivery": "unverified", "orca_delivery": "unverified"},
+                            "guard": {key: guard[key] for key in ("state", "paths", "hooks")}}
         unhealthy |= instructions["state"] in {"missing", "malformed"}
         unhealthy |= bool(skills["adapter_diverged_names"])
         unhealthy |= bool(runtime["missing_payloads"])
         unhealthy |= bool(runtime["modified_files"])
+        unhealthy |= guard["state"] == "broken"  # a broken guard blocks every tool call
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False))
     else:
@@ -6363,6 +6697,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                 state = capabilities[name]
                 print(f"  {name:<12} {state['state']:<9} declared={state['declared']}{' path=' + state['path'] if state['path'] else ''}")
             print(f"  {'safety':<12} {capabilities['safety']['state']:<9} path={capabilities['safety']['path']}")
+            guard_row = capabilities["guard"]
+            print(f"  {'guard':<12} {guard_row['state']:<9} hooks={len(guard_row['hooks'])}"
+                  + "".join(f" path={item['path']}" for item in guard_row["hooks"]))
             instruction_state = capabilities["instructions"]
             print(
                 f"  instruction tokens combined={instruction_state['combined_tokens']} "
@@ -10000,6 +10337,16 @@ def add_common_install_flags(parser: argparse.ArgumentParser) -> None:
     ui_selection.add_argument("--with-ui-design-hook", action="store_true")
     ui_selection.add_argument("--without-ui-design-hook", action="store_true",
                               help="remove the DESIGN.md reminder hook")
+    guard_selection = parser.add_mutually_exclusive_group()
+    guard_selection.add_argument(
+        "--with-guard", action="store_true",
+        help="check every Claude Code, Codex and FreeHand tool call before it runs and block destructive git, "
+             "writes outside the project, secret reads and changes to the guard itself (off by default; "
+             "a tripwire, not a sandbox). Without --profile it changes only the guard of an existing install",
+    )
+    guard_selection.add_argument("--without-guard", action="store_true",
+                                 help="remove the guard's hooks (from every client unless --agent names some) "
+                                      "and its unchanged policy")
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--uninstall", action="store_true")

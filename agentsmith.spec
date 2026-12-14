@@ -9,6 +9,9 @@ datas = [
     (str(root / 'templates'), 'templates'),
     (str(root / 'skills'), 'skills'),
     (str(root / 'scripts' / 'autonomous-run.py'), 'scripts'),
+    # The guard runs as its own Python process from the installed copy, so it ships as files.
+    (str(root / 'guard.py'), '.'),
+    (str(root / 'guard_core.py'), '.'),
 ]
 
 a = Analysis(
@@ -16,7 +19,8 @@ a = Analysis(
     pathex=[str(root)],
     binaries=[],
     datas=datas,
-    hiddenimports=['work_graph', 'project_memory', 'config_audit', 'ci_watch', 'factory', 'risk_map', 'lenses', 'inbox', 'artifact_audit', 'office_checks', 'eval_stats', 'eval_scenarios', 'checks'],
+    hiddenimports=['work_graph', 'project_memory', 'config_audit', 'ci_watch', 'factory', 'risk_map', 'lenses', 'inbox',
+                   'guard_core', 'guard_install', 'artifact_audit', 'office_checks', 'eval_stats', 'eval_scenarios', 'checks'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

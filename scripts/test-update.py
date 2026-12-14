@@ -12,6 +12,7 @@ import hmac
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -83,7 +84,8 @@ class UpdateCheckTests(unittest.TestCase):
                 shutil.copytree(ROOT / directory, destination)
         for helper in ("native_launcher.py", "evaluate.py", "work_graph.py",
                        "windows_verifier_sandbox.py", "project_memory.py", "config_audit.py", "ci_watch.py", "risk_map.py", "lenses.py", "inbox.py",
-                       "factory.py", "artifact_audit.py", "office_checks.py"):
+                       "factory.py", "guard.py", "guard_core.py", "guard_install.py",
+                       "artifact_audit.py", "office_checks.py"):
             shutil.copy2(ROOT / helper, self.seed / helper)
         (self.seed / "VERSION").write_text(version + "\n", encoding="utf-8")
         runtime = CORE.read_text(encoding="utf-8")
@@ -170,7 +172,7 @@ class UpdateCheckTests(unittest.TestCase):
         # The operator's own client locations must never leak into a fixture install.
         environment = {
             name: value for name, value in os.environ.items()
-            if name not in {"PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME"}
+            if name not in {"PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME", "FREEHAND_HOME", "AGENTSMITH_GUARD_LOG"}
         }
         environment.update({"HOME": str(home), "USERPROFILE": str(home), "CODEX_HOME": str(codex_home), **extra})
         return environment
@@ -2258,6 +2260,60 @@ class UpdateCheckTests(unittest.TestCase):
         self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
         self.assertIn(NEXT_RELEASE_PROBE, rules.read_text(encoding="utf-8"))
         self.assertFalse((home / ".pi").exists())
+        rolled_back = self.run_core("update", "rollback", "--receipt", str(self.receipt_from(applied)), env=environment)
+        self.assertEqual(rolled_back.returncode, 0, rolled_back.stdout + rolled_back.stderr)
+        self.assertEqual({path: path.read_bytes() for path in managed_paths}, before)
+
+    def test_global_freehand_guard_update_keeps_policy_and_hook_and_rolls_back(self) -> None:
+        self.commit_and_tag(CURRENT_VERSION)
+        self.commit_and_tag(NEXT_VERSION)
+        self.publish_remote()
+        home = self.root / "freehand-update-home"
+        # A FreeHand folder outside HOME is the case a missing shadow override would write for real.
+        freehand_home = self.root / "freehand home ü"
+        environment = self.isolated_environment(home, self.root / "freehand-update-codex",
+                                                FREEHAND_HOME=str(freehand_home))
+        installed = self.run_core("install", "--agent", "freehand", "--global", "--profile", "software-dev",
+                                  "--with-guard", env=environment)
+        self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)
+        rules, config = freehand_home / "AGENTS.md", freehand_home / "config.json"
+        policy = home / ".agentsmith" / "guard-policy.json"
+        kept = {path: path.read_bytes() for path in (config, policy)}
+        managed_paths = [home / ".agentsmith" / "state.json", rules, *kept]
+        before = {path: path.read_bytes() for path in managed_paths}
+
+        def snapshot() -> dict[Path, bytes]:
+            return {path: path.read_bytes() for root in (home, freehand_home) for path in root.rglob("*")
+                    if path.is_file() and path.name != "update-integrity.key"}
+
+        untouched = snapshot()
+        plan_path = self.root / "freehand-plan.json"
+        planned = self.run_core(
+            "update", "plan", "--global", "--version", NEXT_TAG, "--from", str(self.remote),
+            "--save", str(plan_path), env=environment,
+        )
+        self.assertEqual(planned.returncode, 0, planned.stdout + planned.stderr)
+        self.assertEqual(snapshot(), untouched)
+        plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        self.assertEqual(plan["roots"]["freehand_home"], str(freehand_home.resolve()))
+        changes = [(item["root"], item["path"]) for item in plan["proposed_changes"]]
+        self.assertIn(("freehand_home", "AGENTS.md"), changes)
+        self.assertNotIn(("freehand_home", "config.json"), changes)
+        self.assertNotIn(("home", ".agentsmith/guard-policy.json"), changes)
+
+        applied = self.run_core("update", "apply", "--plan", str(plan_path), env=environment)
+
+        self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+        self.assertIn(NEXT_RELEASE_PROBE, rules.read_text(encoding="utf-8"))
+        self.assertEqual({path: path.read_bytes() for path in kept}, kept)
+        self.assertFalse((home / ".freehand").exists())
+        # The pinned hook still runs after the update: it blocks reset --hard and allows a status.
+        command = json.loads(config.read_text(encoding="utf-8"))["hooks"]["pre_bash"][0]["command"]
+        for shell, expected in (("git reset --hard", 2), ("git status", 0)):
+            payload = json.dumps({"event": "pre_bash", "session": "s", "cwd": str(self.root), "command": shell})
+            hook = subprocess.run(command if os.name == "nt" else shlex.split(command), input=payload.encode(),
+                                  capture_output=True, env=environment, timeout=60)
+            self.assertEqual(hook.returncode, expected, (shell, hook.stderr))
         rolled_back = self.run_core("update", "rollback", "--receipt", str(self.receipt_from(applied)), env=environment)
         self.assertEqual(rolled_back.returncode, 0, rolled_back.stdout + rolled_back.stderr)
         self.assertEqual({path: path.read_bytes() for path in managed_paths}, before)
