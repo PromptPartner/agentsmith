@@ -318,6 +318,23 @@ class RefusalTests(PackTestCase):
         self.assert_refused_without_writes("--pack", str(self.make_pack()), message="outside")
         self.assertEqual(list(outside.iterdir()), [])
 
+    def test_a_name_reinstall_never_reads_through_a_linked_packs_folder(self) -> None:
+        outside = self.root / "elsewhere"
+        source = self.make_pack()
+        outside.mkdir()
+        (outside / "data-checks").mkdir()
+        for path in source.rglob("*"):
+            relative = path.relative_to(source)
+            if path.is_dir():
+                (outside / "data-checks" / relative).mkdir(parents=True, exist_ok=True)
+            else:
+                (outside / "data-checks" / relative).write_bytes(path.read_bytes())
+        try:
+            (self.target / ".agentsmith" / "packs").symlink_to(outside, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("this system cannot create symbolic links")
+        self.assert_refused_without_writes("--pack", "data-checks", message="is reached through a link")
+
     def test_foreign_skill_connector_and_label_collisions_are_refused(self) -> None:
         mine = self.target / ".agents" / "skills" / "reconcile"
         mine.mkdir(parents=True)
@@ -407,7 +424,8 @@ class ModuleTests(unittest.TestCase):
         self.assertFalse(agentsmith.allowed_update_path("target", ".agentsmith/packs/data-checks/../../x", installation))
 
     def test_check_relative_refuses_every_escape(self) -> None:
-        for bad in ("", "/a", "a/../b", "..", "a//b", "C:x", "a\\b", "\\\\server\\share", "a/./b", "a\x00b"):
+        for bad in ("", "/a", "a/../b", "..", "a//b", "C:x", "a\\b", "\\\\server\\share", "a/./b", "a\x00b",
+                    "con", "skills/AUX.md", "nul.txt", "a/com1", "trailing.", "space ", "a/b. /c"):
             with self.subTest(bad=bad):
                 with self.assertRaises(packs.PackError):
                     packs.check_relative(bad, "path")

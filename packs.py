@@ -51,6 +51,9 @@ MAX_BYTES = 20 * 1024 * 1024
 MAX_PROFILE_BYTES = 256 * 1024
 MAX_COMMAND = 2000
 SKIPPED = frozenset({".git"})
+# Names Windows maps to devices whatever the extension, so a pack file must never carry one.
+WINDOWS_DEVICES = frozenset({"con", "prn", "aux", "nul", *(f"com{n}" for n in range(1, 10)),
+                             *(f"lpt{n}" for n in range(1, 10))})
 # The audit sees the connectors and verify commands as these two files beside the pack's own.
 DERIVED_CONNECTORS = ".agentsmith-pack-connectors/.mcp.json"
 DERIVED_VERIFY = ".agentsmith-pack-verify.sh"
@@ -129,6 +132,9 @@ def check_relative(value: Any, what: str) -> str:
     parts = value.split("/")
     if any(part in {"", ".", ".."} for part in parts):
         raise PackError(f"{what} {value!r} must not contain empty, '.' or '..' parts")
+    # Windows drops a trailing dot or space and opens a device for CON, NUL and the like.
+    if any(part.endswith((".", " ")) or part.split(".", 1)[0].casefold() in WINDOWS_DEVICES for part in parts):
+        raise PackError(f"{what} {value!r} has a part Windows cannot store as written")
     return value
 
 
@@ -351,13 +357,27 @@ def copy_path(target: Path, name: str) -> Path:
     return target.joinpath(*PACKS_DIRECTORY.split("/"), name)
 
 
+def plain_copy(target: Path, name: str) -> Path:
+    """The copy of pack NAME, refused when .agentsmith, .agentsmith/packs or the copy is a link."""
+    current = target
+    for part in (*PACKS_DIRECTORY.split("/"), name):
+        current = current / part
+        try:
+            info = os.lstat(current)
+        except FileNotFoundError:
+            return copy_path(target, name)
+        if _is_link(info, str(current)):
+            raise PackError(f"{PACKS_DIRECTORY}/{name} is reached through a link ({current}); remove the link")
+    return current
+
+
 def resolve_source(value: str, target: Path) -> tuple[Path, str]:
     """A --pack value: a folder path (with a slash, a leading '.' or '~'), else the NAME of a copy."""
     if any(mark in value for mark in ("/", "\\", os.sep)) or value.startswith((".", "~")):
         return Path(value).expanduser().absolute(), "path"
     if len(value) > 64 or not NAME.fullmatch(value):
         raise PackError(f"--pack {value!r} is neither a folder path nor a pack name; write ./{value} for a folder")
-    return copy_path(target, value), "name"
+    return plain_copy(target, value), "name"
 
 
 # --- records ---------------------------------------------------------------------------------------
@@ -454,7 +474,7 @@ def lock_entries(target: Path, records: list[dict[str, Any]]) -> dict[str, dict[
     """The lock as it should read for the installed copies; a missing or linked copy is an error."""
     entries = {}
     for record in records:
-        files = snapshot(copy_path(target, record["name"]))
+        files = snapshot(plain_copy(target, record["name"]))
         entries[record["name"]] = {"version": record["version"], "sha256": tree_digest(files)}
     return entries
 
@@ -581,7 +601,7 @@ def prepare(target: Path, agents: list[str], *, requested: Iterable[str], withou
         loaded[pack.name] = pack
     for name in plan.prior:  # recorded packs stay installed, from their copies
         if name not in loaded and name not in plan.remove:
-            loaded[name] = load(copy_path(target, name), origin="name", audit_module=audit_module, **reserved)
+            loaded[name] = load(plain_copy(target, name), origin="name", audit_module=audit_module, **reserved)
     lock = read_lock(target)
     for pack in loaded.values():
         entry = (lock or {}).get(pack.name)
@@ -634,7 +654,7 @@ def profile_text(target: Path | None, name: str) -> str:
         return PENDING_PROFILES[name]
     if target is None:
         raise PackError(f"profile pack:{name} is project-scoped; global installs accept built-in profiles only")
-    folder = copy_path(target, name)
+    folder = plain_copy(target, name)
     if not os.path.lexists(folder):
         raise PackError(f"no pack {name} is installed in {target}; add --pack PATH to install it")
     pack = parse_manifest(snapshot(folder), origin="name")
