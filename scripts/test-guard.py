@@ -482,6 +482,23 @@ class StdinProgramTests(GuardFixture):
                 self.assertEqual(self.decide(command).rule_id, "guard-integrity")
 
 
+class SearchGlobTests(GuardFixture):
+    """A file-name glob given to a search tool names no file it reads; a file it reads still counts."""
+
+    def test_glob_options_are_not_file_reads(self):
+        for command in ("grep -rn sk-test --exclude=.env .", "grep -rn sk-test --exclude .env .",
+                        "grep -rn KEY --include=.env.example .", "rg sk-test -g '!.env'", "rg sk-test --glob=.env",
+                        "grep -rn sk-test --exclude-dir=.git ."):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command).action, "allow")
+
+    def test_files_a_search_tool_reads_still_deny(self):
+        for command in ("grep KEY .env", "grep -rn KEY --exclude=x .env", "grep --exclude-from=.env KEY x",
+                        "grep -f .env x", "rg KEY -g x .env"):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command).rule_id, "secret-exposure")
+
+
 class ContrastTests(unittest.TestCase):
     def test_the_existing_nudge_hooks_still_fail_open(self):
         # The reminder hooks in agentsmith.py are nudges: bad input exits 0 by design. The guard is the

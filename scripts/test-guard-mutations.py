@@ -467,6 +467,11 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("guard-stdin-program-pipeline-ignored", "guard_core.py",
            "                *(word for group in members for word in group.words)]\n", "                ]\n",
            ((GUARD, ("StdinProgramTests.test_a_protected_path_in_the_program_still_denies",)),)),
+    # Search tools (guard_core.py): a glob is not a file read, but a pattern file is.
+    Mutant("guard-pattern-file-unread", "guard_core.py",
+           "            skip = arg not in _PATTERN_FILE_OPTIONS  # a pattern file is read, so it stays an operand\n",
+           "            skip = True\n",
+           ((GUARD, ("SearchGlobTests.test_files_a_search_tool_reads_still_deny",)),)),
     # Control: a docstring edit changes no behaviour, so it must survive.
     Mutant("control-docstring", "risk_map.py",
            '"""Return the higher tier: a reviewer can raise a recorded tier, never lower it."""',

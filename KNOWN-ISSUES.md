@@ -3,6 +3,13 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-16 — Found by tracing the false blocks of a measured guard evaluation run:
+  `grep -rn sk-test --exclude=.env .` was denied as secret-exposure, because the value after `=` was
+  read as a file name. Fixed: for grep, rg, ag and ack, the values of `--exclude`, `--include`,
+  `--exclude-dir`, `-g` and `--glob` (with `=` or as the next word) are globs, not files read.
+  `--exclude-from` still counts as a read. Found at the same time and fixed: the file named by
+  `grep -f` (or awk and sed `-f`) was skipped as a pattern, so `grep -f .env x` was allowed; it now
+  counts as a read. The guard was not yet in a release.
 - [x] 2026-12-16 — Found by tracing the false blocks of a measured guard evaluation run: when one
   command read its program from standard input (`python3 - <<'EOF' ... EOF`), the guard treated
   every word of every command in the text as program text, including commands after `;`, `&&`,

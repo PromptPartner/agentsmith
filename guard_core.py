@@ -433,6 +433,10 @@ _AGENTSMITH = {"agentsmith", "agentsmith.py", "setup.sh", "setup.ps1"}
 _COPIERS = {"cp", "scp", "rsync"}  # the last operand is the destination, not something read
 _PATTERN_FIRST = {"grep", "egrep", "fgrep", "rg", "ag", "ack", "awk", "gawk", "mawk", "sed", "jq", "yq"}
 _PATTERN_OPTIONS = {"-e", "--regexp", "-f", "--file", "--expression"}
+_PATTERN_FILE_OPTIONS = {"-f", "--file"}  # the pattern comes from a file, which is read
+# Search tools' options whose value is a file-name glob, not a file they read (--exclude-from is).
+_SEARCHERS = {"grep", "egrep", "fgrep", "rg", "ag", "ack"}
+_GLOB_OPTIONS = {"--exclude", "--include", "--exclude-dir", "--include-dir", "-g", "--glob", "--iglob"}
 _INTERESTING = ({"git", "git-filter-repo", "eval", "env", "printenv", "set", "export", "declare", "typeset", "tee",
                  "perl", "ruby", "python", "python3", "node", "deno", "bun", "php"} | _SHELLS | _READERS | _WRITERS
                 | _AGENTSMITH)
@@ -1011,15 +1015,23 @@ def _secret_shell(simple: Simple, cwd: str | None) -> list[str]:
 
 def _read_operands(name: str, args: tuple[str, ...]) -> list[str]:
     """The arguments a reader may read as files. A copy's destination is written, not read, and the
-    first operand of grep, awk, sed or jq is a pattern or program unless -e or -f supplied it."""
+    first operand of grep, awk, sed or jq is a pattern or program unless -e or -f supplied it. A file
+    named by -f is read. The value of a search tool's --exclude, --include or -g is a glob, not a file."""
     operands, skip, pattern_given = [], False, False
     for arg in args:
         if skip:
             skip = False
         elif arg in _PATTERN_OPTIONS and name in _PATTERN_FIRST:
-            skip = pattern_given = True
+            skip = arg not in _PATTERN_FILE_OPTIONS  # a pattern file is read, so it stays an operand
+            pattern_given = True
         elif arg.startswith(("--regexp=", "--file=", "--expression=")):
             pattern_given = True
+            if arg.startswith("--file="):
+                operands.append(arg)
+        elif name in _SEARCHERS and arg in _GLOB_OPTIONS:
+            skip = True  # its value is a glob
+        elif name in _SEARCHERS and arg.partition("=")[0] in _GLOB_OPTIONS and "=" in arg:
+            continue
         else:
             operands.append(arg)
     if name in _COPIERS:
