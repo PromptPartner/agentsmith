@@ -61,7 +61,7 @@ Before calling a report done, confirm:
 - **Web search + web fetch** — for the searches and to read the actual source (don't cite a snippet you didn't open).
 - **Context7** — for technical/library/API facts, to pin claims to current docs rather than recalled versions.
 - **Multi-agent fan-out** — parallel agents for breadth (more angles, faster) and, crucially, for the **adversarial verification** pass: a separate agent tasked to refute is harder to fool than the one that gathered the evidence.
-- **Durable `docs/research/` files** — every substantive finding and source list written down and committed (R9); persist key findings to claude-mem so the next session inherits them. Keep the surface tight (R10): one file per topic, not a sprawl. Use `/new-research` (the harness `new-research` skill) to scaffold one.
+- **Durable `docs/research/` files** — every substantive finding and source list written down and committed (R9); persist key findings to claude-mem so the next session inherits them. Keep the surface tight (R10): one file per topic, not a sprawl. Use `/new-research` (the harness `new-research` skill) to run a question and keep its note.
 
 **If the `deep-research` skill isn't installed, the method still applies** — fan out the searches by hand, open every source, and run a separate refute pass yourself. The skill accelerates the method; it isn't a prerequisite.
 

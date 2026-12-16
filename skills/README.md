@@ -53,7 +53,7 @@ Procedural skills use the cross-platform `agentsmith` CLI.
 | **verify** | "is this done / shippable?" | Runs the project's verify phases; never claims "passing" without output. |
 | **harness-doctor** | "is my harness healthy?" | Self-contained health checks with a one-line fix each. |
 | **harness-help** | "what is this / what do I type next?" | Non-coder orientation: profile, rules, safety mode, next step. |
-| **new-research** | "start a research note" | Scaffolds a durable `docs/research/` source note (R9). |
+| **new-research** | "research X", "start a research note" | Researches a question online against primary sources, in a background agent, and records the cited findings in a durable `docs/research/` note (R9). |
 | **new-feedback** | "log a harness lesson" | Scaffolds a numbered `docs/feedback/` post-incident (System-Evolution loop). |
 | **writing-rules** | writing/reviewing a rule, gate, skill description, or agent prompt | The levers that decide whether a line changes behaviour or only costs tokens. |
 | **grill-with-docs** | "grill/stress-test this repository plan" | Resolves a single-session design tree into shared language, sparse ADRs, and a handoff-ready plan. |

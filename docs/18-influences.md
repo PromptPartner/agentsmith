@@ -123,7 +123,7 @@ and **LLM-as-judge** for foundation-model apps; a grounding text for the evidenc
 harness leans on (the `code-review` + `codex` review gates are this idea in practice).
 → [AI Engineering](https://www.oreilly.com/library/view/ai-engineering/9781098166298/)
 
-**Matt Pocock — *writing-for-agents*, *grill-with-docs*, and *wayfinder*** (MIT, 2026) — the source
+**Matt Pocock — *writing-for-agents*, *grill-with-docs*, *wayfinder*, and *research*** (MIT, 2026) — the source
 for `writing-rules`, the repository-grilling workflow, and the decision-map concepts in
 `wayfinder`. This
 harness's entire product is prose an agent reads, and this is the reference for writing it. Its
@@ -152,6 +152,13 @@ His `wayfinder` contributes destination, frontier, fog, and decision-index conce
 large or uncertain to plan in one pass. Agentsmith adapts those concepts to a repository-native
 terminal spec and retains its own external-write consent and decision/implementation ticket split.
 → [the upstream skill](https://github.com/mattpocock/skills/blob/main/skills/engineering/wayfinder/SKILL.md)
+
+His `research` skill hands the reading to a background agent with a fresh context and holds it to
+primary sources, tracing each claim to the source that owns it. Agentsmith's `new-research` now
+runs research that way instead of only creating the note, and keeps its own check step (two
+sources or a single-source label, one search for counter-evidence) and the fixed
+`docs/research/` home that R9 protects.
+→ [the upstream skill](https://github.com/mattpocock/skills/blob/main/skills/engineering/research/SKILL.md)
 
 **SkillLens** (Huang et al., Microsoft, 2026; MIT) — a study of which agent skills actually help.
 Three qualities predicted a skill's value best: it names the specific way agents fail in that
