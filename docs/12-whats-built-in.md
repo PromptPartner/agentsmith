@@ -99,6 +99,7 @@ surface stays small.
 | `agentsmith validate-integration --checkpoint <file>` | Validate a structured integration checkpoint without installing or launching packages. |
 | `agentsmith audit-config` | Advisory static audit of selected native configuration ([config audit](27-config-audit.md)). |
 | `agentsmith audit skill\|plugin\|mcp\|pack PATH [--json]` | Read-only check of a skill, plugin, MCP configuration or pack before you install it; exit 1 on a gating finding ([artifact audit](34-artifact-audit.md)). |
+| `agentsmith install --profile P --pack PATH\|NAME`, `--without-pack NAME`, `agentsmith pack lock [--check]` | Experimental (schema 0): audit an AgentSmith pack and install its skills, profile (`--profile pack:NAME`), MCP connectors and verify phases into one project, remove one again, or pin the installed packs by content digest ([packs](34-artifact-audit.md#packs)). |
 | `agentsmith risk classify --base <ref> --head <ref> [--json]` | Tier (A, B, C or human) and triggered lenses for a commit range, from the policy committed at the base ([risk map](29-risk-map.md)). |
 | `agentsmith lens plan\|brief\|record\|report` | Report-only review lenses: which lenses a change triggers and how deep, the attended brief, and the trial record ([review lenses](32-review-lenses.md); frozen since December 2026). |
 | `agentsmith ci watch --pr <n>\|--sha <sha> [--json]` | Report-only watch of a commit's GitHub runs, ending in one named state with an exit code ([CI watch](30-ci-watch.md)). |

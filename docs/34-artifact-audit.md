@@ -69,19 +69,59 @@ Advisory findings never fail the audit. They point at things a reviewer should l
 
 ## Pack manifest
 
-The pack format is not final. The audit checks only that `agentsmith-pack.toml` parses
-and that `schema_version = 0`. It then audits every skill, plugin and MCP configuration
-it finds in the folder. A pack is expected to look like this:
+The pack format is experimental (schema 0) and may change. The audit checks that
+`agentsmith-pack.toml` parses and that `schema_version = 0`. It then audits every skill,
+plugin and MCP configuration it finds in the folder. `install --pack` is stricter and refuses
+any key it does not know:
 
 ```toml
 schema_version = 0
 
 [pack]
-name = "my-pack"
+name = "my-pack"                 # lower-case letters, digits and single hyphens
 version = "0.1.0"
 description = "What the pack is for."
-license = "MIT"
+license = "MIT"                  # optional
+skills = ["skills/reconcile"]    # optional; by default every skills/<name>/SKILL.md
+profile = "profile.md"           # optional; selected with --profile pack:my-pack
+
+[connectors.ledger]              # optional MCP servers
+command = "npx"
+args = ["-y", "ledger-mcp@1.2.3"]
+
+[[verify]]                       # optional verify phases
+label = "reconcile"
+command = "python3 .agentsmith/packs/my-pack/checks/reconcile.py"
 ```
+
+## Packs
+
+`agentsmith install --profile software-dev --pack ./my-pack` installs a pack into one project.
+It first reads the whole folder without following links, checks the manifest, and runs this
+audit on exactly those bytes. The connectors are audited as an `.mcp.json` file and the verify
+commands as a shell script. Any gating finding stops the install before it writes anything.
+So do a path that could leave the pack, a link, and a skill, MCP server or verify phase that the
+project already has from somewhere else.
+
+The install writes:
+
+| Where | What |
+|---|---|
+| `.agentsmith/packs/NAME/` | The pack's files as audited. `--pack NAME` reinstalls from this copy. |
+| `.agents/skills/<skill>/` | Each skill; with Claude also `.claude/skills/<skill>/`. |
+| `.mcp.json`, `.codex/config.toml` | Each connector, for Claude and Codex. |
+| `.harness/verify.conf` | One phase `pack-NAME-LABEL :: command` per `[[verify]]`. |
+
+A later install keeps the pack. `--without-pack NAME` and `install --uninstall` remove it. When
+nothing else changed `.mcp.json`, `.codex/config.toml` or `verify.conf` since, they get their
+earlier bytes back. A skill or copy you edited stays, with a warning. An update rebuilds the
+pack from its copy, so it changes no pack file. Updating to a release without pack support
+stops before any file changes.
+
+`agentsmith pack lock` writes `.agentsmith/packs.lock.json` with each pack's version and content
+digest. While that file exists, an install refuses a listed pack whose files differ from it.
+`pack lock --check` exits 1 on a difference and writes nothing. Packs are project-scoped for
+now; `--global --pack` is refused.
 
 ## The report
 
