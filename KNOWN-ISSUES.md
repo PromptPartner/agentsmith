@@ -39,9 +39,11 @@ been authorized, so the entries are kept here.
   `guard.py` or `guard_core.py` would have run on the next tool call outside the sandbox. A test
   that replaced both files in the project with code that allows everything saw the hook exit 0 for
   `git reset --hard`; the real Codex 0.178.0 macOS sandbox (`codex sandbox -P :workspace`) allowed
-  the write to the project copy. A project virtual environment as the hook's Python had the same
-  problem. Fixed: hooks run a copy in `~/.agentsmith/guard/<digest>/`, outside both clients' default
-  write roots, with a Python outside the project; doctor reports a copy whose bytes changed
+  the write to the project copy. A virtual environment as the hook's Python had the same problem: a
+  `.pth` file in its site-packages runs on every hook, even under `-I`. Fixed: hooks run a copy in
+  `~/.agentsmith/guard/<digest>/`, outside both clients' default write roots, with the base Python
+  the installing one resolves to, never one in a virtual environment, the temporary folder or the
+  project (a review found the first version checked only the project); doctor reports a copy whose bytes changed
   (`guard-runtime-altered`) and hooks that still run the project copy (`guard-runtime-in-project`).
   Hooks installed before the fix keep the old path until the person runs `install --with-guard`.
 - [ ] 2026-12-16 — Found in a review of the config audit fix: the audit's command recognizer

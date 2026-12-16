@@ -196,9 +196,9 @@ agent write the project and the temporary folder, so the guard code a hook runs 
 `~/.agentsmith/guard/<digest>/guard.py` and `guard_core.py`, for project and `--global` installs. The
 folder is named by the SHA-256 of the two files, so projects share it and each release gets its own.
 In the default configuration neither client's sandbox lets a command write there; see the
-[safety model](../docs/15-safety-model.md#the-guard-and-the-client-sandbox) for what changes that. If
-the Python that runs the install lies inside the project (a project virtual environment), the hook
-uses the interpreter it points to instead. The `.agentsmith/guard.py` copy in a project serves its
+[safety model](../docs/15-safety-model.md#the-guard-and-the-client-sandbox) for what changes that. The
+hook runs the base Python that the installing Python resolves to, never one in a virtual environment,
+the temporary folder or the project; if there is none, the install stops and says so. The `.agentsmith/guard.py` copy in a project serves its
 `agentsmith` command; no hook runs it.
 
 The hook command carries the policy's SHA-256. If the policy changes after install, the guard blocks

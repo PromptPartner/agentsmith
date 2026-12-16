@@ -22,10 +22,10 @@ also gets in .agentsmith/ serve its own agentsmith runtime, and no hook runs the
              Codex $CODEX_HOME/hooks.json; FreeHand $FREEHAND_HOME/config.json.
 
 Every hook runs `<python> -I ~/.agentsmith/guard/<digest>/guard.py <adapter> --policy <path>
---policy-sha256 <hex> --log <root>/.agentsmith/logs/guard-events.jsonl`, with a Python outside the
-project (hook_python). Hooks from earlier builds run <root>/.agentsmith/guard.py; they are still found,
-re-pinned and removed, and doctor names them. The pinned hash makes an edited policy
-fail closed until the person runs `install --with-guard` again, which keeps a valid policy and pins
+--policy-sha256 <hex> --log <root>/.agentsmith/logs/guard-events.jsonl`, with a base Python outside
+any virtual environment, the temporary folder and the project (hook_python). Hooks from earlier
+builds run <root>/.agentsmith/guard.py; they are still found, re-pinned and removed, and doctor
+names them. The pinned hash makes an edited policy fail closed until the person runs `install --with-guard` again, which keeps a valid policy and pins
 it. Claude gets no matcher and `"onFailure": "block"` (Claude Code 2.1.295 or newer), so a hook that
 cannot start or times out blocks too; Codex gets matcher "*"; FreeHand blocks on any non-zero exit.
 
@@ -223,20 +223,48 @@ def _named_inside(path: str, roots: Iterable[str]) -> bool:
     return False
 
 
-def hook_python(python: str, roots: Iterable[str | Path]) -> str:
-    """The interpreter for the hook command: python, unless it lies inside one of roots (a project
-    virtual environment, which the sandbox lets the agent change and whose site-packages run even
-    under -I). Then its resolved file, or the base interpreter of this Python, if that lies outside."""
-    roots = [str(root) for root in roots]
-    candidates = [python, os.path.realpath(python)]
-    base = getattr(sys, "_base_executable", None)
-    if base and os.path.realpath(python) == os.path.realpath(sys.executable):
-        candidates.append(base)
-    for candidate in candidates:
-        if not _named_inside(candidate, roots):
+def _venv_root(path: str) -> str | None:
+    """The virtual environment holding an interpreter at path (pyvenv.cfg beside or above its folder)."""
+    folder = os.path.dirname(os.path.abspath(path))
+    for candidate in (folder, os.path.dirname(folder)):
+        if os.path.isfile(os.path.join(candidate, "pyvenv.cfg")):
             return candidate
-    raise GuardInstallError(f"The guard's Python {python} lies inside the project, where an agent can change it. "
-                            "Run the install with a Python outside the project.")
+    return None
+
+
+def _venv_home(venv: str) -> str | None:
+    """The base interpreter's folder that pyvenv.cfg names (its "home" key)."""
+    try:
+        lines = Path(venv, "pyvenv.cfg").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        key, equals, value = line.partition("=")
+        if equals and key.strip().casefold() == "home" and value.strip():
+            return value.strip()
+    return None
+
+
+def hook_python(python: str, roots: Iterable[str | Path], *, temp: Iterable[str] | None = None) -> str:
+    """The interpreter for the hook command, which runs outside the sandbox: the base interpreter that
+    python resolves to. Refused when that still lies in a virtual environment (whose site-packages
+    .pth files run at start-up even under -I), in the temporary folder, or in one of roots (the
+    project): an agent may change all three."""
+    unsafe = [str(root) for root in roots] + list(temp_roots() if temp is None else temp)
+    resolved = os.path.realpath(python)
+    candidates = [resolved]
+    venv = _venv_root(resolved) or _venv_root(python)
+    home = _venv_home(venv) if venv else None
+    if home:
+        names = (os.path.basename(resolved), os.path.basename(python), "python3", "python", "python.exe")
+        candidates += [os.path.realpath(os.path.join(home, name)) for name in dict.fromkeys(names)]
+    for candidate in candidates:
+        if (os.path.isfile(candidate) and _venv_root(candidate) is None
+                and not _named_inside(candidate, unsafe)):
+            return candidate
+    raise GuardInstallError(f"The guard's Python {python} lies in a virtual environment, the temporary folder or "
+                            "the project, where an agent can change what it runs, and no base interpreter was "
+                            "found for it. Run the install with a Python installed outside those places.")
 
 
 def checked_command(arguments: list[str], quote: Callable[..., str]) -> str:
@@ -516,7 +544,7 @@ def install(host: Host, *, root: Path, scope: str, target: Path | None, configs:
             home: Path | None = None) -> None:
     """Write or keep the policy, then register one guard hook per (agent, configuration file). With
     runtime_source and home, the guard is first copied to its runtime folder under home and each hook
-    runs it from there (see install_runtime), with a Python outside the project. Any other
+    runs it from there (see install_runtime), with a base Python (see hook_python). Any other
     file in scope_configs whose guard hook runs this policy gets the new pin as well. A guard hook in a
     retired file (where an earlier build put it) is taken out once the new one is written."""
     configs = list(configs)
