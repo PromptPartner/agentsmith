@@ -243,6 +243,22 @@ class RecognizerTests(unittest.TestCase):
             self.assertTrue(config_audit._download_execute(build(25_000)), label)
             self.assertLinear(build, 100_000, label)
 
+    def test_long_quoted_text_is_lexed_in_bounded_memory(self):
+        # A pattern that repeats once per character keeps a backtracking record per character:
+        # a 1.6 MB double-quoted string took 587 MB, which slowed a CI runner by 13 to 25 times.
+        import tracemalloc
+        size = 1_000_000
+        for label, command in (('double quotes', 'bash -c "echo ' + 'a' * size + '; ' + self.FETCH + '"'),
+                               ('ANSI-C quotes', "echo $'" + 'a' * size + "'"),
+                               ('single quotes', "echo '" + 'a' * size + "'")):
+            tracemalloc.start()
+            try:
+                config_audit._download_execute(command)
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+            self.assertLess(peak, 16 * size, f'{label}: {peak / 1e6:.0f} MB for a {size / 1e6:.0f} MB command')
+
     def test_long_input_is_lexed_in_linear_time(self):
         # One 200 KB token took 0.36 s with shlex (it grows each token a character at a time).
         for label, build in (('one long word', lambda n: 'echo ' + 'a' * n + '; ' + self.FETCH),

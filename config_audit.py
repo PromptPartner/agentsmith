@@ -68,10 +68,12 @@ def _walk(value: Any, location: str = '$'):
 # word begins a comment that runs to the newline (shlex starts one at any '#' and reads a newline as
 # a space), a backslash before a newline joins the lines, and $'...' is one word with backslash
 # escapes. Each alternative is matched once, so lexing stays linear; shlex grows each token one
-# character at a time, which is quadratic in a long token.
-_PIECE = re.compile(r"""(?P<continuation>\\\r?\n)|(?P<ansi>\$'(?:[^'\\]|\\.)*')"""
+# character at a time, which is quadratic in a long token. Quoted text is matched in runs with a
+# possessive repeat: one repeat per character kept a backtracking record per character (587 MB
+# for a 1.6 MB double-quoted string).
+_PIECE = re.compile(r"""(?P<continuation>\\\r?\n)|(?P<ansi>\$'(?:[^'\\]+|\\.)*+')"""
                     r"""|(?P<plain>[^ \t\r\n'"\\;&|$]+|\$)|(?P<space>[ \t\r]+)|(?P<separator>[;&|\n]+)"""
-                    r"""|'(?P<single>[^']*)'|"(?P<double>(?:[^"\\]|\\.)*)"|\\(?P<escaped>.)""", re.S)
+                    r"""|'(?P<single>[^']*)'|"(?P<double>(?:[^"\\]+|\\.)*+)"|\\(?P<escaped>.)""", re.S)
 _ANSI_ESCAPES = {'n': '\n', 't': '\t', 'r': '\r', 'a': '\a', 'b': '\b', 'e': '\x1b', 'E': '\x1b',
                  'f': '\f', 'v': '\v'}
 
