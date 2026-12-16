@@ -3,6 +3,14 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-16 — Found in a review of the config audit fix: the audit's command recognizer
+  (`config_audit._shell_commands`, which the artifact audit shares) reads only simple commands
+  joined by `;`, `&`, `|` and newlines, and `sh -c`, `env` and assignment prefixes. It gives no
+  finding for a download that runs inside `$(curl …)`, backticks or `<(curl …)`, in a subshell
+  `(curl …) | sh` or a group `{ curl …; } | sh`, behind a wrapper (`curl … | sudo sh`,
+  `time curl … | sh`), or inside `if …; then curl … | sh; fi`. Each was checked to return no
+  finding. Static reading of these forms is out of scope for this audit, which is advisory. Fix
+  direction: follow the guard's handling of substitutions, wrappers and reserved words.
 - [ ] 2026-12-16 — Found while fixing the config audit's lexing cost (entry of 2026-12-11 below), by
   timing `guard_core.parse_shell`: the guard lexes shell text with `shlex` too, and one long token
   costs quadratic time there as well: 0.10 s for 100,000 characters and 0.32 s for 200,000 on a Mac.
