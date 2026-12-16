@@ -479,6 +479,7 @@ class StdinProgramTests(GuardFixture):
         for adapter, command in (("claude", self.HEREDOC + "./.agentsmith/agentsmith verify"),
                                  ("claude", self.HEREDOC + "ls .agentsmith"),
                                  ("claude", "python3 -c 'print(1)'; ./.agentsmith/agentsmith verify"),
+                                 ("claude", "(cd x; ls .agentsmith); { ls .agentsmith; }; echo 1 | python3 -"),
                                  ("codex", '/bin/zsh -lc "python3 - <<EOF\nprint(1)\nEOF\n./.agentsmith/agentsmith verify"')):
             with self.subTest(command=command):
                 self.assertEqual(self.decide(command, adapter).action, "allow")
@@ -487,7 +488,10 @@ class StdinProgramTests(GuardFixture):
         for command in ("python3 - <<'EOF'\nopen('.agentsmith/guard.py','w')\nEOF",
                         "python3 - <<< \"open('.agentsmith/guard.py','w')\"",
                         "echo \"open('.agentsmith/guard.py','w')\" | python3 -",
-                        "ls; cat <<'EOF' | python3 -\nopen('.agentsmith/guard.py','w')\nEOF"):
+                        "ls; cat <<'EOF' | python3 -\nopen('.agentsmith/guard.py','w')\nEOF",
+                        "{ echo \"open('.agentsmith/guard.py','w')\"; } | python3 -",
+                        "(echo \"open('.agentsmith/guard.py','w')\") | python3 -",
+                        "ls; (true; echo \"open('.agentsmith/guard.py','w')\")| python3 -"):
             with self.subTest(command=command):
                 self.assertEqual(self.decide(command).rule_id, "guard-integrity")
 

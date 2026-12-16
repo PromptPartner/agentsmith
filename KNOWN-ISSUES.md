@@ -18,7 +18,11 @@ been authorized, so the entries are kept here.
   `||` or a newline. `./.agentsmith/agentsmith verify` after such a here-document was denied as
   guard-integrity. Fixed: only the here-documents and here-strings of the interpreter's pipeline,
   and the words of the commands in that pipeline, count as program text. A protected path written
-  inside the interpreter's here-document is still denied. The guard was not yet in a release.
+  inside the interpreter's here-document is still denied. A review caught that a `( )` or `{ }`
+  group piped into the interpreter lost its earlier commands; every command of such a group now
+  counts. Still not caught, as a documented static limit: a script written to a file and then fed
+  to the interpreter (`echo ... > /tmp/x.py; python3 - < /tmp/x.py`), which the earlier reading
+  denied only because it took the whole text as program text. The guard was not yet in a release.
 - [x] 2026-12-16 — Found in review and reproduced: the guard's shell parser did not read comments, so
   a quote inside one opened a string that hid the next line. `true # don't` followed by a line
   `git reset --hard # it's` was allowed, while `git reset --hard` alone was denied. Fixed: a `#`

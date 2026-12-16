@@ -641,9 +641,19 @@ class Group(NamedTuple):
 
 def _group(tokens: list[str]) -> list[Group]:
     """Group tokens into simple commands, collecting redirection targets, here-documents and
-    here-strings. Commands joined by | or |& share a pipeline number."""
+    here-strings. Commands joined by | or |& share a pipeline number, and so does every command of a
+    ( ) or { } group whose output is piped on."""
     groups: list[Group] = []
     current = Group([], [], [], [], [], 0)
+    opened: list[int] = []  # the pipeline number at each open ( or {
+    closed: int | None = None  # the number at the open of a group that just closed
+
+    def merge(start: int) -> None:
+        nonlocal current
+        groups[:] = [group._replace(pipeline=min(group.pipeline, start)) if group.pipeline >= start else group
+                     for group in groups]
+        current = current._replace(pipeline=start)
+
     i = 0
     while i < len(tokens):
         token = tokens[i]
@@ -670,9 +680,23 @@ def _group(tokens: list[str]) -> list[Group]:
                 if any(current[:5]):
                     groups.append(current)
                 piped = "|" in token and "||" not in token  # |, |&, or | before a newline or after )
+                for char in token:
+                    if char == ")" and opened:
+                        closed = opened.pop()
                 pipeline = current.pipeline + (0 if piped else 1)
                 current = Group([], [], [], [], [], pipeline)
+                if piped and closed is not None:
+                    merge(closed)  # (a; b) | c: a and b feed c too
+                if piped or not any(char == ")" for char in token):
+                    closed = None
+                opened.extend(current.pipeline for char in token if char == "(")
         else:
+            if not current.words and token == "{":
+                opened.append(current.pipeline)
+            elif not current.words and token == "}" and opened:
+                closed = opened.pop()
+            elif closed is not None and token != "}":
+                closed = None
             current.words.append(token)
         i += 1
     if any(current[:5]):

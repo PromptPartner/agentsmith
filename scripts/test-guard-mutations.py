@@ -471,6 +471,9 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("guard-stdin-program-pipeline-ignored", "guard_core.py",
            "                *(word for group in members for word in group.words)]\n", "                ]\n",
            ((GUARD, ("StdinProgramTests.test_a_protected_path_in_the_program_still_denies",)),)),
+    Mutant("guard-stdin-program-group-unmerged", "guard_core.py",
+           "                    merge(closed)  # (a; b) | c: a and b feed c too\n", "                    pass\n",
+           ((GUARD, ("StdinProgramTests.test_a_protected_path_in_the_program_still_denies",)),)),
     # Search tools (guard_core.py): a glob is not a file read, but a pattern file is.
     Mutant("guard-pattern-file-unread", "guard_core.py",
            "            skip = arg not in _PATTERN_FILE_OPTIONS  # a pattern file is read, so it stays an operand\n",
