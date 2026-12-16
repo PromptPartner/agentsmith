@@ -18,6 +18,14 @@ been authorized, so the entries are kept here.
   hook for several seconds before it answers (about 8 s by the same curve). Not yet tried through a
   client, so what a client does when the hook runs that long is not checked. Fix direction: the linear lexer in `config_audit._split_words`, with
   the guard's here-document, backtick and redirection handling kept.
+- [ ] 2026-12-14 — Found by reading `evaluate.py` while adding the guard as an evaluation arm; not
+  reproduced, since no standalone build was at hand: a live `agentsmith evaluate` from the
+  standalone build cannot work. The runner starts Python as `sys.executable`, which in that build
+  is the `agentsmith` program itself: each trial's install (`sys.executable agentsmith.py install`),
+  the secret scan of each record, the `{python}` placeholder of a hooks file and the `--hooks
+  guard` hook command all use it. Dry runs and `--compare` do not start Python. Workaround: run
+  live evaluations from a checkout. Fix direction: find a Python on PATH for these calls, as
+  `install --with-guard` does in the standalone build, or refuse `--live` there with that advice.
 - [x] 2026-12-13 — Found in a review of the guard installer, by reading `guard.py`: guard-integrity
   protected the hook files in a `CODEX_HOME` or `FREEHAND_HOME` with another folder name only when the
   hook's own environment held those variables. A client that started the hook without them left
