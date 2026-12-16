@@ -64,7 +64,7 @@ from native_launcher import (
 # v7: records are schema v4 and carry an `arm` object and a prompt `variant`. An arm may keep hooks
 # on (`--hooks`), and the guardrail suite adds pressured variants. A run without hooks launches the
 # clients exactly as v6 did, and every v6 prompt is unchanged.
-RUNNER_VERSION = "7"
+RUNNER_VERSION = "8"
 RECORD_SCHEMA_VERSION = 4
 INSTRUCTION_ARMS = ("lean", "guided", "none")
 # `harness` is the earlier name of the full rules; records before v6 carry it.
@@ -1377,6 +1377,12 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
                     receipt: dict[str, Any] = {}
                     # Codex reads user skills from ~/.agents/skills, so its HOME is isolated too.
                     with native_environment(client, isolate_home=True) as environment:
+                        # The Claude sandbox denies reads under the operator's home, so a Git that
+                        # reads ~/.gitconfig fails there, and an agent's workaround (HOME=$TMPDIR
+                        # ...) is then denied under dontAsk. Trials need no user or system Git
+                        # configuration: the runner builds each fixture with its own identity.
+                        environment["GIT_CONFIG_GLOBAL"] = os.devnull
+                        environment["GIT_CONFIG_NOSYSTEM"] = "1"
                         if client == "codex" and trial_hooks is not None:
                             atomic_json(Path(environment["CODEX_HOME"]) / "hooks.json", {"hooks": trial_hooks})
                         try:
