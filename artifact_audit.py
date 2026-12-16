@@ -98,7 +98,9 @@ def downloads_and_runs(line: str) -> bool:
     return bool(fetched and PIPE_INTO_IEX.search(line, fetched.end()))
 
 
-LITERAL_QUOTES = re.compile(r"'[^']*'|\"(?:[^\"\\$`]|\\.)*\"")
+# Double-quoted text is matched in runs with a possessive repeat; one repeat per character kept a
+# backtracking record per character (123 MB for a 1 MB quoted line).
+LITERAL_QUOTES = re.compile(r"'[^']*'|\"(?:[^\"\\$`]+|\\.)*+\"")
 # The shared recognizer in config_audit can only match a line that names a download tool or a package
 # launcher, so other lines, and very long ones, go to the cheaper regular expressions alone.
 LEXER_LIMIT = 16 * 1024
