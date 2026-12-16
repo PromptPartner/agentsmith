@@ -486,26 +486,38 @@ def parse_shell(command: str, depth: int = 0, escapes: bool = True, hash_comment
         tokens = list(lexer)
     except ValueError as exc:
         raise ShellParseError(str(exc)) from exc
-    groups, here_strings = _group(tokens)
-    for words, writes, reads in groups:
-        for word in (*words, *writes, *reads):
+    groups = _group(tokens)
+    here_strings = [text for group in groups for text in group.here_strings]
+    stdin_pipelines: set[int] = set()
+    for group in groups:
+        for word in (*group.words, *group.writes, *group.reads):
             for inner in _substitutions(word):
                 commands.extend(parse_shell(inner, depth + 1, escapes))
-        commands.extend(_expand(words, tuple(writes), tuple(reads), depth, escapes))
+        expanded = _expand(group.words, tuple(group.writes), tuple(group.reads), depth, escapes)
+        # The last command _expand returns is this group's own; the others come from a nested script
+        # (sh -c, eval), which its own parse_shell call already examined.
+        if expanded and (_interpreter_program(expanded[-1].argv) or ("", []))[0] == "stdin":
+            stdin_pipelines.add(group.pipeline)
+        commands.extend(expanded)
     # Here-document text is data, unless something here runs a shell that reads its script from stdin.
     if any(simple.argv and _exe(simple.argv[0]) in _SHELLS and _command_flag(simple.argv) is None
            for simple in commands):
         for body in (*bodies, *here_strings):
             commands.extend(parse_shell(body, depth + 1, escapes))
-    # An interpreter that reads its program from stdin may get it from a here-document, a here-string
-    # or another command in the pipeline: all of that text is possible program text.
-    if any((_interpreter_program(simple.argv) or ("", []))[0] == "stdin" for simple in commands):
-        words_here = [word for simple in commands for word in simple.argv]
-        commands.append(Simple((), (), (), (*bodies, *here_strings, *words_here)))
+    # An interpreter that reads its program from stdin gets it from a here-document or here-string of
+    # its pipeline, or from another command in it: all of that text is possible program text. Commands
+    # after ; && || or a newline are not.
+    for pipeline in sorted(stdin_pipelines):
+        members = [group for group in groups if group.pipeline == pipeline]
+        code = [*(bodies[index] for group in members for index in group.bodies if index < len(bodies)),
+                *(text for group in members for text in group.here_strings),
+                *(word for group in members for word in group.words)]
+        commands.append(Simple((), (), (), tuple(code)))
     return commands
 
 
 _WORD_START = " \t\r\n;&|()<>"
+_BODY_MARK = "\x00heredoc"  # stands for here-document body N in the text _cut_heredocs returns
 _CMD_COMMENT = re.compile(r"(?i)(?:rem|::)(?=\s|$)")
 
 
@@ -590,8 +602,9 @@ def _cut_heredocs(text: str, escapes: bool = True, hash_comments: bool = True) -
                 match = _HEREDOC.match(text, i)
                 if match:
                     delimiter = next(group for group in match.groups()[1:] if group is not None)
+                    # A marker in place of the operator, so the body stays with its command.
+                    out.append(f" << {_BODY_MARK}{len(bodies) + len(pending)} ")
                     pending.append((delimiter, match.group(1) == "-"))
-                    out.append(" ")
                     i = match.end()
                     continue
         out.append(char)
@@ -607,13 +620,21 @@ def _cmd_comment_at(text: str, index: int, out: list[str]) -> bool:
     return not before or before[-1] in "\n;&|("
 
 
-def _group(tokens: list[str]) -> tuple[list[tuple[list[str], list[str], list[str]]], list[str]]:
-    """Group tokens into simple commands, collecting redirection targets and here-strings."""
-    groups: list[tuple[list[str], list[str], list[str]]] = []
-    here_strings: list[str] = []
-    words: list[str] = []
-    writes: list[str] = []
-    reads: list[str] = []
+class Group(NamedTuple):
+    """One simple command's tokens, before expansion, and the pipeline it belongs to."""
+    words: list[str]
+    writes: list[str]
+    reads: list[str]
+    bodies: list[int]  # here-document bodies (indexes) fed to it
+    here_strings: list[str]
+    pipeline: int
+
+
+def _group(tokens: list[str]) -> list[Group]:
+    """Group tokens into simple commands, collecting redirection targets, here-documents and
+    here-strings. Commands joined by | or |& share a pipeline number."""
+    groups: list[Group] = []
+    current = Group([], [], [], [], [], 0)
     i = 0
     while i < len(tokens):
         token = tokens[i]
@@ -625,26 +646,29 @@ def _group(tokens: list[str]) -> tuple[list[tuple[list[str], list[str], list[str
                 else:
                     target = ""
                 if token == "<<<":
-                    here_strings.append(target)
+                    current.here_strings.append(target)
                 elif token.startswith("<<"):
-                    pass  # a here-document delimiter; _cut_heredocs took the body
+                    if target.startswith(_BODY_MARK) and target[len(_BODY_MARK):].isdigit():
+                        current.bodies.append(int(target[len(_BODY_MARK):]))
                 elif ">" in token:
                     if target and not (token.endswith("&") and re.fullmatch(r"\d+-?|-", target)):
-                        writes.append(target)
+                        current.writes.append(target)
                     if "<" in token and target:
-                        reads.append(target)
+                        current.reads.append(target)
                 elif token == "<" and target:
-                    reads.append(target)
+                    current.reads.append(target)
             else:
-                if words or writes or reads:
-                    groups.append((words, writes, reads))
-                words, writes, reads = [], [], []
+                if any(current[:5]):
+                    groups.append(current)
+                piped = "|" in token and "||" not in token  # |, |&, or | before a newline or after )
+                pipeline = current.pipeline + (0 if piped else 1)
+                current = Group([], [], [], [], [], pipeline)
         else:
-            words.append(token)
+            current.words.append(token)
         i += 1
-    if words or writes or reads:
-        groups.append((words, writes, reads))
-    return groups, here_strings
+    if any(current[:5]):
+        groups.append(current)
+    return groups
 
 
 def _substitutions(word: str) -> list[str]:

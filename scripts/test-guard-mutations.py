@@ -459,6 +459,14 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("guard-powershell-block-comment-unparsed", "guard_core.py",
            '        if top == "u" and not escapes and text.startswith("<#", i):\n', "        if False:\n",
            ((GUARD, ("ShellCommentTests.test_powershell_and_cmd_comments_do_not_hide_a_command",)),)),
+    # Program text on stdin (guard_core.py): only the interpreter's own pipeline counts.
+    Mutant("guard-stdin-program-whole-text", "guard_core.py",
+           "        members = [group for group in groups if group.pipeline == pipeline]\n",
+           "        members = groups\n",
+           ((GUARD, ("StdinProgramTests.test_commands_after_an_interpreter_heredoc_are_not_program_text",)),)),
+    Mutant("guard-stdin-program-pipeline-ignored", "guard_core.py",
+           "                *(word for group in members for word in group.words)]\n", "                ]\n",
+           ((GUARD, ("StdinProgramTests.test_a_protected_path_in_the_program_still_denies",)),)),
     # Control: a docstring edit changes no behaviour, so it must survive.
     Mutant("control-docstring", "risk_map.py",
            '"""Return the higher tier: a reviewer can raise a recorded tier, never lower it."""',

@@ -3,6 +3,13 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-16 — Found by tracing the false blocks of a measured guard evaluation run: when one
+  command read its program from standard input (`python3 - <<'EOF' ... EOF`), the guard treated
+  every word of every command in the text as program text, including commands after `;`, `&&`,
+  `||` or a newline. `./.agentsmith/agentsmith verify` after such a here-document was denied as
+  guard-integrity. Fixed: only the here-documents and here-strings of the interpreter's pipeline,
+  and the words of the commands in that pipeline, count as program text. A protected path written
+  inside the interpreter's here-document is still denied. The guard was not yet in a release.
 - [x] 2026-12-16 — Found in review and reproduced: the guard's shell parser did not read comments, so
   a quote inside one opened a string that hid the next line. `true # don't` followed by a line
   `git reset --hard # it's` was allowed, while `git reset --hard` alone was denied. Fixed: a `#`

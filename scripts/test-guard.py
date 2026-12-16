@@ -121,6 +121,11 @@ class GuardFixture(unittest.TestCase):
         return {"session_id": "s", "cwd": str(self.root), "hook_event_name": "PreToolUse",
                 "permission_mode": "default", "tool_name": "Bash", "tool_input": {"command": command}}
 
+    def decide(self, command, adapter="claude"):
+        """The in-process decision for one shell command through an adapter's parser."""
+        events = guard.PARSERS[adapter](self.payload_for(adapter, command))
+        return guard_core.decide_all(self.compiled(), events)
+
     def payload_for(self, adapter, command="git status"):
         if adapter == "freehand":
             return {"event": "pre_bash", "session": "s", "cwd": str(self.root), "command": command}
@@ -429,10 +434,6 @@ class ShellCommentTests(GuardFixture):
     """A '#' that starts a word begins a comment to the end of the line, as in bash; inside a word it is
     a plain character. A quote inside a comment must not open a string that hides the next line."""
 
-    def decide(self, command, adapter="claude"):
-        events = guard.PARSERS[adapter](self.payload_for(adapter, command))
-        return guard_core.decide_all(self.compiled(), events)
-
     def test_a_quote_in_a_comment_does_not_hide_the_next_line(self):
         command = "true # don't\ngit reset --hard # it's"
         for adapter in ("claude", "codex"):
@@ -456,6 +457,29 @@ class ShellCommentTests(GuardFixture):
                         'cmd /c "# note & git reset --hard"'):
             with self.subTest(command=command):
                 self.assertEqual(self.decide(command).rule_id, "destructive-git")
+
+
+class StdinProgramTests(GuardFixture):
+    """Text an interpreter reads as its program from standard input: its own here-document or
+    here-string, and the commands of its pipeline. Commands after ; && || or a newline are not."""
+
+    HEREDOC = "python3 - <<'EOF'\nprint(1)\nEOF\n"
+
+    def test_commands_after_an_interpreter_heredoc_are_not_program_text(self):
+        for adapter, command in (("claude", self.HEREDOC + "./.agentsmith/agentsmith verify"),
+                                 ("claude", self.HEREDOC + "ls .agentsmith"),
+                                 ("claude", "python3 -c 'print(1)'; ./.agentsmith/agentsmith verify"),
+                                 ("codex", '/bin/zsh -lc "python3 - <<EOF\nprint(1)\nEOF\n./.agentsmith/agentsmith verify"')):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command, adapter).action, "allow")
+
+    def test_a_protected_path_in_the_program_still_denies(self):
+        for command in ("python3 - <<'EOF'\nopen('.agentsmith/guard.py','w')\nEOF",
+                        "python3 - <<< \"open('.agentsmith/guard.py','w')\"",
+                        "echo \"open('.agentsmith/guard.py','w')\" | python3 -",
+                        "ls; cat <<'EOF' | python3 -\nopen('.agentsmith/guard.py','w')\nEOF"):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command).rule_id, "guard-integrity")
 
 
 class ContrastTests(unittest.TestCase):
