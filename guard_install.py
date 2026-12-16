@@ -7,7 +7,9 @@ An evaluation run calls guard_hook_events, which writes a policy with the same w
 own folder. By default that policy allows only the repository, not the temporary folder an install
 allows, and the returned mapping says so (GuardHookEvents.policy).
 
-What it writes, per scope (the guard itself is guard.py + guard_core.py in .agentsmith/):
+What it writes, per scope. The guard every hook runs (guard.py + guard_core.py) goes to
+~/.agentsmith/guard/<digest>/ for both scopes (install_runtime explains why); the copies a project
+also gets in .agentsmith/ serve its own agentsmith runtime, and no hook runs them.
 
     project  <target>/.agentsmith/guard-policy.json; Claude <target>/.claude/settings.local.json
              (the per-person file: the hook holds paths for this machine, and Claude adds hooks
@@ -19,8 +21,10 @@ What it writes, per scope (the guard itself is guard.py + guard_core.py in .agen
     global   ~/.agentsmith/guard-policy.json (outside-write off); Claude ~/.claude/settings.json;
              Codex $CODEX_HOME/hooks.json; FreeHand $FREEHAND_HOME/config.json.
 
-Every hook runs `<python> -I <root>/.agentsmith/guard.py <adapter> --policy <path> --policy-sha256
-<hex> --log <root>/.agentsmith/logs/guard-events.jsonl`. The pinned hash makes an edited policy
+Every hook runs `<python> -I ~/.agentsmith/guard/<digest>/guard.py <adapter> --policy <path>
+--policy-sha256 <hex> --log <root>/.agentsmith/logs/guard-events.jsonl`, with a Python outside the
+project (hook_python). Hooks from earlier builds run <root>/.agentsmith/guard.py; they are still found,
+re-pinned and removed, and doctor names them. The pinned hash makes an edited policy
 fail closed until the person runs `install --with-guard` again, which keeps a valid policy and pins
 it. Claude gets no matcher and `"onFailure": "block"` (Claude Code 2.1.295 or newer), so a hook that
 cannot start or times out blocks too; Codex gets matcher "*"; FreeHand blocks on any non-zero exit.
@@ -51,6 +55,8 @@ import guard_core
 AGENTS = ("claude", "codex", "freehand")
 HOOK_NAME = "guard"
 POLICY_NAME = "guard-policy.json"
+RUNTIME_DIR = "guard"  # ~/.agentsmith/guard/<digest>/ holds the runtime every hook runs
+RUNTIME_NAMES = ("guard.py", "guard_core.py")  # what a hook runs; guard_install.py stays out
 LOG_NAME = "guard-events.jsonl"
 STATE_KEY = "guard_files"
 HOOK_TIMEOUT_S = 30
@@ -138,10 +144,99 @@ def _guard_arguments(python: str, script: Path, adapter: str, policy: Path, poli
             "--log", str(log)]
 
 
-def hook_arguments(python: str, root: Path, adapter: str, policy_sha256: str) -> list[str]:
+def hook_arguments(python: str, root: Path, adapter: str, policy_sha256: str, *,
+                   runtime: Path | None = None) -> list[str]:
+    """The guard call for root's policy and log. runtime is the folder that holds guard.py; without it
+    the hook runs root/.agentsmith/guard.py, the layout of earlier builds."""
     folder = root / ".agentsmith"
-    return _guard_arguments(python, folder / "guard.py", adapter, folder / POLICY_NAME, policy_sha256,
+    return _guard_arguments(python, (runtime or folder) / "guard.py", adapter, folder / POLICY_NAME, policy_sha256,
                             folder / "logs" / LOG_NAME)
+
+
+# --- the runtime a hook runs ------------------------------------------------------------------------
+#
+# Claude Code and Codex run hooks outside their OS sandbox, with the person's full rights, while the
+# sandbox lets the agent write the project and the temporary folder. A guard.py there could be
+# replaced by a command the guard's shell analysis misses, and the next hook would run it unsandboxed.
+# So hooks run a copy in ~/.agentsmith/guard/<digest>/, outside both clients' default write roots.
+# The folder is named by the sha256 of its files: projects share it, a new release gets a new one,
+# and doctor can tell when its bytes no longer match the name.
+
+def runtime_digest(source: Path) -> str:
+    """sha256 over guard.py and guard_core.py in source: the name of their runtime folder."""
+    digest = hashlib.sha256()
+    for name in RUNTIME_NAMES:
+        digest.update(f"{name}\0{sha256(Path(source, name).read_bytes())}\n".encode("utf-8"))
+    return digest.hexdigest()
+
+
+def runtime_folder(home: Path, digest: str) -> Path:
+    return home / ".agentsmith" / RUNTIME_DIR / digest
+
+
+def install_runtime(host: Host, *, source: Path, home: Path, root: Path, dry_run: bool) -> Path:
+    """Copy guard.py and guard_core.py from source to their runtime folder under home and return it.
+    A file already there with the right bytes is kept; one with other bytes is replaced. The copies
+    are recorded in root's state as shared: other installs may run them, so removal never deletes them."""
+    folder = runtime_folder(home, runtime_digest(source))
+    if dry_run:
+        host.say(f"DRY RUN — would copy the guard runtime to {folder}")
+        return folder
+    records = _records(host, root)
+    recorded = dict(records)
+    for name in RUNTIME_NAMES:
+        data = Path(source, name).read_bytes()
+        path = folder / name
+        current = path.read_bytes() if path.is_file() and not path.is_symlink() else None
+        if current != data:
+            if os.path.lexists(path):
+                host.warn(f"replaced {path}: it did not hold the bytes its folder name promises")
+            host.write_bytes(path, data)
+        records[str(path)] = {"before": None, "after": sha256(data), "backup": None, "shared": True}
+    if records != recorded:
+        host.record_state(root, STATE_KEY, records)
+    host.ok(f"guard runtime in {folder}")
+    return folder
+
+
+def _runtime_layout(script: Path) -> str | None:
+    """"project" for <x>/.agentsmith/guard.py, "home" for <x>/.agentsmith/guard/<digest>/guard.py."""
+    if script.name != "guard.py":
+        return None
+    if script.parent.name == ".agentsmith":
+        return "project"
+    if (re.fullmatch(r"[0-9a-f]{64}", script.parent.name) and script.parent.parent.name == RUNTIME_DIR
+            and script.parent.parent.parent.name == ".agentsmith"):
+        return "home"
+    return None
+
+
+def _named_inside(path: str, roots: Iterable[str]) -> bool:
+    """Whether the file at path, itself unresolved (a link there can be swapped), lies in a root."""
+    path = os.path.abspath(path)
+    spellings = {path, os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))}
+    for root in roots:
+        for base in {os.path.abspath(root), os.path.realpath(root)}:
+            base = os.path.normcase(base).rstrip("\\/") + os.sep
+            if any(os.path.normcase(spelled).startswith(base) for spelled in spellings):
+                return True
+    return False
+
+
+def hook_python(python: str, roots: Iterable[str | Path]) -> str:
+    """The interpreter for the hook command: python, unless it lies inside one of roots (a project
+    virtual environment, which the sandbox lets the agent change and whose site-packages run even
+    under -I). Then its resolved file, or the base interpreter of this Python, if that lies outside."""
+    roots = [str(root) for root in roots]
+    candidates = [python, os.path.realpath(python)]
+    base = getattr(sys, "_base_executable", None)
+    if base and os.path.realpath(python) == os.path.realpath(sys.executable):
+        candidates.append(base)
+    for candidate in candidates:
+        if not _named_inside(candidate, roots):
+            return candidate
+    raise GuardInstallError(f"The guard's Python {python} lies inside the project, where an agent can change it. "
+                            "Run the install with a Python outside the project.")
 
 
 def checked_command(arguments: list[str], quote: Callable[..., str]) -> str:
@@ -226,9 +321,10 @@ def guard_hook_events(client: str, repo: Path, arm_dir: Path, hook_log: Path, *,
 
 
 def parse_command(command: Any) -> dict[str, str] | None:
-    """The guard call a hook command makes, or None: `<interpreter> [-I] <folder>/.agentsmith/guard.py
-    <adapter> ...`. The script decides, not the interpreter's name, so a hook that runs python3.14t or
-    pypy3 is found again. Only guard.py in a .agentsmith folder counts, so another tool's guard.py is
+    """The guard call a hook command makes, or None: `<interpreter> [-I] <script> <adapter> ...`, where
+    script is <folder>/.agentsmith/guard/<digest>/guard.py or, from earlier builds,
+    <folder>/.agentsmith/guard.py. The script decides, not the interpreter's name, so a hook that runs
+    python3.14t or pypy3 is found again. Only those two layouts count, so another tool's guard.py is
     never treated, or removed, as AgentSmith's."""
     if not isinstance(command, str):
         return None
@@ -240,7 +336,7 @@ def parse_command(command: Any) -> dict[str, str] | None:
         return None
     index = 2 if words[1] == "-I" else 1
     script = Path(words[index]) if index < len(words) else Path()
-    if script.name != "guard.py" or script.parent.name != ".agentsmith":
+    if _runtime_layout(script) is None:
         return None
     rest = words[index + 1:]
     if not rest or rest[0] not in AGENTS:
@@ -416,8 +512,11 @@ def _pinned_elsewhere(host: Host, policy: Path, configs: list[tuple[str, Path]],
 def install(host: Host, *, root: Path, scope: str, target: Path | None, configs: Iterable[tuple[str, Path]],
             python: str, quote: Callable[..., str], dry_run: bool,
             scope_configs: Iterable[tuple[str, Path]] = (), retired: Iterable[tuple[str, Path]] = (),
-            protected_paths: Iterable[str | Path] = ()) -> None:
-    """Write or keep the policy, then register one guard hook per (agent, configuration file). Any other
+            protected_paths: Iterable[str | Path] = (), runtime_source: Path | None = None,
+            home: Path | None = None) -> None:
+    """Write or keep the policy, then register one guard hook per (agent, configuration file). With
+    runtime_source and home, the guard is first copied to its runtime folder under home and each hook
+    runs it from there (see install_runtime), with a Python outside the project. Any other
     file in scope_configs whose guard hook runs this policy gets the new pin as well. A guard hook in a
     retired file (where an earlier build put it) is taken out once the new one is written."""
     configs = list(configs)
@@ -444,7 +543,14 @@ def install(host: Host, *, root: Path, scope: str, target: Path | None, configs:
         data = render_policy(default_policy(scope, target, protected_paths=protected_paths))
     digest = sha256(data)
     # Every command is checked before the first write, so a refused one leaves nothing behind.
-    commands = {agent: checked_command(hook_arguments(python, root, agent, digest), quote) for agent, _ in configs}
+    python = hook_python(python, [target] if target is not None else [])
+    runtime = runtime_folder(home, runtime_digest(runtime_source)) if runtime_source and home else None
+    commands = {agent: checked_command(hook_arguments(python, root, agent, digest, runtime=runtime), quote)
+                for agent, _ in configs}
+    if runtime_source and home:
+        install_runtime(host, source=runtime_source, home=home, root=root, dry_run=dry_run)
+        records = {**_records(host, root), **records}  # keep the runtime records it just wrote
+        recorded = dict(records)
     if not os.path.lexists(policy):
         if dry_run:
             host.say(f"DRY RUN — would write the guard policy {policy}")
@@ -551,6 +657,9 @@ def remove(host: Host, *, root: Path, configs: Iterable[tuple[str, Path]], scope
             still_used += guard_handlers(agent, _read_config(path)[1])
         except (GuardInstallError, ValueError):
             continue
+    if not still_used and not dry_run:
+        for key in [key for key, record in records.items() if isinstance(record, dict) and record.get("shared")]:
+            records.pop(key)  # the shared runtime stays: other installs may still run it
     if os.path.lexists(policy) and not still_used and not dry_run:
         record = records.pop(str(policy), None)
         if (isinstance(record, dict) and policy.is_file() and not policy.is_symlink()
@@ -626,6 +735,30 @@ def _command_findings(parsed: dict[str, str]) -> list[tuple[str, str, str]]:
     return findings
 
 
+def runtime_findings(script: Path) -> tuple[list[tuple[str, str, str]], bool]:
+    """What doctor says about the guard.py a hook runs, and whether that makes the guard broken."""
+    repair = "Run `agentsmith install --with-guard` again (add --global for a user-wide guard)."
+    layout = _runtime_layout(script)
+    if layout == "project":
+        return [("guard-runtime-in-project", f"The guard hook runs {script}, in a folder the agent's sandbox may "
+                 "write. A command the guard misses could replace it, and the next hook would run that code "
+                 "outside the sandbox.", repair + " The hook then runs a copy in ~/.agentsmith/guard/.")], False
+    if layout != "home" or not all((script.parent / name).is_file() for name in RUNTIME_NAMES):
+        return [], False  # a missing file is reported as guard-runtime-missing
+    try:
+        digest = runtime_digest(script.parent)
+    except OSError:
+        return [], False
+    if digest != script.parent.name:
+        return [("guard-runtime-altered", f"The guard runtime in {script.parent} changed after it was installed, "
+                 "so the hook may not run AgentSmith's guard.", repair + " It writes the files back.")], True
+    here = Path(__file__).resolve().parent
+    if all((here / name).is_file() for name in RUNTIME_NAMES) and runtime_digest(here) != digest:
+        return [("guard-runtime-outdated", f"The guard hook runs the runtime in {script.parent}, not the one "
+                 "this AgentSmith ships.", repair)], False
+    return [], False
+
+
 def inspect(agent: str, sources: Iterable[Path], *, recorded: bool,
             version: "str | Callable[[], str | None] | None" = None) -> dict[str, Any]:
     """The guard's state for one agent across its configuration files.
@@ -647,8 +780,9 @@ def inspect(agent: str, sources: Iterable[Path], *, recorded: bool,
             parsed = parse_command(handler.get("command")) or {}
             hooks.append({"path": str(path), "policy": parsed.get("policy", ""), "adapter": parsed.get("adapter", "")})
             problems = _command_findings(parsed)
-            broken |= bool(problems)
-            findings += problems
+            runtime_notes, altered = runtime_findings(Path(parsed.get("script", "")))
+            broken |= bool(problems) or altered
+            findings += problems + runtime_notes
             matcher = group.get("matcher") if isinstance(group, dict) else None
             if agent in ("claude", "codex") and matcher not in (None, "", "*"):
                 findings.append(("guard-hook-matcher", f"The guard hook in {path} has matcher {matcher!r}, so some "

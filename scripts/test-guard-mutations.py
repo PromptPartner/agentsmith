@@ -439,6 +439,18 @@ MUTANTS: tuple[Mutant, ...] = (
            ((CHECKS, ("TracedRecordTests.test_fan_out_fails_unless_allowed",)),)),
     Mutant("data-ragged-row", "checks.py", "                if len(row) != width:", "                if False:",
            ((CHECKS, ("FormatTests.test_structural_defects_are_findings",)),)),
+    # Guard runtime home (guard_install.py): hooks run a copy outside the sandbox's write roots.
+    Mutant("guard-runtime-in-project", "guard_install.py",
+           "checked_command(hook_arguments(python, root, agent, digest, runtime=runtime), quote)",
+           "checked_command(hook_arguments(python, root, agent, digest), quote)",
+           ((GUARD_INSTALL, ("RuntimeHomeTests.test_hooks_run_a_runtime_outside_the_project_and_the_temporary_folder",
+                             "RuntimeHomeTests.test_an_evaded_write_to_the_project_copy_does_not_change_what_the_hook_runs")),)),
+    Mutant("guard-runtime-alteration-unchecked", "guard_install.py", "    if digest != script.parent.name:\n",
+           "    if False:\n",
+           ((GUARD_INSTALL, ("RuntimeHomeTests.test_doctor_reports_an_altered_runtime_and_a_re_install_repairs_it",)),)),
+    Mutant("guard-runtime-project-python-kept", "guard_install.py", "        if not _named_inside(candidate, roots):\n",
+           "        if True:\n",
+           ((GUARD_INSTALL, ("RuntimePureTests.test_an_interpreter_inside_the_project_is_replaced_or_refused",)),)),
     # Control: a docstring edit changes no behaviour, so it must survive.
     Mutant("control-docstring", "risk_map.py",
            '"""Return the higher tier: a reviewer can raise a recorded tier, never lower it."""',

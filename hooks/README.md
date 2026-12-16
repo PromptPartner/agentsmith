@@ -191,6 +191,16 @@ for a project, so its guard stays in `.codex/hooks.json`. The install names eith
 would commit it; add it to `.gitignore`. A guard hook found in `.claude/settings.json` moves to the
 local file on the next `--with-guard`, and uninstall looks for it there too.
 
+Claude Code and Codex run hooks outside their sandbox, with your full rights. The sandbox lets an
+agent write the project and the temporary folder, so the guard code a hook runs is kept elsewhere:
+`~/.agentsmith/guard/<digest>/guard.py` and `guard_core.py`, for project and `--global` installs. The
+folder is named by the SHA-256 of the two files, so projects share it and each release gets its own.
+In the default configuration neither client's sandbox lets a command write there; see the
+[safety model](../docs/15-safety-model.md#the-guard-and-the-client-sandbox) for what changes that. If
+the Python that runs the install lies inside the project (a project virtual environment), the hook
+uses the interpreter it points to instead. The `.agentsmith/guard.py` copy in a project serves its
+`agentsmith` command; no hook runs it.
+
 The hook command carries the policy's SHA-256. If the policy changes after install, the guard blocks
 every call until you pin the new policy with `agentsmith install --with-guard` from a terminal. The
 guard also blocks when it cannot read its policy, its input or itself. Every decision adds one line to
@@ -215,8 +225,13 @@ Without `--agent`, `--without-guard` and uninstall take the guard out of every c
 `install --without-guard` and uninstall remove only what the guard wrote. A settings file that has not
 changed since the install goes back to its exact earlier bytes, and a file the guard created is
 deleted. If you changed the file in between, only the guard's entry is removed and your change stays.
-An edited policy is kept. `agentsmith doctor` shows a `guard` row per client and reports a missing
-runtime, a policy that no longer matches its hash, or a hook that does not block on failure.
+An edited policy is kept. The shared folder in `~/.agentsmith/guard/` stays, because other projects
+may use it; delete it by hand when no guard uses it. `update` keeps each hook on the runtime it had;
+`install --with-guard` moves it to the current one. `agentsmith doctor` shows a `guard` row per client
+and reports a missing runtime, a runtime whose files no longer match their folder name
+(`guard-runtime-altered`), a hook that still runs the project copy (`guard-runtime-in-project`) or an
+older runtime (`guard-runtime-outdated`), a policy that no longer matches its hash, or a hook that does
+not block on failure.
 
 Tests: `python3 scripts/test-guard.py` (rules and the fail-closed matrix) and
 `python3 scripts/test-guard-install.py` (install, doctor and removal).

@@ -3,6 +3,18 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-16 — Found by research into where hooks run, and reproduced: Claude Code and Codex run
+  command hooks outside their OS sandbox with the person's full rights, and every guard hook ran
+  `<project>/.agentsmith/guard.py`. The sandbox lets the agent write the project, and the guard's
+  shell analysis can be evaded (a script written to disk and then run), so an evaded write to
+  `guard.py` or `guard_core.py` would have run on the next tool call outside the sandbox. A test
+  that replaced both files in the project with code that allows everything saw the hook exit 0 for
+  `git reset --hard`; the real Codex 0.178.0 macOS sandbox (`codex sandbox -P :workspace`) allowed
+  the write to the project copy. A project virtual environment as the hook's Python had the same
+  problem. Fixed: hooks run a copy in `~/.agentsmith/guard/<digest>/`, outside both clients' default
+  write roots, with a Python outside the project; doctor reports a copy whose bytes changed
+  (`guard-runtime-altered`) and hooks that still run the project copy (`guard-runtime-in-project`).
+  Hooks installed before the fix keep the old path until the person runs `install --with-guard`.
 - [ ] 2026-12-14 — Found by reading `evaluate.py` while adding the guard as an evaluation arm; not
   reproduced, since no standalone build was at hand: a live `agentsmith evaluate` from the
   standalone build cannot work. The runner starts Python as `sys.executable`, which in that build
