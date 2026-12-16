@@ -64,6 +64,62 @@ def _walk(value: Any, location: str = '$'):
             yield from _walk(child, f'{location}[{index}]')
 
 
+# One piece of shell text, read as bash reads it: a newline separates commands, a '#' that starts a
+# word begins a comment that runs to the newline (shlex starts one at any '#' and reads a newline as
+# a space), a backslash before a newline joins the lines, and $'...' is one word with backslash
+# escapes. Each alternative is matched once, so lexing stays linear; shlex grows each token one
+# character at a time, which is quadratic in a long token. Quoted text is matched in runs with a
+# possessive repeat: one repeat per character kept a backtracking record per character (587 MB
+# for a 1.6 MB double-quoted string).
+_PIECE = re.compile(r"""(?P<continuation>\\\r?\n)|(?P<ansi>\$'(?:[^'\\]+|\\.)*+')"""
+                    r"""|(?P<plain>[^ \t\r\n'"\\;&|$]+|\$)|(?P<space>[ \t\r]+)|(?P<separator>[;&|\n]+)"""
+                    r"""|'(?P<single>[^']*)'|"(?P<double>(?:[^"\\]+|\\.)*+)"|\\(?P<escaped>.)""", re.S)
+_ANSI_ESCAPES = {'n': '\n', 't': '\t', 'r': '\r', 'a': '\a', 'b': '\b', 'e': '\x1b', 'E': '\x1b',
+                 'f': '\f', 'v': '\v'}
+
+
+_ASSIGNMENT = re.compile(r'[A-Za-z_][A-Za-z0-9_]*=')
+
+
+def _split_words(command: str) -> list[str | None]:
+    """Words and separators (None), as bash splits them; quotes and backslashes as POSIX shlex."""
+    text = command
+    tokens: list[str | None] = []
+    pieces: list[str] = []
+    in_word = False
+    position = 0
+    while position < len(text):
+        if not in_word and text[position] == '#':
+            newline = text.find('\n', position)
+            position = len(text) if newline < 0 else newline
+            continue
+        match = _PIECE.match(text, position)
+        if match is None:
+            raise ValueError('No closing quotation' if text[position] in '\'"$' else 'No escaped character')
+        position = match.end()
+        kind = match.lastgroup
+        if kind == 'continuation':
+            continue
+        if kind in ('space', 'separator'):
+            if in_word:
+                tokens.append(''.join(pieces))
+                pieces, in_word = [], False
+            if kind == 'separator':
+                tokens.append(None)
+            continue
+        value = match.group(kind)
+        if kind == 'double':
+            value = re.sub(r'\\\r?\n|\\(["\\])', lambda escape: escape.group(1) or '', value)
+        elif kind == 'ansi':
+            value = re.sub(r'\\(.)', lambda escape: _ANSI_ESCAPES.get(escape.group(1), escape.group(1)),
+                           value[2:-1], flags=re.S)
+        pieces.append(value)
+        in_word = True
+    if in_word:
+        tokens.append(''.join(pieces))
+    return tokens
+
+
 def _shell_commands(command: str, depth: int = 0) -> list[list[str]]:
     """Identify simple command positions; quoted diagnostic text stays an argument.
 
@@ -71,26 +127,25 @@ def _shell_commands(command: str, depth: int = 0) -> list[list[str]]:
     """
     if depth > 4:
         raise ValueError('shell wrapper nesting exceeds inspection limit')
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=';&|')
-    lexer.whitespace_split = True
     groups: list[list[str]] = [[]]
-    for token in lexer:
-        if token and all(character in ';&|' for character in token):
+    for token in _split_words(command):
+        if token is None:
             groups.append([])
         else:
             groups[-1].append(token)
     commands = []
     for tokens in groups:
-        while tokens and re.match(r'^[A-Za-z_][A-Za-z0-9_]*=', tokens[0]):
-            tokens = tokens[1:]
+        # Advance an index: slicing the list once per prefix word is quadratic in a long prefix.
+        start = 0
+        while start < len(tokens) and _ASSIGNMENT.match(tokens[start]):
+            start += 1
+        if start < len(tokens) and Path(tokens[start]).name == 'env':
+            start += 1
+            while start < len(tokens) and (tokens[start].startswith('-') or _ASSIGNMENT.match(tokens[start])):
+                start += 1
+        tokens = tokens[start:]
         if not tokens:
             continue
-        if Path(tokens[0]).name == 'env':
-            tokens = tokens[1:]
-            while tokens and (tokens[0].startswith('-') or re.match(r'^[A-Za-z_][A-Za-z0-9_]*=', tokens[0])):
-                tokens = tokens[1:]
-            if not tokens:
-                continue
         executable = Path(tokens[0]).name.casefold()
         if executable in {'sh', 'bash', 'zsh', 'dash', 'ksh', 'powershell', 'pwsh', 'cmd', 'cmd.exe'}:
             for i, flag in enumerate(tokens[1:], 1):

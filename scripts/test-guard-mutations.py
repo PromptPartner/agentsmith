@@ -444,6 +444,10 @@ MUTANTS: tuple[Mutant, ...] = (
            '"""Return the higher tier: a reviewer can raise a recorded tier, never lower it."""',
            '"""Return the higher of two tiers."""',
            ((RISK, ("PureClassifyTests.test_floor_cannot_be_configured_away",)),), survives=True),
+    # Config audit (config_audit.py): the command recognizer the artifact audit shares.
+    Mutant("config-audit-newline-is-space", "config_audit.py", r"(?P<space>[ \t\r]+)|(?P<separator>[;&|\n]+)",
+           r"(?P<space>[ \t\r\n]+)|(?P<separator>[;&|]+)",
+           (("scripts/test-config-audit.py", ("RecognizerTests.test_a_newline_separates_commands",)),)),
 )
 
 
