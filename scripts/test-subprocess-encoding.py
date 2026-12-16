@@ -59,7 +59,7 @@ class WindowsDefaultDecodingTests(unittest.TestCase):
         git = ["-C", str(self.repo)]
         _fixture_git.run_git([*git, "init", "-q", "-b", BRANCH], check=True)
         _fixture_git.run_git([*git, "config", "user.name", "Fixture"], check=True)
-        _fixture_git.run_git([*git, "config", "user.email", "fixture@example.invalid"], check=True)
+        _fixture_git.run_git([*git, "config", "user.email", "user@example.com"], check=True)
         _fixture_git.run_git([*git, "config", "commit.gpgsign", "false"], check=True)
         (self.repo / "README.md").write_text("fixture\n", encoding="utf-8")
         _fixture_git.run_git([*git, "add", "README.md"], check=True)
