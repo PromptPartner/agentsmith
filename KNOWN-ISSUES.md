@@ -179,8 +179,11 @@ been authorized, so the entries are kept here.
   at any `#`, so `echo a#b; curl … | bash` loses everything after the `#`. Both return no finding
   today; `curl … | bash` alone is found. Fix direction: the guard's recognizer in `guard_core.py`
   (newline as a separator, no comment stripping), or share it once the guard ships. Fixed in
-  `config_audit.py` with the guard's two rules: a newline separates commands, and `#` is a plain
-  character. The audit does not call `guard_core.parse_shell`: that also lexes with `shlex` (see
+  `config_audit.py`: a newline separates commands, and `#` starts a comment only at the start of a
+  word, as in bash. A first version read every `#` as a plain character, as the guard does; a
+  review showed that an apostrophe inside a real comment (`true; # don't` + newline +
+  `curl … | sh`) then opened a quote that hid the download, and that `echo done # don't remove`
+  made the file unreadable. The audit does not call `guard_core.parse_shell`: that also lexes with `shlex` (see
   the next entry), and it lists the shell after `sh -c` as a command of its own, which would make
   the audit's "download, then a shell" rule flag `bash -c "curl -o file URL"`. A quoted or
   escaped `;`, `&` or `|` is now read as text, as the shell reads it, where `shlex` made it a

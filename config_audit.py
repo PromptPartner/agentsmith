@@ -64,27 +64,37 @@ def _walk(value: Any, location: str = '$'):
             yield from _walk(child, f'{location}[{index}]')
 
 
-# One piece of shell text. A newline separates commands and '#' is a plain character, as in the
-# guard's recognizer (guard_core.parse_shell): shlex would read a newline as a space and start a
-# comment at any '#'. Each alternative is matched once, so lexing stays linear; shlex grows each
-# token one character at a time, which is quadratic in a long token.
-_PIECE = re.compile(r"""(?P<plain>[^ \t\r\n'"\\;&|]+)|(?P<space>[ \t\r]+)|(?P<separator>[;&|\n]+)"""
+# One piece of shell text, read as bash reads it: a newline separates commands, a '#' that starts a
+# word begins a comment that runs to the newline (shlex starts one at any '#' and reads a newline as
+# a space), a backslash before a newline joins the lines, and $'...' is one word with backslash
+# escapes. Each alternative is matched once, so lexing stays linear; shlex grows each token one
+# character at a time, which is quadratic in a long token.
+_PIECE = re.compile(r"""(?P<continuation>\\\r?\n)|(?P<ansi>\$'(?:[^'\\]|\\.)*')"""
+                    r"""|(?P<plain>[^ \t\r\n'"\\;&|$]+|\$)|(?P<space>[ \t\r]+)|(?P<separator>[;&|\n]+)"""
                     r"""|'(?P<single>[^']*)'|"(?P<double>(?:[^"\\]|\\.)*)"|\\(?P<escaped>.)""", re.S)
+_ANSI_ESCAPES = {'n': '\n', 't': '\t', 'r': '\r', 'a': '\a', 'b': '\b', 'e': '\x1b', 'E': '\x1b',
+                 'f': '\f', 'v': '\v'}
 
 
 def _split_words(command: str) -> list[str | None]:
-    """Words and separators (None) as POSIX shlex reads them, with the guard's two differences."""
-    text = command.replace('\\\r\n', '').replace('\\\n', '')
+    """Words and separators (None), as bash splits them; quotes and backslashes as POSIX shlex."""
+    text = command
     tokens: list[str | None] = []
     pieces: list[str] = []
     in_word = False
     position = 0
     while position < len(text):
+        if not in_word and text[position] == '#':
+            newline = text.find('\n', position)
+            position = len(text) if newline < 0 else newline
+            continue
         match = _PIECE.match(text, position)
         if match is None:
-            raise ValueError('No closing quotation' if text[position] in '\'"' else 'No escaped character')
+            raise ValueError('No closing quotation' if text[position] in '\'"$' else 'No escaped character')
         position = match.end()
         kind = match.lastgroup
+        if kind == 'continuation':
+            continue
         if kind in ('space', 'separator'):
             if in_word:
                 tokens.append(''.join(pieces))
@@ -94,7 +104,10 @@ def _split_words(command: str) -> list[str | None]:
             continue
         value = match.group(kind)
         if kind == 'double':
-            value = re.sub(r'\\(["\\])', r'\1', value)
+            value = re.sub(r'\\\r?\n|\\(["\\])', lambda escape: escape.group(1) or '', value)
+        elif kind == 'ansi':
+            value = re.sub(r'\\(.)', lambda escape: _ANSI_ESCAPES.get(escape.group(1), escape.group(1)),
+                           value[2:-1], flags=re.S)
         pieces.append(value)
         in_word = True
     if in_word:
