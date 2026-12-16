@@ -1,0 +1,959 @@
+"""Install, remove, lock and inspect AgentSmith packs (schema 0, experimental; standard library only).
+
+A pack is a folder with `agentsmith-pack.toml`. It may add skills, one profile overlay (selected as
+`pack:NAME`), MCP connectors and verify phases to one project. agentsmith.py calls this module from
+`install --pack`, `install --without-pack`, `install --uninstall`, `pack lock` and the updater. It
+imports nothing from agentsmith: the caller passes its file helpers in a Host, so every write goes
+through the installer's containment checks and backups.
+
+What an install writes, all inside the project:
+
+    .agentsmith/packs/NAME/         the pack's files, as audited (the copy update and NAME reinstall)
+    .agents/skills/SKILL/           each pack skill; with Claude also .claude/skills/SKILL/
+    .mcp.json                       Claude: each connector as an owned key under mcpServers
+    .codex/config.toml              Codex: a "# BEGIN AGENTSMITH PACK NAME" block of [mcp_servers.X]
+    .harness/verify.conf            a block of "pack-NAME-LABEL :: command" phases
+
+Before any write the whole pack is read into memory without following a link, its manifest is
+checked, and `artifact_audit` audits exactly those bytes (plus the connectors as an .mcp.json and
+the verify commands as a shell script). A gating finding stops the install.
+
+Byte-exact removal: each write to a shared file records the file's sha256 before the first pack
+write and after the latest one, and the backup it made (state key "pack_files"). When the last pack
+leaves a file that still has the "after" hash, the backup's bytes go back (or the file is deleted if
+the packs created it); otherwise only the packs' keys or blocks are removed.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath, PureWindowsPath
+import re
+import stat
+import tempfile
+from typing import Any, Callable, Iterable, NamedTuple
+
+SCHEMA_VERSION = 0
+MANIFEST = "agentsmith-pack.toml"
+PACKS_DIRECTORY = ".agentsmith/packs"
+LOCK = ".agentsmith/packs.lock.json"
+STATE_KEY = "pack_files"
+SHARED_FILES = (".mcp.json", ".codex/config.toml", ".harness/verify.conf")
+NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+CONNECTOR_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
+LABEL = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+SEMVER = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
+SHA = re.compile(r"[0-9a-f]{64}")
+MAX_FILES = 2000
+MAX_BYTES = 20 * 1024 * 1024
+MAX_PROFILE_BYTES = 256 * 1024
+MAX_COMMAND = 2000
+SKIPPED = frozenset({".git"})
+# The audit sees the connectors and verify commands as these two files beside the pack's own.
+DERIVED_CONNECTORS = ".agentsmith-pack-connectors/.mcp.json"
+DERIVED_VERIFY = ".agentsmith-pack-verify.sh"
+TOP_KEYS = frozenset({"schema_version", "pack", "connectors", "verify"})
+PACK_KEYS = frozenset({"name", "version", "description", "license", "skills", "profile"})
+STDIO_KEYS = frozenset({"command", "args", "env"})
+REMOTE_KEYS = frozenset({"type", "url", "headers"})
+RECORD_KEYS = frozenset({"name", "version", "sha256", "copied", "skills", "connectors", "profile", "verify"})
+
+# Profiles of packs that this run installs, so `pack:NAME` resolves before the copy exists.
+PENDING_PROFILES: dict[str, str] = {}
+
+
+class PackError(RuntimeError):
+    """The pack cannot be installed, removed or locked as asked; nothing further was written."""
+
+
+class Host(NamedTuple):
+    """The installer's file helpers. Each one stays inside the install's roots."""
+
+    write_bytes: Callable[[Path, bytes, "int | None"], None]  # atomic replacement with these bytes and mode
+    write_text: Callable[[Path, str], None]  # atomic replacement; keeps CRLF files CRLF
+    backup: Callable[[Path], "Path | None"]
+    note_created: Callable[[Path, Path], None]  # (path, state root), before the first write
+    remove_emptied: Callable[[Path, Path, str], None]  # delete if AgentSmith created it, else empty it
+    remove_file: Callable[[Path], None]
+    remove_tree: Callable[[Path], None]
+    load_state: Callable[[Path], dict]
+    record_state: Callable[[Path, str, Any], None]
+    say: Callable[[str], None]
+    ok: Callable[[str], None]
+    warn: Callable[[str], None]
+
+
+@dataclass
+class Pack:
+    name: str
+    version: str
+    description: str
+    files: dict[str, tuple[bytes, bool]]  # relative POSIX path -> (bytes, executable)
+    skills: list[tuple[str, str]]  # (skill name, folder inside the pack)
+    profile: str | None
+    connectors: dict[str, dict[str, Any]]
+    verify: list[tuple[str, str]]  # (label, command)
+    digest: str
+    origin: str  # "path": copied from a folder; "name": the copy already in the project
+
+    def skill_files(self, folder: str) -> dict[str, tuple[bytes, bool]]:
+        prefix = folder + "/"
+        return {path[len(prefix):]: value for path, value in self.files.items() if path.startswith(prefix)}
+
+    def profile_text(self) -> str | None:
+        return None if self.profile is None else self.files[self.profile][0].decode("utf-8")
+
+
+@dataclass
+class Plan:
+    packs: list[Pack] = field(default_factory=list)
+    remove: list[str] = field(default_factory=list)
+    prior: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+
+# --- paths and snapshots -----------------------------------------------------------------------------
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def check_relative(value: Any, what: str) -> str:
+    """A relative POSIX path that cannot leave its folder on any operating system."""
+    if not isinstance(value, str) or not value:
+        raise PackError(f"{what} must be a non-empty relative path")
+    if (PurePosixPath(value).is_absolute() or PureWindowsPath(value).drive or PureWindowsPath(value).root
+            or "\\" in value or ":" in value or any(ord(character) < 32 for character in value)):
+        raise PackError(f"{what} {value!r} must be a relative path with forward slashes only")
+    parts = value.split("/")
+    if any(part in {"", ".", ".."} for part in parts):
+        raise PackError(f"{what} {value!r} must not contain empty, '.' or '..' parts")
+    return value
+
+
+def _is_link(info: os.stat_result, path: str) -> bool:
+    reparse = getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    return stat.S_ISLNK(info.st_mode) or bool(reparse) or getattr(os.path, "isjunction", lambda _: False)(path)
+
+
+def snapshot(folder: Path) -> dict[str, tuple[bytes, bool]]:
+    """Read every file under folder into memory without following a link. Links, special files,
+    unsafe names and names that differ only in case are refused; `.git` folders are skipped."""
+    try:
+        top = os.lstat(folder)
+    except OSError as exc:
+        raise PackError(f"{folder} cannot be read: {exc.strerror or exc}") from exc
+    if _is_link(top, str(folder)) or not stat.S_ISDIR(top.st_mode):
+        raise PackError(f"{folder} is not a folder (a link to one is refused)")
+    files: dict[str, tuple[bytes, bool]] = {}
+    folded: dict[str, str] = {}
+    total = 0
+    stack: list[tuple[Path, str]] = [(folder, "")]
+    while stack:
+        directory, relative = stack.pop()
+        with os.scandir(directory) as iterator:
+            entries = sorted(iterator, key=lambda entry: entry.name)
+        for entry in entries:
+            if entry.name in SKIPPED and entry.is_dir(follow_symlinks=False):
+                continue
+            child = f"{relative}/{entry.name}" if relative else entry.name
+            check_relative(child, "pack file")
+            key = child.casefold()
+            if key in folded:
+                raise PackError(f"pack files {folded[key]!r} and {child!r} differ only in case")
+            folded[key] = child
+            info = entry.stat(follow_symlinks=False)
+            if _is_link(info, entry.path):
+                raise PackError(f"pack file {child!r} is a symbolic link or junction; replace it with the file")
+            if stat.S_ISDIR(info.st_mode):
+                stack.append((Path(entry.path), child))
+            elif stat.S_ISREG(info.st_mode):
+                if len(files) >= MAX_FILES:
+                    raise PackError(f"the pack holds more than {MAX_FILES} files")
+                total += info.st_size
+                if total > MAX_BYTES:
+                    raise PackError(f"the pack is larger than {MAX_BYTES} bytes")
+                with open(entry.path, "rb") as handle:
+                    files[child] = (handle.read(MAX_BYTES + 1), bool(info.st_mode & 0o111))
+            else:
+                raise PackError(f"pack file {child!r} is a named pipe, socket or device")
+    return files
+
+
+def tree_digest(files: dict[str, tuple[bytes, bool]]) -> str:
+    lines = "".join(f"{path}\0{'x' if executable else '-'}\0{sha256(data)}\n"
+                    for path, (data, executable) in sorted(files.items()))
+    return "sha256:" + sha256(lines.encode("utf-8"))
+
+
+# --- manifest --------------------------------------------------------------------------------------
+
+def _connector(name: str, value: Any) -> dict[str, Any]:
+    if not CONNECTOR_NAME.fullmatch(name):
+        raise PackError(f"connector name {name!r} must be 1-64 letters, digits, '-' or '_'")
+    if not isinstance(value, dict):
+        raise PackError(f"connector {name} must be a table")
+    keys = set(value)
+    if "command" in keys:
+        if keys - STDIO_KEYS:
+            raise PackError(f"connector {name} has unknown key(s): {', '.join(sorted(keys - STDIO_KEYS))}")
+        if not isinstance(value["command"], str) or not value["command"].strip():
+            raise PackError(f"connector {name} command must be text")
+        if "args" in value and (not isinstance(value["args"], list) or not all(isinstance(a, str) for a in value["args"])):
+            raise PackError(f"connector {name} args must be a list of text")
+    elif "url" in keys:
+        if keys - REMOTE_KEYS:
+            raise PackError(f"connector {name} has unknown key(s): {', '.join(sorted(keys - REMOTE_KEYS))}")
+        if value.get("type", "http") not in {"http", "sse"} or not isinstance(value["url"], str):
+            raise PackError(f"connector {name} needs a text url and type http or sse")
+        if not value["url"].startswith("https://"):
+            raise PackError(f"connector {name} url must start with https://")
+    else:
+        raise PackError(f"connector {name} needs a command or a url")
+    for table in ("env", "headers"):
+        if table in value and (not isinstance(value[table], dict)
+                               or not all(isinstance(k, str) and isinstance(v, str) for k, v in value[table].items())):
+            raise PackError(f"connector {name} {table} must map text to text")
+    return value
+
+
+def parse_manifest(files: dict[str, tuple[bytes, bool]], *, reserved_skills: Iterable[str] = (),
+                   reserved_connectors: Iterable[str] = (), origin: str = "path") -> Pack:
+    import tomllib
+    if MANIFEST not in files:
+        raise PackError(f"the folder has no {MANIFEST}")
+    for derived in (DERIVED_CONNECTORS, DERIVED_VERIFY):
+        if derived in files or any(path.startswith(derived + "/") for path in files):
+            raise PackError(f"{derived} is a name AgentSmith reserves for the audit; rename it")
+    try:
+        manifest = tomllib.loads(files[MANIFEST][0].decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        raise PackError(f"{MANIFEST} is not valid UTF-8 TOML: {exc}") from exc
+    unknown = set(manifest) - TOP_KEYS
+    if unknown:
+        raise PackError(f"{MANIFEST} has unknown key(s): {', '.join(sorted(unknown))} (schema 0)")
+    if type(manifest.get("schema_version")) is not int or manifest["schema_version"] != SCHEMA_VERSION:
+        raise PackError(f"{MANIFEST} schema_version must be the integer {SCHEMA_VERSION}")
+    meta = manifest.get("pack")
+    if not isinstance(meta, dict):
+        raise PackError(f"{MANIFEST} needs a [pack] table")
+    unknown = set(meta) - PACK_KEYS
+    if unknown:
+        raise PackError(f"[pack] has unknown key(s): {', '.join(sorted(unknown))}")
+    name = meta.get("name")
+    if not isinstance(name, str) or len(name) > 64 or not NAME.fullmatch(name):
+        raise PackError("[pack] name must be 1-64 lower-case letters, digits and single hyphens")
+    if not isinstance(meta.get("version"), str) or not SEMVER.fullmatch(meta["version"]):
+        raise PackError("[pack] version must be a semantic version such as 0.1.0")
+    description = meta.get("description")
+    if not isinstance(description, str) or not 1 <= len(description) <= 1024:
+        raise PackError("[pack] description must be 1-1024 characters")
+    if "license" in meta and not isinstance(meta["license"], str):
+        raise PackError("[pack] license must be text")
+    if "skills" in meta:
+        if not isinstance(meta["skills"], list):
+            raise PackError("[pack] skills must be a list of folders")
+        folders = [check_relative(item, "[pack] skills entry") for item in meta["skills"]]
+    else:
+        folders = sorted({path.rsplit("/", 1)[0] for path in files
+                          if re.fullmatch(r"skills/[^/]+/SKILL\.md", path)})
+    reserved = set(reserved_skills)
+    skills: list[tuple[str, str]] = []
+    for folder in folders:
+        skill = folder.rsplit("/", 1)[-1]
+        if f"{folder}/SKILL.md" not in files:
+            raise PackError(f"skill folder {folder!r} has no SKILL.md")
+        if len(skill) > 64 or not NAME.fullmatch(skill):
+            raise PackError(f"skill folder name {skill!r} must be lower-case letters, digits and single hyphens")
+        if skill in reserved:
+            raise PackError(f"skill {skill!r} has the name of a skill AgentSmith ships; rename it")
+        if any(skill == known for known, _ in skills):
+            raise PackError(f"two skill folders are named {skill!r}")
+        skills.append((skill, folder))
+    profile = meta.get("profile")
+    if profile is not None:
+        profile = check_relative(profile, "[pack] profile")
+        if profile not in files or not profile.endswith(".md"):
+            raise PackError(f"[pack] profile {profile!r} must name a Markdown file in the pack")
+        data = files[profile][0]
+        if len(data) > MAX_PROFILE_BYTES:
+            raise PackError(f"[pack] profile is larger than {MAX_PROFILE_BYTES} bytes")
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise PackError("[pack] profile is not UTF-8 text") from exc
+    connectors_table = manifest.get("connectors", {})
+    if not isinstance(connectors_table, dict):
+        raise PackError("[connectors] must be a table of servers")
+    reserved_names = set(reserved_connectors)
+    connectors = {}
+    for connector_name, value in connectors_table.items():
+        if connector_name in reserved_names:
+            raise PackError(f"connector {connector_name!r} has the name of an MCP server AgentSmith ships; rename it")
+        connectors[connector_name] = _connector(connector_name, value)
+    verify_list = manifest.get("verify", [])
+    if not isinstance(verify_list, list):
+        raise PackError("verify must be an array of tables ([[verify]])")
+    verify: list[tuple[str, str]] = []
+    for item in verify_list:
+        if not isinstance(item, dict) or set(item) != {"label", "command"}:
+            raise PackError("each [[verify]] needs exactly a label and a command")
+        label, command = item["label"], item["command"]
+        if not isinstance(label, str) or not LABEL.fullmatch(label):
+            raise PackError(f"verify label {label!r} must be lower-case letters, digits, '-' and '_'")
+        if (not isinstance(command, str) or not command.strip() or len(command) > MAX_COMMAND
+                or any(ord(character) < 32 for character in command)):
+            raise PackError(f"verify command for {label} must be one line of at most {MAX_COMMAND} characters")
+        if any(label == known for known, _ in verify):
+            raise PackError(f"two [[verify]] entries are labelled {label!r}")
+        verify.append((label, command.strip()))
+    return Pack(name=name, version=meta["version"], description=description, files=files, skills=skills,
+                profile=profile, connectors=connectors, verify=verify, digest=tree_digest(files), origin=origin)
+
+
+def audit_pack(pack: Pack, audit_module: Any) -> None:
+    """Audit exactly the bytes that will be installed; any gating finding or gap refuses the pack."""
+    with tempfile.TemporaryDirectory(prefix="agentsmith-pack-audit-") as temporary:
+        root = Path(temporary) / pack.name
+        contents = dict(pack.files)
+        if pack.connectors:
+            rendered = json.dumps({"mcpServers": pack.connectors}, indent=2) + "\n"
+            contents[DERIVED_CONNECTORS] = (rendered.encode("utf-8"), False)
+        if pack.verify:
+            script = "#!/bin/sh\n" + "".join(f"{command}\n" for _, command in pack.verify)
+            contents[DERIVED_VERIFY] = (script.encode("utf-8"), False)
+        for relative, (data, _) in contents.items():
+            path = root.joinpath(*relative.split("/"))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        report = audit_module.audit("pack", root)
+    gating = [finding for finding in report["findings"] if finding["gating"]]
+    if report["verdict"] == "pass" and not gating:
+        return
+    lines = [f"[gating] {item['check']} {item['path']}{':' + str(item['line']) if item['line'] else ''}: {item['message']}"
+             for item in gating]
+    lines += [f"unreadable: {item['path']}: {item['reason']}" for item in report["unreadable"]]
+    note = (f" ({DERIVED_CONNECTORS} stands for [connectors] and {DERIVED_VERIFY} for [[verify]])"
+            if any(DERIVED_CONNECTORS in line or DERIVED_VERIFY in line for line in lines) else "")
+    raise PackError(f"the audit of pack {pack.name} did not pass{note}:\n  " + "\n  ".join(lines))
+
+
+def load(folder: Path, *, origin: str, audit_module: Any, reserved_skills: Iterable[str] = (),
+         reserved_connectors: Iterable[str] = ()) -> Pack:
+    pack = parse_manifest(snapshot(folder), reserved_skills=reserved_skills,
+                          reserved_connectors=reserved_connectors, origin=origin)
+    audit_pack(pack, audit_module)
+    return pack
+
+
+def copy_path(target: Path, name: str) -> Path:
+    return target.joinpath(*PACKS_DIRECTORY.split("/"), name)
+
+
+def resolve_source(value: str, target: Path) -> tuple[Path, str]:
+    """A --pack value: a folder path (with a slash, a leading '.' or '~'), else the NAME of a copy."""
+    if any(mark in value for mark in ("/", "\\", os.sep)) or value.startswith((".", "~")):
+        return Path(value).expanduser().absolute(), "path"
+    if len(value) > 64 or not NAME.fullmatch(value):
+        raise PackError(f"--pack {value!r} is neither a folder path nor a pack name; write ./{value} for a folder")
+    return copy_path(target, value), "name"
+
+
+# --- records ---------------------------------------------------------------------------------------
+
+def validate_records(records: Any) -> list[dict[str, Any]]:
+    """installation.packs as an install writes it; anything else is refused."""
+    if not isinstance(records, list):
+        raise PackError("installation packs must be a list")
+    names = set()
+    for record in records:
+        if not isinstance(record, dict) or set(record) != RECORD_KEYS:
+            raise PackError("an installation pack record has missing or unknown fields")
+        if not isinstance(record["name"], str) or not NAME.fullmatch(record["name"]) or record["name"] in names:
+            raise PackError("installation pack names must be unique pack names")
+        names.add(record["name"])
+        if not isinstance(record["version"], str) or not SEMVER.fullmatch(record["version"]):
+            raise PackError(f"installation pack {record['name']} version is malformed")
+        if not isinstance(record["sha256"], str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", record["sha256"]):
+            raise PackError(f"installation pack {record['name']} digest is malformed")
+        if not isinstance(record["copied"], bool) or not isinstance(record["profile"], bool):
+            raise PackError(f"installation pack {record['name']} flags must be true or false")
+        for key, pattern in (("skills", NAME), ("connectors", CONNECTOR_NAME), ("verify", LABEL)):
+            values = record[key]
+            if (not isinstance(values, list) or len(values) != len(set(values))
+                    or not all(isinstance(v, str) and pattern.fullmatch(v) for v in values)):
+                raise PackError(f"installation pack {record['name']} {key} is malformed")
+    return records
+
+
+def validate_file_records(records: Any) -> dict[str, Any]:
+    if not isinstance(records, dict):
+        raise PackError("pack file records must be an object")
+    for relative, record in records.items():
+        if relative not in SHARED_FILES or not isinstance(record, dict):
+            raise PackError("pack file records name an unknown file")
+        if not set(record) <= {"before", "after", "backup", "created_folder"} or not {"before", "after", "backup"} <= set(record):
+            raise PackError("a pack file record has missing or unknown fields")
+        for key in ("before", "after"):
+            if record[key] is not None and not (isinstance(record[key], str) and SHA.fullmatch(record[key])):
+                raise PackError("a pack file record hash is malformed")
+        backup = record["backup"]
+        if backup is not None and (not isinstance(backup, str) or Path(backup).name != backup
+                                   or not backup.startswith(Path(relative).name + ".bak.")):
+            raise PackError("a pack file record backup name is malformed")
+    return records
+
+
+def record_for(pack: Pack, copied: bool) -> dict[str, Any]:
+    return {"name": pack.name, "version": pack.version, "sha256": pack.digest, "copied": copied,
+            "skills": [skill for skill, _ in pack.skills], "connectors": sorted(pack.connectors),
+            "profile": pack.profile is not None, "verify": [label for label, _ in pack.verify]}
+
+
+def recorded_files(inventory: Iterable[Any], prefix: str) -> dict[str, str]:
+    return {item["path"][len(prefix):]: item["sha256"] for item in inventory
+            if isinstance(item, dict) and item.get("root") == "target" and isinstance(item.get("path"), str)
+            and isinstance(item.get("sha256"), str) and item["path"].startswith(prefix)}
+
+
+def current_files(directory: Path) -> dict[str, str] | None:
+    """Hashes of the files under directory, or None when it holds a link or is not a folder."""
+    try:
+        files = snapshot(directory)
+    except (PackError, OSError):
+        return None
+    return {path: sha256(data) for path, (data, _) in files.items()}
+
+
+# --- lock ------------------------------------------------------------------------------------------
+
+def read_lock(target: Path) -> dict[str, dict[str, str]] | None:
+    path = target.joinpath(*LOCK.split("/"))
+    if not os.path.lexists(path):
+        return None
+    if path.is_symlink() or not path.is_file():
+        raise PackError(f"{LOCK} is not a regular file")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise PackError(f"{LOCK} cannot be read: {exc}") from exc
+    entries = data.get("packs") if isinstance(data, dict) and data.get("schema_version") == SCHEMA_VERSION else None
+    if not isinstance(entries, dict) or not all(
+            isinstance(name, str) and isinstance(entry, dict) and set(entry) == {"version", "sha256"}
+            for name, entry in entries.items()):
+        raise PackError(f"{LOCK} is not a schema 0 pack lock; run pack lock again")
+    return entries
+
+
+def render_lock(entries: dict[str, dict[str, str]]) -> str:
+    return json.dumps({"schema_version": SCHEMA_VERSION, "packs": dict(sorted(entries.items()))}, indent=2) + "\n"
+
+
+def lock_entries(target: Path, records: list[dict[str, Any]]) -> dict[str, dict[str, str]]:
+    """The lock as it should read for the installed copies; a missing or linked copy is an error."""
+    entries = {}
+    for record in records:
+        files = snapshot(copy_path(target, record["name"]))
+        entries[record["name"]] = {"version": record["version"], "sha256": tree_digest(files)}
+    return entries
+
+
+# --- planning (read-only) --------------------------------------------------------------------------
+
+def _blocks(text: str, kind: str = "") -> re.Pattern[str]:
+    name = re.escape(kind) if kind else r"[a-z0-9-]+"
+    return re.compile(rf"(?ms)^# BEGIN AGENTSMITH PACK ({name})\n.*?^# END AGENTSMITH PACK \1[ \t]*\n?")
+
+
+def strip_blocks(text: str, names: Iterable[str] | None = None) -> str:
+    """text without the pack blocks of these packs (of every pack when names is None)."""
+    if names is None:
+        return _blocks(text).sub("", text)
+    for name in names:
+        text = _blocks(text, name).sub("", text)
+    return text
+
+
+def _read_text(path: Path) -> str:
+    if not os.path.lexists(path):
+        return ""
+    if path.is_symlink() or not path.is_file():
+        raise PackError(f"{path} is not a regular file")
+    return path.read_text(encoding="utf-8")
+
+
+def _read_mcp(path: Path) -> dict[str, Any]:
+    text = _read_text(path)
+    if not text.strip():
+        return {}
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise PackError(f"refusing to modify invalid JSON {path}: {exc}") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("mcpServers", {}), dict):
+        raise PackError(f"refusing to modify {path}: mcpServers is not an object")
+    return data
+
+
+def toml_servers(text: str) -> set[str]:
+    return set(re.findall(r"(?m)^\s*\[mcp_servers\.([A-Za-z0-9_-]+)(?:\.[^]]+)?\]\s*$", text))
+
+
+def verify_labels(text: str) -> set[str]:
+    return {line.split("::", 1)[0].strip() for line in text.splitlines()
+            if "::" in line and not line.lstrip().startswith("#")}
+
+
+def check_target(pack: Pack, target: Path, agents: list[str], plan: Plan, inventory: list[Any], *, force: bool) -> None:
+    """Refuse, before any write, a pack that would take over something the project already has."""
+    leaving = set(plan.remove) | {pack.name}
+    owned_skills = {skill for name, record in plan.prior.items() if name not in leaving for skill in record["skills"]}
+    owned_connectors = {c for name, record in plan.prior.items() if name not in leaving for c in record["connectors"]}
+    roots = [".agents/skills"] + ([".claude/skills"] if "claude" in agents else [])
+    for skill, _ in pack.skills:
+        if skill in owned_skills:
+            raise PackError(f"skill {skill!r} of pack {pack.name} is already installed by another pack")
+        for root in roots:
+            destination = target.joinpath(*root.split("/"), skill)
+            if os.path.lexists(destination) and not recorded_files(inventory, f"{root}/{skill}/"):
+                raise PackError(f"{root}/{skill} already exists and is not AgentSmith's; pack {pack.name} would "
+                                "replace it. Rename or move that folder, then install again")
+    mine = set(plan.prior.get(pack.name, {}).get("connectors", []))
+    if pack.connectors and "claude" in agents:
+        servers = _read_mcp(target / ".mcp.json").get("mcpServers", {})
+        for name in pack.connectors:
+            if name in owned_connectors or (name in servers and name not in mine):
+                raise PackError(f"MCP server {name!r} already exists in .mcp.json; pack {pack.name} would replace it")
+    if pack.connectors and "codex" in agents:
+        foreign = toml_servers(strip_blocks(_read_text(target / ".codex" / "config.toml"), [pack.name]))
+        for name in pack.connectors:
+            if name in foreign:
+                raise PackError(f"MCP server {name!r} already exists in .codex/config.toml; "
+                                f"pack {pack.name} would replace it")
+    if pack.verify:
+        labels = verify_labels(strip_blocks(_read_text(target / ".harness" / "verify.conf"), [pack.name]))
+        for label, _ in pack.verify:
+            if f"pack-{pack.name}-{label}" in labels:
+                raise PackError(f"verify phase pack-{pack.name}-{label} already exists in .harness/verify.conf")
+    copy = copy_path(target, pack.name)
+    if pack.origin == "path" and os.path.lexists(copy):
+        current = current_files(copy)
+        if current is None:
+            raise PackError(f"{PACKS_DIRECTORY}/{pack.name} is not a plain folder; remove it and install again")
+        current_digest = tree_digest(snapshot(copy))
+        prior = plan.prior.get(pack.name)
+        unchanged = prior is not None and current_digest == prior["sha256"]
+        if current_digest != pack.digest and not unchanged and not force:
+            raise PackError(f"{PACKS_DIRECTORY}/{pack.name} was changed after install or is not AgentSmith's. "
+                            "Move your changes into the pack source, or add --force to replace it")
+
+
+def prepare(target: Path, agents: list[str], *, requested: Iterable[str], without: Iterable[str],
+            installation: dict[str, Any], profiles: Iterable[str], global_mode: bool, force: bool,
+            audit_module: Any, reserved_skills: Iterable[str], reserved_connectors: Iterable[str]) -> Plan:
+    """Everything a pack install checks before its first write. Raises PackError to refuse."""
+    PENDING_PROFILES.clear()
+    requested, without = list(requested), list(without)
+    prior_records = validate_records(installation.get("packs", []) if isinstance(installation, dict) else [])
+    if global_mode:
+        if requested or without or prior_records:
+            raise PackError("packs are project-scoped in this experimental format; use --target PATH")
+        return Plan()
+    plan = Plan(prior={record["name"]: record for record in prior_records})
+    for name in without:
+        if name not in plan.prior:
+            raise PackError(f"no pack {name!r} is installed here")
+    plan.remove = list(dict.fromkeys(without))
+    sources = [resolve_source(value, target) for value in requested]
+    loaded: dict[str, Pack] = {}
+    reserved = dict(reserved_skills=list(reserved_skills), reserved_connectors=list(reserved_connectors))
+    for folder, origin in sources:
+        if origin == "name" and not os.path.lexists(folder):
+            raise PackError(f"no pack copy {PACKS_DIRECTORY}/{folder.name}; give the pack folder as a path")
+        pack = load(folder, origin=origin, audit_module=audit_module, **reserved)
+        if origin == "name" and pack.name != folder.name:
+            raise PackError(f"{PACKS_DIRECTORY}/{folder.name} holds pack {pack.name!r}; the folder must carry its name")
+        if pack.name in loaded:
+            raise PackError(f"pack {pack.name} is given twice")
+        if pack.name in plan.remove:
+            raise PackError(f"pack {pack.name} is both installed and removed in one run")
+        loaded[pack.name] = pack
+    for name in plan.prior:  # recorded packs stay installed, from their copies
+        if name not in loaded and name not in plan.remove:
+            loaded[name] = load(copy_path(target, name), origin="name", audit_module=audit_module, **reserved)
+    lock = read_lock(target)
+    for pack in loaded.values():
+        entry = (lock or {}).get(pack.name)
+        if entry is not None and entry["sha256"] != pack.digest:
+            raise PackError(f"pack {pack.name} differs from {LOCK} (locked version {entry['version']}). Review the "
+                            "change, then run: agentsmith pack lock")
+    inventory = installation.get("managed_files", []) if isinstance(installation, dict) else []
+    inventory = inventory if isinstance(inventory, list) else []
+    for pack in loaded.values():
+        check_target(pack, target, agents, plan, inventory, force=force)
+    for profile in profiles:
+        kind, _, name = profile.partition(":")
+        if kind == "pack" and (name not in loaded or loaded[name].profile is None):
+            raise PackError(f"profile {profile} needs pack {name} with a profile in this install")
+    plan.packs = sorted(loaded.values(), key=lambda pack: pack.name)
+    for pack in plan.packs:
+        if pack.profile is not None:
+            PENDING_PROFILES[pack.name] = pack.profile_text() or ""
+    if lock is not None:
+        for pack in plan.packs:
+            if pack.name not in lock:
+                pass  # reported by apply, where the install output is
+    return plan
+
+
+def destinations(plan: Plan, target: Path, agents: list[str]) -> list[Path]:
+    """Every path a pack install or removal may write, for the containment preflight."""
+    paths: list[Path] = []
+    for pack in plan.packs:
+        copy = copy_path(target, pack.name)
+        paths.append(copy)
+        paths.extend(copy.joinpath(*relative.split("/")) for relative in pack.files)
+        for skill, folder in pack.skills:
+            roots = [".agents/skills"] + ([".claude/skills"] if "claude" in agents else [])
+            for root in roots:
+                base = target.joinpath(*root.split("/"), skill)
+                paths.append(base)
+                paths.extend(base.joinpath(*relative.split("/")) for relative in pack.skill_files(folder))
+    for name in plan.remove:
+        paths.append(copy_path(target, name))
+        record = plan.prior[name]
+        paths.extend(target / root / skill for root in (".agents/skills", ".claude/skills") for skill in record["skills"])
+    paths.extend(target.joinpath(*relative.split("/")) for relative in SHARED_FILES)
+    return paths
+
+
+def profile_text(target: Path | None, name: str) -> str:
+    """The profile of pack NAME: from this run's packs, else from the copy in the project."""
+    if name in PENDING_PROFILES:
+        return PENDING_PROFILES[name]
+    if target is None:
+        raise PackError(f"profile pack:{name} is project-scoped; global installs accept built-in profiles only")
+    folder = copy_path(target, name)
+    if not os.path.lexists(folder):
+        raise PackError(f"no pack {name} is installed in {target}; add --pack PATH to install it")
+    pack = parse_manifest(snapshot(folder), origin="name")
+    if pack.name != name or pack.profile is None:
+        raise PackError(f"pack {name} has no profile")
+    return pack.profile_text() or ""
+
+
+# --- writing ---------------------------------------------------------------------------------------
+
+def _records(host: Host, root: Path) -> dict[str, Any]:
+    records = host.load_state(root).get(STATE_KEY)
+    return dict(records) if isinstance(records, dict) else {}
+
+
+def _write_tree(host: Host, destination: Path, files: dict[str, tuple[bytes, bool]]) -> None:
+    for relative, (data, executable) in sorted(files.items()):
+        host.write_bytes(destination.joinpath(*relative.split("/")), data, 0o755 if executable else 0o644)
+
+
+def _write_shared(host: Host, root: Path, relative: str, text: str, records: dict[str, Any], *,
+                  had_pack_content: bool) -> None:
+    path = root.joinpath(*relative.split("/"))
+    before = path.read_bytes() if path.is_file() else None
+    host.note_created(path, root)
+    new_folder = not os.path.lexists(path.parent)
+    saved = host.backup(path) if before is not None else None
+    host.write_text(path, text)
+    after = sha256(path.read_bytes())
+    prior = records.get(relative)
+    if isinstance(prior, dict) and before is not None and sha256(before) == prior.get("after"):
+        records[relative] = {**prior, "after": after}  # a write over our own keeps the first baseline
+    elif had_pack_content:
+        records.pop(relative, None)  # the old bytes hold pack entries: never restore them
+    else:
+        records[relative] = {"before": sha256(before) if before is not None else None, "after": after,
+                             "backup": saved.name if saved else None}
+        if new_folder:
+            records[relative]["created_folder"] = True
+    host.ok(f"reconciled {path}")
+
+
+def _mcp_text(data: dict[str, Any]) -> str:
+    return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+
+
+def _toml_string(value: str) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def toml_block(pack: Pack) -> str:
+    lines = [f"# BEGIN AGENTSMITH PACK {pack.name}"]
+    for name, entry in sorted(pack.connectors.items()):
+        lines.append(f"[mcp_servers.{name}]")
+        for key in ("command", "type", "url"):
+            if key in entry:
+                lines.append(f"{key} = {_toml_string(entry[key])}")
+        if "args" in entry:
+            lines.append("args = [" + ", ".join(_toml_string(a) for a in entry["args"]) + "]")
+        for table in ("env", "headers"):
+            if entry.get(table):
+                lines.append(f"[mcp_servers.{name}.{table}]")
+                lines.extend(f"{_toml_string(k)} = {_toml_string(v)}" for k, v in entry[table].items())
+    lines.append(f"# END AGENTSMITH PACK {pack.name}")
+    return "\n".join(lines) + "\n"
+
+
+def verify_block(pack: Pack) -> str:
+    lines = [f"# BEGIN AGENTSMITH PACK {pack.name}"]
+    lines += [f"pack-{pack.name}-{label} :: {command}" for label, command in pack.verify]
+    lines.append(f"# END AGENTSMITH PACK {pack.name}")
+    return "\n".join(lines) + "\n"
+
+
+def _append_block(text: str, block: str) -> str:
+    if not text:
+        return block
+    return text + ("" if text.endswith("\n") else "\n") + block
+
+
+def _install_skill(host: Host, target: Path, agents: list[str], pack: Pack, skill: str, folder: str,
+                   inventory: list[Any]) -> list[Path]:
+    files = pack.skill_files(folder)
+    canonical = target / ".agents" / "skills" / skill
+    installed: list[Path] = []
+    recorded = recorded_files(inventory, f".agents/skills/{skill}/")
+    current = current_files(canonical) if os.path.lexists(canonical) else None
+    wanted = {path: sha256(data) for path, (data, _) in files.items()}
+    if current is not None and recorded and current != recorded and current != wanted:
+        host.warn(f"customized pack skill preserved: {canonical}")
+        source = snapshot(canonical)
+    else:
+        if current != wanted:
+            if os.path.lexists(canonical):
+                host.remove_tree(canonical)
+            _write_tree(host, canonical, files)
+        installed.append(canonical)
+        source = files
+    if "claude" in agents:
+        adapter = target / ".claude" / "skills" / skill
+        if current_files(adapter) != {path: sha256(data) for path, (data, _) in source.items()}:
+            if os.path.lexists(adapter):
+                host.remove_tree(adapter)
+            _write_tree(host, adapter, source)
+        installed.append(adapter)
+    return installed
+
+
+def apply(host: Host, plan: Plan, target: Path, agents: list[str], installation: dict[str, Any], *,
+          dry_run: bool) -> tuple[list[dict[str, Any]], list[Path]]:
+    """Remove the packs plan.remove names, then write every pack of the plan. Returns the new
+    installation.packs records and the skill folders to record in managed_files."""
+    if dry_run:
+        for name in plan.remove:
+            host.say(f"DRY RUN — would remove pack {name}")
+        for pack in plan.packs:
+            host.say(f"DRY RUN — would install pack {pack.name} {pack.version} "
+                     f"({len(pack.skills)} skills, {len(pack.connectors)} connectors, {len(pack.verify)} verify phases)")
+        return [plan.prior[name] for name in plan.prior if name not in plan.remove], []
+    inventory = list(installation.get("managed_files", []) if isinstance(installation, dict) else [])
+    if plan.remove:
+        inventory = remove(host, target, agents, [plan.prior[name] for name in plan.remove],
+                           remaining=[plan.prior[name] for name in plan.prior if name not in plan.remove],
+                           inventory=inventory)
+        if isinstance(installation, dict) and installation:
+            stored = host.load_state(target).get("installation")
+            if isinstance(stored, dict):
+                stored["managed_files"] = inventory
+                stored["packs"] = [plan.prior[name] for name in plan.prior if name not in plan.remove]
+                if not stored["packs"]:
+                    stored.pop("packs")
+                host.record_state(target, "installation", stored)
+    lock = read_lock(target)
+    records = _records(host, target)
+    recorded = dict(records)
+    new_records: list[dict[str, Any]] = []
+    skill_directories: list[Path] = []
+    unsupported = [agent for agent in agents if agent not in {"claude", "codex"}]
+    for pack in plan.packs:
+        prior = plan.prior.get(pack.name)
+        copy = copy_path(target, pack.name)
+        copied = bool(prior and prior["copied"])
+        if pack.origin == "path" and (not os.path.lexists(copy) or tree_digest(snapshot(copy)) != pack.digest):
+            if os.path.lexists(copy):
+                host.remove_tree(copy)
+            _write_tree(host, copy, pack.files)
+            copied = True
+            host.ok(f"copied pack {pack.name} {pack.version} to {copy}")
+        for skill, folder in pack.skills:
+            skill_directories += _install_skill(host, target, agents, pack, skill, folder, inventory)
+        mine = set(prior["connectors"]) if prior else set()
+        if (pack.connectors or mine) and "claude" in agents:
+            path = target / ".mcp.json"
+            data = _read_mcp(path)
+            servers = data.get("mcpServers", {})
+            had = bool(mine & set(servers))
+            updated = {key: value for key, value in servers.items() if key not in mine - set(pack.connectors)}
+            updated.update(pack.connectors)
+            if updated != servers or (pack.connectors and "mcpServers" not in data):
+                changed = {**data, "mcpServers": updated} if updated else {k: v for k, v in data.items() if k != "mcpServers"}
+                _write_shared(host, target, ".mcp.json", _mcp_text(changed), records, had_pack_content=had)
+        if (pack.connectors or mine) and "codex" in agents:
+            path = target / ".codex" / "config.toml"
+            old = _read_text(path)
+            rest = strip_blocks(old, [pack.name])
+            rendered = _append_block(rest, toml_block(pack)) if pack.connectors else rest
+            if rendered != old:
+                import tomllib
+                try:
+                    tomllib.loads(rendered)
+                except tomllib.TOMLDecodeError as exc:
+                    raise PackError(f"refusing to write invalid TOML to {path}: {exc}") from exc
+                _write_shared(host, target, ".codex/config.toml", rendered, records, had_pack_content=rest != old)
+        if pack.connectors and unsupported:
+            host.warn(f"pack {pack.name} connectors are written for Claude and Codex only, not for {', '.join(unsupported)}")
+        verify_path = target / ".harness" / "verify.conf"
+        old = _read_text(verify_path)
+        rest = strip_blocks(old, [pack.name])
+        rendered = _append_block(rest, verify_block(pack)) if pack.verify else rest
+        if rendered != old:
+            _write_shared(host, target, ".harness/verify.conf", rendered, records, had_pack_content=rest != old)
+        if lock is not None and pack.name not in lock:
+            host.warn(f"pack {pack.name} is not in {LOCK}; run agentsmith pack lock to pin it")
+        new_records.append(record_for(pack, copied))
+        host.ok(f"pack {pack.name} {pack.version} installed")
+    if records != recorded:
+        host.record_state(target, STATE_KEY, records)
+    return new_records, skill_directories
+
+
+# --- removal ---------------------------------------------------------------------------------------
+
+def _backup_bytes(path: Path, record: Any) -> bytes | None:
+    name = record.get("backup") if isinstance(record, dict) else None
+    if not isinstance(name, str) or Path(name).name != name or not name.startswith(path.name + ".bak."):
+        return None
+    candidate = path.with_name(name)
+    if candidate.is_symlink() or not candidate.is_file():
+        return None
+    return candidate.read_bytes()
+
+
+def restore_action(record: Any, current: bytes | None, backup: bytes | None) -> str:
+    """"restore" the backup's bytes, "delete" a file the packs created, or "edit" out the entries."""
+    if not isinstance(record, dict) or current is None or sha256(current) != record.get("after"):
+        return "edit"
+    if record.get("before") is None:
+        return "delete"
+    if backup is not None and sha256(backup) == record.get("before"):
+        return "restore"
+    return "edit"
+
+
+def _take_out(host: Host, target: Path, relative: str, edited: str | None, records: dict[str, Any], *,
+              last: bool, empty: str) -> None:
+    """Take the leaving packs out of one shared file. edited is the file without them (None: unchanged)."""
+    path = target.joinpath(*relative.split("/"))
+    if not path.is_file() or path.is_symlink():
+        records.pop(relative, None)
+        return
+    current = path.read_bytes()
+    record = records.get(relative)
+    if last:
+        records.pop(relative, None)
+        action = restore_action(record, current, _backup_bytes(path, record))
+        if action == "restore":
+            host.write_bytes(path, _backup_bytes(path, record) or b"", None)
+            host.ok(f"restored {path} to its contents before the packs")
+            return
+        if action == "delete":
+            host.remove_emptied(path, target, empty)
+            folder = path.parent
+            if record.get("created_folder") and folder.is_dir() and not folder.is_symlink() and not any(folder.iterdir()):
+                folder.rmdir()
+            host.ok(f"removed {path}, which the packs created")
+            return
+        if record is not None and edited is not None:
+            host.warn(f"{path} changed after the packs were installed, so only their entries were removed")
+    if edited is None:
+        return
+    host.backup(path)
+    if edited.strip() and edited.strip() != "{}":
+        host.write_text(path, edited)
+    else:
+        host.remove_emptied(path, target, empty)
+    if not last and isinstance(record, dict):
+        if record.get("after") == sha256(current) and path.is_file():
+            records[relative] = {**record, "after": sha256(path.read_bytes())}
+        else:
+            records.pop(relative, None)
+    host.ok(f"removed pack entries from {path}")
+
+
+def _remove_tree_if_unchanged(host: Host, directory: Path, recorded: dict[str, str], what: str) -> bool:
+    if not os.path.lexists(directory):
+        return True
+    current = current_files(directory)
+    if current is None or current != recorded:
+        host.warn(f"modified {what} preserved: {directory}")
+        return False
+    host.remove_tree(directory)
+    return True
+
+
+def remove(host: Host, target: Path, agents: list[str], leaving: list[dict[str, Any]], *,
+           remaining: list[dict[str, Any]], inventory: list[Any]) -> list[Any]:
+    """Take the leaving packs out of the project. Returns the managed_files inventory without them."""
+    records = _records(host, target)
+    recorded = dict(records)
+    names = [record["name"] for record in leaving]
+    prefixes = []
+    for record in leaving:
+        for skill in record["skills"]:
+            for root in (".agents/skills", ".claude/skills"):
+                prefix = f"{root}/{skill}/"
+                prefixes.append(prefix)
+                directory = target.joinpath(*root.split("/"), skill)
+                tracked = recorded_files(inventory, prefix)
+                if tracked:
+                    _remove_tree_if_unchanged(host, directory, tracked, "pack skill")
+        copy = copy_path(target, record["name"])
+        if record["copied"] and os.path.lexists(copy):
+            files = current_files(copy)
+            if files is not None and tree_digest(snapshot(copy)) == record["sha256"]:
+                host.remove_tree(copy)
+            else:
+                host.warn(f"modified pack copy preserved: {copy}")
+    packs_root = copy_path(target, "x").parent
+    if packs_root.is_dir() and not packs_root.is_symlink() and not any(packs_root.iterdir()):
+        packs_root.rmdir()
+    connectors = {name for record in leaving for name in record["connectors"]}
+    still = {name for record in remaining for name in record["connectors"]}
+    mcp = target / ".mcp.json"
+    if mcp.is_file() and not mcp.is_symlink():
+        try:
+            data = _read_mcp(mcp)
+        except PackError as exc:
+            host.warn(f"pack connectors not removed from {mcp}: {exc}")
+            data = None
+        if data is not None:
+            servers = data.get("mcpServers", {})
+            kept = {key: value for key, value in servers.items() if key not in connectors}
+            edited = None
+            if kept != servers:
+                edited = _mcp_text({**data, "mcpServers": kept} if kept else {k: v for k, v in data.items() if k != "mcpServers"})
+            _take_out(host, target, ".mcp.json", edited, records, last=not still, empty="{}\n")
+    for relative in (".codex/config.toml", ".harness/verify.conf"):
+        path = target.joinpath(*relative.split("/"))
+        if not path.is_file() or path.is_symlink():
+            records.pop(relative, None)
+            continue
+        old = path.read_text(encoding="utf-8")
+        edited = strip_blocks(old, names)
+        in_use = bool(_blocks(edited).search(edited))
+        _take_out(host, target, relative, edited if edited != old else None, records, last=not in_use, empty="")
+    if records != recorded:
+        host.record_state(target, STATE_KEY, records or None)
+    for name in names:
+        PENDING_PROFILES.pop(name, None)
+        host.ok(f"pack {name} removed")
+    return [item for item in inventory
+            if not (isinstance(item, dict) and isinstance(item.get("path"), str) and item["path"].startswith(tuple(prefixes)))]
