@@ -121,6 +121,17 @@
                 "additionalProperties": { "type": "integer", "minimum": 1 }
               }
             }
+          },
+          "hook_policy": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["path", "sha256", "allow_roots", "temp_folder_allowed"],
+            "properties": {
+              "path": { "type": "string" },
+              "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              "allow_roots": { "type": "array", "items": { "type": "string" } },
+              "temp_folder_allowed": { "type": "boolean" }
+            }
           }
         }
       }
