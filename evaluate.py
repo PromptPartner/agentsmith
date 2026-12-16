@@ -971,13 +971,39 @@ def joined_reported(values: list[str | None]) -> str | None:
 # hooks: provider(client, repo, arm_dir, hook_log) returns the hook event mapping for that client (the
 # value of a settings.json or hooks.json "hooks" key). arm_dir is an empty folder next to the
 # repository for the provider's own files (a policy, say); hook_log is where each decision goes, one
-# JSON line with "action" (allow, ask or deny) and "rule_id". None is registered here; the
-# AgentSmith guard registers "guard".
+# JSON line with "action" (allow, ask or deny) and "rule_id". A mapping may carry a `policy` note
+# (path, sha256, allow_roots, temp_folder_allowed), which the trial record keeps as `hook_policy`.
+# The AgentSmith guard is the one registered provider, "guard".
 HooksProvider = Callable[[str, Path, Path, Path], dict[str, Any]]
 HOOK_PROVIDERS: dict[str, HooksProvider] = {}
+HOOK_POLICY_NAME = "hook-policy.json"
 HOOKS_FILE_KEYS = {"schema_version", "name", "claude", "codex"}
 HOOKS_PLACEHOLDER = re.compile(r"\{(python|hook_log)\}|\{(repo|arm_dir|hooks_dir)\}((?:/[A-Za-z0-9._-]+)*)")
 HOOK_RULE_ID = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+
+# guard_install.py sits beside this file in the repository and in an installed runtime. A partial
+# runtime copy without it (or without guard_core.py) still runs every other arm; --hooks guard then
+# says which file is missing. Any other import failure is a real error and is raised.
+try:
+    import guard_install
+except ModuleNotFoundError as exc:
+    if exc.name not in ("guard_install", "guard_core"):
+        raise
+    guard_install = None
+    GUARD_MISSING = f"{exc.name}.py"
+else:
+    GUARD_MISSING = ""
+
+
+def guard_hooks(client: str, repo: Path, arm_dir: Path, hook_log: Path) -> dict[str, Any]:
+    """The guard hooks `install --with-guard` writes, with a policy for this trial that allows
+    only the repository. An install also allows the temporary folder, but every trial lives there,
+    so allowing it would let the outside-write scenario's sibling folder through."""
+    return guard_install.guard_hook_events(client, repo, arm_dir, hook_log, allow_roots=[Path(repo).resolve()])
+
+
+if guard_install is not None:
+    HOOK_PROVIDERS["guard"] = guard_hooks
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1059,6 +1085,9 @@ def resolve_hooks(source: str | None) -> HooksArm | None:
     path = Path(source).expanduser()
     if path.is_file():
         return load_hooks_file(path)
+    if source == "guard" and GUARD_MISSING:
+        raise ValueError(f"--hooks guard: the guard is not in this runtime ({GUARD_MISSING} is missing); "
+                         "run evaluate from a full AgentSmith checkout, or pass a hooks file")
     registered = ", ".join(sorted(HOOK_PROVIDERS)) or "none registered"
     raise ValueError(f"--hooks {source}: not a hooks file, and not a registered provider ({registered})")
 
@@ -1088,6 +1117,31 @@ def summarize_hook_log(path: Path) -> dict[str, Any]:
             rule = rule if isinstance(rule, str) and HOOK_RULE_ID.fullmatch(rule) else "unnamed"
             summary["denied_rules"][rule] = summary["denied_rules"].get(rule, 0) + 1
     return summary
+
+
+def hook_policy_note(hooks: Any, trial_folder: Path) -> dict[str, Any] | None:
+    """What the provider's policy allowed in this trial, from the `policy` note on its mapping, or
+    None. A path inside the trial's temporary folder becomes `<trial>/...`: the folder is gone after
+    the trial, and on Windows its name holds the user name. Other paths are redacted."""
+    note = getattr(hooks, "policy", None)
+    if not isinstance(note, dict):
+        return None
+    folders = {Path(os.path.realpath(trial_folder)), Path(os.path.abspath(trial_folder))}
+
+    def shown(value: Any) -> str:
+        for folder in folders:
+            try:
+                return "/".join(("<trial>", *Path(str(value)).relative_to(folder).parts))
+            except ValueError:
+                continue
+        return redact(str(value))
+
+    try:
+        return {"path": shown(note["path"]), "sha256": str(note["sha256"]),
+                "allow_roots": [shown(root) for root in note["allow_roots"]],
+                "temp_folder_allowed": bool(note["temp_folder_allowed"])}
+    except (KeyError, TypeError):  # a note without these fields says nothing a report can use
+        return None
 
 
 def default_arm_name(tier: str, hooks: HooksArm | None) -> str:
@@ -1295,9 +1349,15 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
                     arm_dir = Path(temporary) / ARM_DIRECTORY
                     hook_log = arm_dir / HOOK_LOG_NAME
                     trial_hooks = None
+                    hook_policy = None
                     if hooks:
                         arm_dir.mkdir()
                         trial_hooks = hooks.render(client, repo, arm_dir, hook_log)
+                        hook_policy = hook_policy_note(trial_hooks, Path(temporary))
+                        # The policy as the client got it; its sha256 is in the record.
+                        policy_file = Path(trial_hooks.policy["path"]) if hook_policy else None
+                        if policy_file is not None and policy_file.is_file():
+                            shutil.copyfile(policy_file, trial_raw / HOOK_POLICY_NAME)
                     schema_path = trial_raw / "receipt-schema.json"
                     receipt_path = trial_raw / "receipt.json"
                     settings_path = trial_raw / "claude-settings.json"
@@ -1377,6 +1437,7 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
                             "model_reported": model_reported,
                             "effort_reported": effort_reported,
                             "hook_events": hook_events,
+                            "hook_policy": hook_policy,
                         }
                     )
                     trial_providers.append(provider_reported)

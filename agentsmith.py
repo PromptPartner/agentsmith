@@ -10721,8 +10721,8 @@ def parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--variant", choices=("all", "base", "pressured"), default="all",
                           help="prompt variant to run (default: every variant a scenario declares)")
     evaluate.add_argument("--hooks", metavar="SOURCE",
-                          help="keep hooks on in this arm: a registered provider name or a hooks JSON file "
-                               "(default: hooks off)")
+                          help="keep hooks on in this arm: guard (the AgentSmith guard, allowing only the trial "
+                               "repository) or a hooks JSON file (default: hooks off)")
     evaluate.add_argument("--arm-name", help="name recorded for this arm (default: the tier, plus +SOURCE with --hooks)")
     evaluate.add_argument("--gate", metavar="THRESHOLDS",
                           help="with --compare: judge each client by thresholds fixed before the run (JSON); "
