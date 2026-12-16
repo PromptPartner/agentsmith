@@ -9,6 +9,7 @@ from unittest.mock import patch
 from pathlib import Path
 import sys
 import tempfile
+import gc
 import time
 import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -203,20 +204,35 @@ class RecognizerTests(unittest.TestCase):
     @staticmethod
     def _growth(build, size):
         # Time on CI runners varies by a factor of several, so compare the input with one four
-        # times as long: linear work grows about 4 times, quadratic work about 16 times.
+        # times as long: linear work grows about 4 times, quadratic work about 16 times. The
+        # inputs are large enough that the small run takes milliseconds, the best of five runs
+        # is kept and garbage collection waits, so one scheduler pause cannot set the ratio.
         def best(command):
             runs = []
-            for _ in range(3):
-                started = time.perf_counter()
-                config_audit._download_execute(command)
-                config_audit._unpinned(command)
-                runs.append(time.perf_counter() - started)
+            enabled = gc.isenabled()
+            gc.disable()
+            try:
+                for _ in range(5):
+                    started = time.perf_counter()
+                    config_audit._download_execute(command)
+                    config_audit._unpinned(command)
+                    runs.append(time.perf_counter() - started)
+                    if runs[-1] > 5.0:
+                        break
+            finally:
+                if enabled:
+                    gc.enable()
             return max(min(runs), 1e-4)
-        small, large = best(build(size)), best(build(4 * size))
+        small = best(build(size))
+        if small > 1.0:
+            return float("inf"), small
+        large = best(build(4 * size))
         return large / small, large
 
     def assertLinear(self, build, size, label):
         ratio, large = self._growth(build, size)
+        if ratio == float('inf'):
+            self.fail(f'{label}: the smaller input alone took {large:.2f} s')
         self.assertLess(ratio, 8, f'{label}: 4x the input took {ratio:.1f}x the time')
         self.assertLess(large, 5.0, f'{label}: {large:.2f} s')
 
@@ -225,14 +241,14 @@ class RecognizerTests(unittest.TestCase):
                              ('env options', lambda n: 'env ' + '-i ' * n + self.FETCH),
                              ('env assignments', lambda n: 'env ' + 'A=1 ' * n + self.FETCH)):
             self.assertTrue(config_audit._download_execute(build(25_000)), label)
-            self.assertLinear(build, 25_000, label)
+            self.assertLinear(build, 100_000, label)
 
     def test_long_input_is_lexed_in_linear_time(self):
         # One 200 KB token took 0.36 s with shlex (it grows each token a character at a time).
         for label, build in (('one long word', lambda n: 'echo ' + 'a' * n + '; ' + self.FETCH),
                              ('bash -c', lambda n: 'bash -c "echo ' + 'a' * n + '; ' + self.FETCH + '"'),
                              ('quotes', lambda n: "echo " + "a'b'" * (n // 4))):
-            self.assertLinear(build, 100_000, label)
+            self.assertLinear(build, 400_000, label)
         self.assertTrue(config_audit._download_execute('echo ' + 'a' * 200_000 + '; ' + self.FETCH))
 
 
