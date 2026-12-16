@@ -3,6 +3,13 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-16 — Found while fixing the config audit's lexing cost (entry of 2026-12-11 below), by
+  timing `guard_core.parse_shell`: the guard lexes shell text with `shlex` too, and one long token
+  costs quadratic time there as well: 0.10 s for 100,000 characters and 0.32 s for 200,000 on a Mac.
+  The guard reads payloads up to 1 MiB, so one tool call with a single near-1 MiB word would hold the
+  hook for several seconds before it answers (about 8 s by the same curve). Not yet tried through a
+  client, so what a client does when the hook runs that long is not checked. Fix direction: the linear lexer in `config_audit._split_words`, with
+  the guard's here-document, backtick and redirection handling kept.
 - [x] 2026-12-13 — Found in a review of the guard installer, by reading `guard.py`: guard-integrity
   protected the hook files in a `CODEX_HOME` or `FREEHAND_HOME` with another folder name only when the
   hook's own environment held those variables. A client that started the hook without them left
