@@ -43,6 +43,7 @@ STATS = "scripts/test-eval-stats.py"
 EVALUATE = "scripts/test-evaluate.py"
 SCENARIO_FOLDERS = "scripts/test-eval-scenarios.py"
 CHECKS = "scripts/test-checks.py"
+PACKS = "scripts/test-packs.py"
 
 
 @dataclass(frozen=True)
@@ -434,6 +435,17 @@ MUTANTS: tuple[Mutant, ...] = (
            ((CHECKS, ("TracedRecordTests.test_fan_out_fails_unless_allowed",)),)),
     Mutant("data-ragged-row", "checks.py", "                if len(row) != width:", "                if False:",
            ((CHECKS, ("FormatTests.test_structural_defects_are_findings",)),)),
+    # Packs (packs.py): path containment, the audit gate, byte-exact removal.
+    Mutant("pack-relative-dotdot", "packs.py", '    if any(part in {"", ".", ".."} for part in parts):',
+           "    if False:",
+           ((PACKS, ("RefusalTests.test_paths_that_could_leave_the_pack_are_refused",
+                     "ModuleTests.test_check_relative_refuses_every_escape")),)),
+    Mutant("pack-audit-gate", "packs.py", '    if report["verdict"] == "pass" and not gating:', "    if True:",
+           ((PACKS, ("RefusalTests.test_a_gating_audit_finding_stops_the_install",)),)),
+    Mutant("pack-restore-bytes", "packs.py",
+           '    if backup is not None and sha256(backup) == record.get("before"):\n        return "restore"',
+           '    if False:\n        return "restore"',
+           ((PACKS, ("InstallTests.test_without_pack_and_uninstall_restore_shared_files_byte_for_byte",)),)),
     # Control: a docstring edit changes no behaviour, so it must survive.
     Mutant("control-docstring", "risk_map.py",
            '"""Return the higher tier: a reviewer can raise a recorded tier, never lower it."""',

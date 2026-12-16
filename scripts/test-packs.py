@@ -392,6 +392,20 @@ class LockTests(PackTestCase):
 
 
 class ModuleTests(unittest.TestCase):
+    def test_update_arguments_rebuild_each_recorded_pack_from_its_copy(self) -> None:
+        import agentsmith
+        record = {"name": "data-checks", "version": "0.1.0", "sha256": "sha256:" + "0" * 64, "copied": True,
+                  "skills": ["reconcile"], "connectors": [], "profile": False, "verify": []}
+        installation = {"agents": ["claude"], "profiles": ["software-dev"], "include_core": True,
+                        "assemble_only": False, "safety": {}, "operator": {"name": "n", "role": "r", "bio": "b"},
+                        "tracker": {"name": "t", "writes": "ask"}, "capabilities": {}, "packs": [record]}
+        arguments = agentsmith.install_arguments_from_manifest({"installation": installation, "scope": "project"},
+                                                               Path("shadow"))
+        self.assertEqual(arguments[arguments.index("--pack") + 1], "data-checks")
+        self.assertTrue(agentsmith.allowed_update_path("target", ".agentsmith/packs/data-checks/x.md", installation))
+        self.assertFalse(agentsmith.allowed_update_path("target", ".agentsmith/packs/other/x.md", installation))
+        self.assertFalse(agentsmith.allowed_update_path("target", ".agentsmith/packs/data-checks/../../x", installation))
+
     def test_check_relative_refuses_every_escape(self) -> None:
         for bad in ("", "/a", "a/../b", "..", "a//b", "C:x", "a\\b", "\\\\server\\share", "a/./b", "a\x00b"):
             with self.subTest(bad=bad):

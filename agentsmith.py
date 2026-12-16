@@ -2956,6 +2956,18 @@ def installation_fingerprints(
             add_owned_skills("target", target / ".agents" / "skills", classification)
             if skill_agent == "claude":
                 add_owned_skills("target", target / ".claude" / "skills", classification)
+        # A pack's copy is the staged install's input; its skills and shared files are its outputs.
+        for record in installation.get("packs", []):
+            add("target", f".agentsmith/packs/{record['name']}")
+            for skill in record["skills"]:
+                add("target", f".agents/skills/{skill}")
+                if "claude" in installation["agents"]:
+                    add("target", f".claude/skills/{skill}")
+            if record["connectors"]:
+                add("target", ".mcp.json")
+                add("target", ".codex/config.toml")
+        if installation.get("packs"):
+            add("target", ".agentsmith/packs.lock.json")
     else:
         for agent_id in global_instruction_destinations(installation["agents"]):
             add(*GLOBAL_INSTRUCTION_TARGETS[agent_id])
@@ -3358,6 +3370,8 @@ def prepare_owned_skills(plan: dict[str, Any], shadow_roots: dict[str, Path]) ->
             if shadow_skill.exists():
                 shutil.rmtree(shadow_skill)
         elif current == recorded:
+            # Unchanged: the staged install writes it again, a bundled skill from the release and a
+            # pack skill from its copy (install_arguments_from_manifest passes --pack NAME).
             if shadow_skill.exists():
                 shutil.rmtree(shadow_skill)
         else:
@@ -3474,6 +3488,10 @@ def install_arguments_from_manifest(plan: dict[str, Any], shadow_target: Path) -
         arguments.append("--without-memory-startup")
     if capabilities.get("hooks"):
         arguments.append("--with-hooks")
+    # The staged install rebuilds each pack from its copy in the shadow target, which brings back
+    # the unchanged pack skills that prepare_owned_skills took out of the shadow.
+    for record in installation.get("packs", []):
+        arguments += ["--pack", record["name"]]
     # No --with-guard: the staged install would pin a policy written with shadow paths, whose hash no
     # longer matches once the paths are translated back. The guard's policy and hooks carry over as
     # they are; a selected guard only gets the release's guard.py and guard_core.py.
@@ -3623,6 +3641,10 @@ def allowed_update_path(root_name: str, relative: str, installation: dict[str, A
                 exact.add(".codex/hooks.json")
         if installation:
             exact |= project_profile_paths(installation)
+            if installation.get("packs"):
+                exact.add(".agentsmith/packs.lock.json")
+                if any(relative.startswith(f".agentsmith/packs/{record['name']}/") for record in installation["packs"]):
+                    return True
         elif re.fullmatch(r"\.agentsmith/profiles/[a-z0-9][a-z0-9_-]{0,63}\.md", relative):
             return True
         prefixes = (".harness/templates/", ".agents/skills/", ".claude/skills/")
@@ -3826,7 +3848,7 @@ def validate_post_update_health(plan: dict[str, Any]) -> None:
     installed = validate_installation_manifest(load_update_state(state_root))
     for field in (
         "scope", "agents", "profiles", "include_core", "assemble_only", "safety", "operator", "tracker",
-        "capabilities",
+        "capabilities", "packs",
     ):
         if installed.get(field) != installation.get(field):
             raise CliError(f"Post-update health check failed: installation manifest changed {field}")
