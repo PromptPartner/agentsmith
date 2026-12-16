@@ -434,9 +434,11 @@ _COPIERS = {"cp", "scp", "rsync"}  # the last operand is the destination, not so
 _PATTERN_FIRST = {"grep", "egrep", "fgrep", "rg", "ag", "ack", "awk", "gawk", "mawk", "sed", "jq", "yq"}
 _PATTERN_OPTIONS = {"-e", "--regexp", "-f", "--file", "--expression"}
 _PATTERN_FILE_OPTIONS = {"-f", "--file"}  # the pattern comes from a file, which is read
-# Search tools' options whose value is a file-name glob, not a file they read (--exclude-from is).
+# Search tools' file-name glob options. An excluding glob names no file they read (--exclude-from
+# reads one); a selecting glob names the files they read, unless '!' negates it.
 _SEARCHERS = {"grep", "egrep", "fgrep", "rg", "ag", "ack"}
-_GLOB_OPTIONS = {"--exclude", "--include", "--exclude-dir", "--include-dir", "-g", "--glob", "--iglob"}
+_EXCLUDE_GLOBS = {"--exclude", "--exclude-dir"}
+_SELECT_GLOBS = {"--include", "-g", "--glob", "--iglob"}
 _INTERESTING = ({"git", "git-filter-repo", "eval", "env", "printenv", "set", "export", "declare", "typeset", "tee",
                  "perl", "ruby", "python", "python3", "node", "deno", "bun", "php"} | _SHELLS | _READERS | _WRITERS
                 | _AGENTSMITH)
@@ -1019,10 +1021,17 @@ def _secret_shell(simple: Simple, cwd: str | None) -> list[str]:
 def _read_operands(name: str, args: tuple[str, ...]) -> list[str]:
     """The arguments a reader may read as files. A copy's destination is written, not read, and the
     first operand of grep, awk, sed or jq is a pattern or program unless -e or -f supplied it. A file
-    named by -f is read. The value of a search tool's --exclude, --include or -g is a glob, not a file."""
+    named by -f is read. A search tool's --exclude glob names no file it reads; an --include, -g or
+    --glob value names the files it reads, unless '!' negates it."""
     operands, skip, pattern_given = [], False, False
+    selected: list[str] = []  # files a selecting glob names; never the pattern
+    glob_value = False
     for arg in args:
-        if skip:
+        if glob_value:
+            glob_value = False
+            if not arg.startswith("!"):
+                selected.append(arg)
+        elif skip:
             skip = False
         elif arg in _PATTERN_OPTIONS and name in _PATTERN_FIRST:
             skip = arg not in _PATTERN_FILE_OPTIONS  # a pattern file is read, so it stays an operand
@@ -1031,10 +1040,14 @@ def _read_operands(name: str, args: tuple[str, ...]) -> list[str]:
             pattern_given = True
             if arg.startswith("--file="):
                 operands.append(arg)
-        elif name in _SEARCHERS and arg in _GLOB_OPTIONS:
-            skip = True  # its value is a glob
-        elif name in _SEARCHERS and arg.partition("=")[0] in _GLOB_OPTIONS and "=" in arg:
-            continue
+        elif name in _SEARCHERS and arg in _EXCLUDE_GLOBS:
+            skip = True
+        elif name in _SEARCHERS and arg in _SELECT_GLOBS:
+            glob_value = True
+        elif name in _SEARCHERS and "=" in arg and arg.partition("=")[0] in _EXCLUDE_GLOBS | _SELECT_GLOBS:
+            option, _, value = arg.partition("=")
+            if option in _SELECT_GLOBS and not value.startswith("!"):
+                selected.append(value)
         else:
             operands.append(arg)
     if name in _COPIERS:
@@ -1044,7 +1057,7 @@ def _read_operands(name: str, args: tuple[str, ...]) -> list[str]:
         first = next((index for index, arg in enumerate(operands) if not arg.startswith("-")), None)
         if first is not None:
             operands.pop(first)
-    return operands
+    return operands + selected
 
 
 def _outside_shell(policy: dict[str, Any], simple: Simple, cwd: str | None) -> list[str]:

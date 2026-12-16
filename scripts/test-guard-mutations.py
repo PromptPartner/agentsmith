@@ -476,6 +476,9 @@ MUTANTS: tuple[Mutant, ...] = (
            "            skip = arg not in _PATTERN_FILE_OPTIONS  # a pattern file is read, so it stays an operand\n",
            "            skip = True\n",
            ((GUARD, ("SearchGlobTests.test_files_a_search_tool_reads_still_deny",)),)),
+    Mutant("guard-selecting-glob-unread", "guard_core.py", "    return operands + selected\n",
+           "    return operands\n",
+           ((GUARD, ("SearchGlobTests.test_files_a_search_tool_reads_still_deny",)),)),
     # Control: a docstring edit changes no behaviour, so it must survive.
     Mutant("control-docstring", "risk_map.py",
            '"""Return the higher tier: a reviewer can raise a recorded tier, never lower it."""',

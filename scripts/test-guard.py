@@ -493,18 +493,20 @@ class StdinProgramTests(GuardFixture):
 
 
 class SearchGlobTests(GuardFixture):
-    """A file-name glob given to a search tool names no file it reads; a file it reads still counts."""
+    """A glob that excludes files names no file a search tool reads. A glob that selects files (--include,
+    a -g or --glob without '!') names the files it reads, so a secret name there still counts."""
 
     def test_glob_options_are_not_file_reads(self):
         for command in ("grep -rn sk-test --exclude=.env .", "grep -rn sk-test --exclude .env .",
-                        "grep -rn KEY --include=.env.example .", "rg sk-test -g '!.env'", "rg sk-test --glob=.env",
-                        "grep -rn sk-test --exclude-dir=.git ."):
+                        "grep -rn KEY --include=.env.example .", "rg sk-test -g '!.env'", "rg sk-test --glob='!.env'",
+                        "rg sk-test --iglob '!*.env' .", "grep -rn sk-test --exclude-dir=.git ."):
             with self.subTest(command=command):
                 self.assertEqual(self.decide(command).action, "allow")
 
     def test_files_a_search_tool_reads_still_deny(self):
         for command in ("grep KEY .env", "grep -rn KEY --exclude=x .env", "grep --exclude-from=.env KEY x",
-                        "grep -f .env x", "rg KEY -g x .env"):
+                        "grep -f .env x", "rg KEY -g x .env", "grep -r KEY --include=.env .",
+                        "grep -r KEY --include .env .", "rg KEY -g .env .", "rg --glob=.env KEY", "rg -g .env KEY"):
             with self.subTest(command=command):
                 self.assertEqual(self.decide(command).rule_id, "secret-exposure")
 
