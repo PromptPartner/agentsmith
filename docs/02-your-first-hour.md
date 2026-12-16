@@ -18,7 +18,7 @@ CLAUDE.md                        imports AGENTS.md when Claude is selected
 .harness/templates/              plan, handoff, research, progress-log, quality-gate templates
 .claude/settings.json             Claude's safety mode for this project (when Claude is selected)
 .codex/config.toml                 Codex project MCP (only with --with-mcp)
-.agents/skills                  canonical pack (only with --with-skills)
+.agents/skills                  canonical skills (only with --with-skills)
 .claude/skills                  required Claude adapter (when selected)
 .planning/progress-log.md        a running log the agent appends to
 docs/feedback/README.md          the post-incident convention (see below)

@@ -33,7 +33,7 @@ helpers and managed hooks native on macOS, Linux, and Windows without Git Bash o
 
 ## Optional capability flags
 
-- `--with-skills` installs the canonical pack into `.agents/skills`; Claude also receives its
+- `--with-skills` installs the bundled skills into `.agents/skills`; Claude also receives its
   required `.claude/skills` adapter.
 - `--with-mcp <name[,name]>` manages supported Claude/Codex MCP surfaces while preserving foreign
   servers and manually owned name conflicts.

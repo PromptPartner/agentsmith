@@ -2292,9 +2292,10 @@ def install_native_config(target: Path, agents: list[str], args: argparse.Namesp
             reconcile_codex_toml(target / ".codex" / "config.toml", None, selected_mcp, dry_run=args.dry_run, state_root=target)
 
 
-def install_claude_plugin_packs(agents: list[str], requested: str | None, *, dry_run: bool) -> None:
-    packs = csv([requested] if requested else [])
-    if not packs:
+def install_claude_plugin_bundles(agents: list[str], requested: str | None, *, dry_run: bool) -> None:
+    """--with-plugins: Claude marketplace plugin bundles. Not AgentSmith packs (install --pack)."""
+    bundles = csv([requested] if requested else [])
+    if not bundles:
         return
     if "claude" not in agents:
         warn("--with-plugins is Claude-only and was ignored because Claude is not selected")
@@ -2313,17 +2314,17 @@ def install_claude_plugin_packs(agents: list[str], requested: str | None, *, dry
             ["claude-security@claude-plugins-official", "cybersecurity-skills@cybersecurity-skills"],
         ),
     }
-    unknown = sorted(set(packs) - set(known))
+    unknown = sorted(set(bundles) - set(known))
     if unknown:
-        raise CliError(f"Unknown Claude plugin pack(s): {', '.join(unknown)}")
+        raise CliError(f"Unknown Claude plugin bundle(s): {', '.join(unknown)}")
     if dry_run:
-        say(f"DRY RUN — would install Claude plugin pack(s): {', '.join(packs)}")
+        say(f"DRY RUN — would install Claude plugin bundle(s): {', '.join(bundles)}")
         return
     if not shutil.which("claude"):
-        warn("Claude CLI is not on PATH; plugin packs were not installed")
+        warn("Claude CLI is not on PATH; plugin bundles were not installed")
         return
-    for pack in packs:
-        marketplaces, plugins = known[pack]
+    for bundle in bundles:
+        marketplaces, plugins = known[bundle]
         for _, repository in marketplaces:
             result = subprocess.run(["claude", "plugin", "marketplace", "add", repository])
             if result.returncode:
@@ -5383,7 +5384,7 @@ def cmd_install(args: argparse.Namespace) -> int:
             scaffold_project(target, profiles, agents, args)
             scaffold_design_system(target, args.design_system, dry_run=args.dry_run)
         install_native_config(target, agents, args)
-        install_claude_plugin_packs(agents, args.with_plugins, dry_run=args.dry_run)
+        install_claude_plugin_bundles(agents, args.with_plugins, dry_run=args.dry_run)
         installed_skill_directories: list[Path] = []
         if args.with_skills:
             skill_root = home_dir() if args.global_mode else target

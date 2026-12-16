@@ -48,7 +48,7 @@ staged update reads the candidate release's registry, so registry data never dec
 trusted updater writes. A declared global path that no installer writes, such as Gemini CLI's,
 is reported by doctor but not managed.
 
-The canonical Agent Skills pack lives in `.agents/skills`. A runtime-specific copy is allowed
+The canonical Agent Skills folder is `.agents/skills`. A runtime-specific copy is allowed
 only when the client genuinely requires it; Claude's `.claude/skills` adapter is the known native
 case. Registry `skill_directories` list only paths the client discovers;
 `managed_skill_directories` separately lists every canonical or derived surface AgentSmith owns.

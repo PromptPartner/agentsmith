@@ -157,7 +157,7 @@
       "certification": "pending",
       "instructions": { "discovery": "configured", "global_paths": ["~/.gemini/AGENTS.md"], "project_paths": ["AGENTS.md"], "adapter_config_paths": ["~/.gemini/settings.json", ".gemini/settings.json"], "nesting": "configured" },
       "skills_tools": {
-        "agent_skills": { "client_support": "supported", "agentsmith_management": "planned", "notes": "Uses the canonical .agents/skills pack when the adapter is implemented." },
+        "agent_skills": { "client_support": "supported", "agentsmith_management": "planned", "notes": "Uses the canonical .agents/skills folder when the adapter is implemented." },
         "skill_directories": ["~/.agents/skills", ".agents/skills"],
         "mcp": { "client_support": "supported", "agentsmith_management": "planned", "notes": "Managed keys must preserve foreign configuration." }
       },
@@ -325,7 +325,7 @@
       "certification": "pending",
       "instructions": { "discovery": "direct", "global_paths": ["~/.config/opencode/AGENTS.md"], "project_paths": ["AGENTS.md"], "adapter_config_paths": ["~/.config/opencode/opencode.json", "opencode.json"], "nesting": "unverified" },
       "skills_tools": {
-        "agent_skills": { "client_support": "supported", "agentsmith_management": "planned", "notes": "Uses the canonical .agents/skills pack. OpenCode also loads Claude's .claude/skills folders, so with Claude selected it finds each AgentSmith skill twice and keeps one copy at random; set OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1 for OpenCode." },
+        "agent_skills": { "client_support": "supported", "agentsmith_management": "planned", "notes": "Uses the canonical .agents/skills folder. OpenCode also loads Claude's .claude/skills folders, so with Claude selected it finds each AgentSmith skill twice and keeps one copy at random; set OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1 for OpenCode." },
         "skill_directories": ["~/.config/opencode/skills", "~/.claude/skills", "~/.agents/skills", ".opencode/skills", ".claude/skills", ".agents/skills"],
         "mcp": { "client_support": "supported", "agentsmith_management": "planned", "notes": "Managed keys must preserve foreign configuration." }
       },
