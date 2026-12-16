@@ -537,6 +537,7 @@ def _cut_heredocs(text: str, escapes: bool = True, hash_comments: bool = True) -
     bodies: list[str] = []
     pending: list[tuple[str, bool]] = []
     stack = ["u"]  # u: unquoted, s: single quotes, d: double quotes, a: arithmetic
+    escaped_at = -1  # len(out) right after an escaped character was appended
     i, size = 0, len(text)
     while i < size:
         char, top = text[i], stack[-1]
@@ -555,7 +556,8 @@ def _cut_heredocs(text: str, escapes: bool = True, hash_comments: bool = True) -
                 bodies.append("\n".join(body))
             pending = []
             continue
-        last = out[-1][-1:] if out else ""
+        # An escaped character (`a\ #`) is part of the word, so the '#' after it starts no comment.
+        last = "" if not out else ("x" if len(out) == escaped_at else out[-1][-1:])
         if top == "u" and (hash_comments and char == "#" and last in ("", *_WORD_START)
                            or not escapes and last.strip() in ("", ";", "&", "|", "(")
                            and _cmd_comment_at(text, i, out)):
@@ -578,6 +580,7 @@ def _cut_heredocs(text: str, escapes: bool = True, hash_comments: bool = True) -
                 continue
         elif char == "\\" and escapes:
             out.append(text[i:i + 2])
+            escaped_at = len(out)
             i += 2
             continue
         elif top == "d" and char == '"':

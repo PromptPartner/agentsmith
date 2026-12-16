@@ -459,6 +459,10 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("guard-powershell-block-comment-unparsed", "guard_core.py",
            '        if top == "u" and not escapes and text.startswith("<#", i):\n', "        if False:\n",
            ((GUARD, ("ShellCommentTests.test_powershell_and_cmd_comments_do_not_hide_a_command",)),)),
+    Mutant("guard-shell-comment-after-escape", "guard_core.py",
+           '        last = "" if not out else ("x" if len(out) == escaped_at else out[-1][-1:])\n',
+           '        last = out[-1][-1:] if out else ""\n',
+           ((GUARD, ("ShellCommentTests.test_a_hash_after_an_escaped_blank_or_operator_is_part_of_the_word",)),)),
     # Program text on stdin (guard_core.py): only the interpreter's own pipeline counts.
     Mutant("guard-stdin-program-whole-text", "guard_core.py",
            "        members = [group for group in groups if group.pipeline == pipeline]\n",

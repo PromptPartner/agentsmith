@@ -441,6 +441,16 @@ class ShellCommentTests(GuardFixture):
                 self.assertEqual(self.decide(command, adapter).rule_id, "destructive-git")
                 self.assert_denied(self.run_guard(adapter, self.payload_for(adapter, command)), adapter)
 
+    def test_a_hash_after_an_escaped_blank_or_operator_is_part_of_the_word(self):
+        """bash reads `a\\ #` as the word "a #": no comment starts, and the next command runs."""
+        for command, rule in (("echo a\\ #; git reset --hard", "destructive-git"),
+                              ("echo a\\;#; git reset --hard", "destructive-git"),
+                              ("echo a\\>#; git reset --hard", "destructive-git"),
+                              ("echo a\\ #; cat .env", "secret-exposure")):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command).rule_id, rule)
+                self.assert_denied(self.run_guard("claude", self.payload_for("claude", command)))
+
     def test_comments_parse_and_a_hash_inside_a_word_stays(self):
         self.assertEqual([simple.argv for simple in guard_core.parse_shell("echo done # don't remove")],
                          [("echo", "done")])

@@ -23,6 +23,8 @@ been authorized, so the entries are kept here.
   that starts a word begins a comment to the end of the line, as in bash, and a `#` inside a word
   (`a#b`, a URL fragment) stays a plain character. The PowerShell and cmd reading also removes
   `<# #>` blocks and `REM` and `::` lines, and the script of `cmd /c` keeps `#` as a plain character.
+  A review of that fix found that a `#` after an escaped blank or operator (`echo a\ #; git reset
+  --hard`) was read as a comment, which bash does not do; fixed before release as well.
   The guard was not yet in a release.
 - [x] 2026-12-16 — Found by research into where hooks run, and reproduced: Claude Code and Codex run
   command hooks outside their OS sandbox with the person's full rights, and every guard hook ran
