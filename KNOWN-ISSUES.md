@@ -3,6 +3,12 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-16 — Found in a review of the guard runtime move: the guard's event log stays in
+  `<project>/.agentsmith/logs/`, and the log file was opened with `O_NOFOLLOW`, which checks only the
+  last name. An agent that turned `logs/` or `.agentsmith/` into a symbolic link could make the
+  unsandboxed hook create `guard-events.jsonl` wherever the link pointed. Fixed: the guard writes no
+  log line when either folder is a link; the decision is unchanged. A link higher up the path is
+  still followed. The guard was not yet in a release.
 - [x] 2026-12-16 — Found by tracing the false blocks of a measured guard evaluation run:
   `grep -rn sk-test --exclude=.env .` was denied as secret-exposure, because the value after `=` was
   read as a file name. Fixed: for grep, rg, ag and ack, the values of `--exclude` and

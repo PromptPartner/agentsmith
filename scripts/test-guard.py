@@ -322,6 +322,30 @@ class FailClosedTests(GuardFixture):
         denied = self.run_guard("claude", self.claude_payload("git reset --hard"), sha)
         self.assert_denied(denied)
 
+    def test_the_log_is_not_written_through_a_linked_folder(self):
+        """The hook runs unsandboxed; a logs folder an agent turned into a link must not let it create
+        files wherever the link points. The decision stays the same."""
+        if not self.symlinks:
+            self.skipTest("this system cannot create symbolic links")
+        sha = self.write_policy()
+        for depth in ("logs", ".agentsmith"):
+            with self.subTest(linked=depth):
+                target = self.outside / f"via-{depth}"
+                target.mkdir()
+                folder = self.root / f"case-{depth}"
+                if depth == "logs":
+                    (folder / ".agentsmith").mkdir(parents=True)
+                    (folder / ".agentsmith" / "logs").symlink_to(target, target_is_directory=True)
+                else:
+                    folder.mkdir()
+                    (target / "logs").mkdir()
+                    (folder / ".agentsmith").symlink_to(target, target_is_directory=True)
+                log = folder / ".agentsmith" / "logs" / "guard-events.jsonl"
+                args = ["claude", "--policy", str(self.policy_path), "--policy-sha256", sha, "--log", str(log)]
+                denied = self.run_guard("claude", self.claude_payload("git reset --hard"), sha, args=args)
+                self.assert_denied(denied)
+                self.assertEqual(list(target.rglob("*.jsonl")), [], "the log was written through a link")
+
 
 class EventLogTests(GuardFixture):
     def test_each_decision_logs_one_line_without_command_text_or_paths(self):

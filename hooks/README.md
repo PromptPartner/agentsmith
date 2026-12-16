@@ -204,7 +204,9 @@ the temporary folder or the project; if there is none, the install stops and say
 The hook command carries the policy's SHA-256. If the policy changes after install, the guard blocks
 every call until you pin the new policy with `agentsmith install --with-guard` from a terminal. The
 guard also blocks when it cannot read its policy, its input or itself. Every decision adds one line to
-`.agentsmith/logs/guard-events.jsonl` with the rule and the action, never the command text.
+`.agentsmith/logs/guard-events.jsonl` with the rule and the action, never the command text. When
+`logs/` or `.agentsmith/` is a symbolic link, the guard writes no log line, because the hook runs
+outside the sandbox and the link could point anywhere.
 
 Know these limits before you rely on it:
 

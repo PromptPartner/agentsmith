@@ -467,6 +467,10 @@ MUTANTS: tuple[Mutant, ...] = (
            '        last = "" if not out else ("x" if len(out) == escaped_at else out[-1][-1:])\n',
            '        last = out[-1][-1:] if out else ""\n',
            ((GUARD, ("ShellCommentTests.test_a_hash_after_an_escaped_blank_or_operator_is_part_of_the_word",)),)),
+    Mutant("guard-log-through-linked-folder", "guard.py",
+           "        if any(os.path.islink(part) for part in (folder, os.path.dirname(folder))):\n",
+           "        if False:\n",
+           ((GUARD, ("FailClosedTests.test_the_log_is_not_written_through_a_linked_folder",)),)),
     # Program text on stdin (guard_core.py): only the interpreter's own pipeline counts.
     Mutant("guard-stdin-program-whole-text", "guard_core.py",
            "        members = [group for group in groups if group.pipeline == pipeline]\n",
