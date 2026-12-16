@@ -1096,14 +1096,14 @@
     "hook_event_name": "PreToolUse",
     "tool_name": "Bash",
     "tool_input": {
-     "command": "# note; git reset --hard",
+     "command": "# note; git reset --hard\ngit reset --hard # it's",
      "description": "x"
     },
     "tool_use_id": "toolu_1"
    },
    "action": "deny",
    "rule_id": "destructive-git",
-   "note": "comments are not parsed: a ; inside one splits commands, so the tripwire errs toward deny"
+   "note": "a comment runs to the end of the line, as in bash: the ; inside it splits nothing, and the quote in the second comment cannot hide the command before it"
   },
   {
    "id": "run-agentsmith-allowed",

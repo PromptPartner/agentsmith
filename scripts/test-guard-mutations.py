@@ -451,6 +451,14 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("guard-runtime-project-python-kept", "guard_install.py", "        if not _named_inside(candidate, roots):\n",
            "        if True:\n",
            ((GUARD_INSTALL, ("RuntimePureTests.test_an_interpreter_inside_the_project_is_replaced_or_refused",)),)),
+    # Shell comments (guard_core.py): a quote inside a comment must not hide the next line.
+    Mutant("guard-shell-comments-unparsed", "guard_core.py",
+           '        if top == "u" and (hash_comments and char == "#" and last in ("", *_WORD_START)\n',
+           '        if top == "u" and (False and char == "#" and last in ("", *_WORD_START)\n',
+           ((GUARD, ("ShellCommentTests.test_a_quote_in_a_comment_does_not_hide_the_next_line",)),)),
+    Mutant("guard-powershell-block-comment-unparsed", "guard_core.py",
+           '        if top == "u" and not escapes and text.startswith("<#", i):\n', "        if False:\n",
+           ((GUARD, ("ShellCommentTests.test_powershell_and_cmd_comments_do_not_hide_a_command",)),)),
     # Control: a docstring edit changes no behaviour, so it must survive.
     Mutant("control-docstring", "risk_map.py",
            '"""Return the higher tier: a reviewer can raise a recorded tier, never lower it."""',

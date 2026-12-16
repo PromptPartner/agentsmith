@@ -51,8 +51,9 @@ scripts written to disk and then run, git aliases and remote shells all hide a c
 Inline interpreter code (python -c, node -e, perl -e, or a script fed on standard input) is only
 searched for a protected path written out literally; a name built from pieces passes. Text with a
 backslash is read twice, once as POSIX shell and once with the backslash as a folder separator
-(PowerShell, cmd), and the stricter reading wins. This is a tripwire that stops the common, accidental destructive
-call and tells the person why; the boundary is the sandbox the runtime provides. Text that cannot be
+(PowerShell, cmd), and the stricter reading wins; so is text with a PowerShell <# #> comment or a cmd
+REM or :: line. A '#' that starts a word begins a comment to the end of the line, as in bash. This is
+a tripwire that stops the common, accidental destructive call and tells the person why; the boundary is the sandbox the runtime provides. Text that cannot be
 parsed is denied when it contains a trigger word of an enabled rule, and allowed otherwise.
 """
 from __future__ import annotations
@@ -460,14 +461,15 @@ def _exe(word: str) -> str:
     return name
 
 
-def parse_shell(command: str, depth: int = 0, escapes: bool = True) -> list[Simple]:
+def parse_shell(command: str, depth: int = 0, escapes: bool = True, hash_comments: bool = True) -> list[Simple]:
     """Split shell text into simple commands, following sh -c, eval, wrappers, command substitution
     and here-documents that feed a shell. A bounded static recognizer, not a shell. With escapes
-    off, a backslash is a plain character, as in a PowerShell or cmd path."""
+    off, a backslash is a plain character, as in a PowerShell or cmd path. hash_comments is off for
+    the script of cmd /c, where '#' starts no comment."""
     if depth > MAX_NESTING:
         raise ShellParseError("shell nesting exceeds the inspection limit")
     text = command.replace("\\\r\n", "").replace("\\\n", "")
-    text, bodies = _cut_heredocs(text)
+    text, bodies = _cut_heredocs(text, escapes, hash_comments)
     commands: list[Simple] = []
     # Backticks run their text even inside double quotes. Quote context is not tracked here, so a
     # backtick inside single quotes is parsed too: the tripwire errs toward a deny.
@@ -479,7 +481,7 @@ def parse_shell(command: str, depth: int = 0, escapes: bool = True) -> list[Simp
         lexer.escape = ""
     lexer.whitespace = " \t\r"  # a newline separates commands, so it is punctuation here
     lexer.whitespace_split = True
-    lexer.commenters = ""  # shlex would end a comment at any '#'; bash only at a word start
+    lexer.commenters = ""  # _cut_heredocs removed the comments: shlex would end one at any '#'
     try:
         tokens = list(lexer)
     except ValueError as exc:
@@ -503,9 +505,17 @@ def parse_shell(command: str, depth: int = 0, escapes: bool = True) -> list[Simp
     return commands
 
 
-def _cut_heredocs(text: str) -> tuple[str, list[str]]:
-    """Remove here-document bodies (returned separately). Quote-aware, so `echo "a <<b"` is no heredoc."""
-    if "<<" not in text:
+_WORD_START = " \t\r\n;&|()<>"
+_CMD_COMMENT = re.compile(r"(?i)(?:rem|::)(?=\s|$)")
+
+
+def _cut_heredocs(text: str, escapes: bool = True, hash_comments: bool = True) -> tuple[str, list[str]]:
+    """Remove comments and here-document bodies (the bodies are returned separately). Quote-aware, so
+    `echo "a <<b # c"` has neither. A '#' that starts a word begins a comment to the end of the line,
+    as in bash; inside a word (a#b) it is a plain character. With escapes off (the PowerShell and cmd
+    reading) a backslash is a plain character, <# ... #> is a comment, and so is a line that starts a
+    command with REM or ::."""
+    if escapes and "<<" not in text and "#" not in text:
         return text, []
     out: list[str] = []
     bodies: list[str] = []
@@ -529,6 +539,18 @@ def _cut_heredocs(text: str) -> tuple[str, list[str]]:
                 bodies.append("\n".join(body))
             pending = []
             continue
+        last = out[-1][-1:] if out else ""
+        if top == "u" and (hash_comments and char == "#" and last in ("", *_WORD_START)
+                           or not escapes and last.strip() in ("", ";", "&", "|", "(")
+                           and _cmd_comment_at(text, i, out)):
+            end = text.find("\n", i)
+            i = size if end < 0 else end  # the newline itself still ends the command
+            continue
+        if top == "u" and not escapes and text.startswith("<#", i):
+            end = text.find("#>", i + 2)
+            out.append(" ")
+            i = size if end < 0 else end + 2
+            continue
         if top == "s":
             if char == "'":
                 stack.pop()
@@ -538,7 +560,7 @@ def _cut_heredocs(text: str) -> tuple[str, list[str]]:
                 out.append("))")
                 i += 2
                 continue
-        elif char == "\\":
+        elif char == "\\" and escapes:
             out.append(text[i:i + 2])
             i += 2
             continue
@@ -575,6 +597,14 @@ def _cut_heredocs(text: str) -> tuple[str, list[str]]:
         out.append(char)
         i += 1
     return "".join(out), bodies
+
+
+def _cmd_comment_at(text: str, index: int, out: list[str]) -> bool:
+    """Whether cmd's REM or :: starts a command at index: only blanks since the last separator."""
+    if not _CMD_COMMENT.match(text, index):
+        return False
+    before = "".join(out[-64:]).rstrip(" \t")
+    return not before or before[-1] in "\n;&|("
 
 
 def _group(tokens: list[str]) -> tuple[list[tuple[list[str], list[str], list[str]]], list[str]]:
@@ -669,7 +699,8 @@ def _expand(words: list[str], writes: tuple[str, ...], reads: tuple[str, ...], d
             # sh -c takes one word (later words are $0, $1, ...); cmd /c and PowerShell take the rest.
             whole_rest = name in ("powershell", "pwsh", "cmd")
             script = " ".join(argv[index + 1:]) if whole_rest else argv[index + 1]
-            return [*parse_shell(script, depth + 1, escapes), Simple((argv[0],), writes, reads)]
+            return [*parse_shell(script, depth + 1, escapes, hash_comments=name != "cmd"),
+                    Simple((argv[0],), writes, reads)]
         return [Simple(tuple(argv), writes, reads)]
     if name == "eval":
         return [*parse_shell(" ".join(argv[1:]), depth + 1, escapes), Simple(("eval",), writes, reads)]
@@ -997,9 +1028,9 @@ def _shell_hits(policy: dict[str, Any], command: str, cwd: str | None) -> list[t
         commands = parse_shell(command)
     except (ShellParseError, RecursionError):
         return _fallback_hits(policy, command, cwd)
-    if "\\" in command:
-        # PowerShell and cmd read a backslash as a folder separator, not an escape. A text that only
-        # parses as POSIX shell keeps its POSIX reading.
+    if "\\" in command or "<#" in command or _CMD_COMMENT.search(command):
+        # PowerShell and cmd read a backslash as a folder separator, not an escape, and have comments
+        # of their own (<# #>, REM, ::). A text that only parses as POSIX shell keeps its POSIX reading.
         try:
             commands = [*commands, *parse_shell(command, escapes=False)]
         except (ShellParseError, RecursionError):

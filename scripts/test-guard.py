@@ -425,6 +425,39 @@ class PolicySchemaTests(GuardFixture):
         self.assertEqual((decision.action, decision.rule_id), ("deny", "outside-write"))
 
 
+class ShellCommentTests(GuardFixture):
+    """A '#' that starts a word begins a comment to the end of the line, as in bash; inside a word it is
+    a plain character. A quote inside a comment must not open a string that hides the next line."""
+
+    def decide(self, command, adapter="claude"):
+        events = guard.PARSERS[adapter](self.payload_for(adapter, command))
+        return guard_core.decide_all(self.compiled(), events)
+
+    def test_a_quote_in_a_comment_does_not_hide_the_next_line(self):
+        command = "true # don't\ngit reset --hard # it's"
+        for adapter in ("claude", "codex"):
+            with self.subTest(adapter=adapter):
+                self.assertEqual(self.decide(command, adapter).rule_id, "destructive-git")
+                self.assert_denied(self.run_guard(adapter, self.payload_for(adapter, command)), adapter)
+
+    def test_comments_parse_and_a_hash_inside_a_word_stays(self):
+        self.assertEqual([simple.argv for simple in guard_core.parse_shell("echo done # don't remove")],
+                         [("echo", "done")])
+        self.assertEqual(self.decide("echo done # don't remove").action, "allow")
+        self.assertEqual([simple.argv for simple in guard_core.parse_shell("curl x#y")], [("curl", "x#y")])
+        self.assertEqual([simple.argv for simple in guard_core.parse_shell("echo a;#b c\nls")],
+                         [("echo", "a"), ("ls",)])
+
+    def test_powershell_and_cmd_comments_do_not_hide_a_command(self):
+        """PowerShell reads <# #> as a comment block; cmd reads REM and :: as comments, and '#' as a
+        plain character."""
+        for command in ("<# don't #> git reset --hard #'", "<# x\ny #>\ngit reset --hard",
+                        "rem don't\ngit reset --hard\nrem it's", ":: don't\ngit reset --hard\n:: it's",
+                        'cmd /c "# note & git reset --hard"'):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command).rule_id, "destructive-git")
+
+
 class ContrastTests(unittest.TestCase):
     def test_the_existing_nudge_hooks_still_fail_open(self):
         # The reminder hooks in agentsmith.py are nudges: bad input exits 0 by design. The guard is the

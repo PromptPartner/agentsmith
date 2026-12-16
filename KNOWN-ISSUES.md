@@ -3,6 +3,13 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-16 — Found in review and reproduced: the guard's shell parser did not read comments, so
+  a quote inside one opened a string that hid the next line. `true # don't` followed by a line
+  `git reset --hard # it's` was allowed, while `git reset --hard` alone was denied. Fixed: a `#`
+  that starts a word begins a comment to the end of the line, as in bash, and a `#` inside a word
+  (`a#b`, a URL fragment) stays a plain character. The PowerShell and cmd reading also removes
+  `<# #>` blocks and `REM` and `::` lines, and the script of `cmd /c` keeps `#` as a plain character.
+  The guard was not yet in a release.
 - [x] 2026-12-16 — Found by research into where hooks run, and reproduced: Claude Code and Codex run
   command hooks outside their OS sandbox with the person's full rights, and every guard hook ran
   `<project>/.agentsmith/guard.py`. The sandbox lets the agent write the project, and the guard's
