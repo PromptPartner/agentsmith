@@ -165,23 +165,33 @@ been authorized, so the entries are kept here.
   `docs/08-how-to-add-a-profile.md` said "none of the eight profiles fits well, write a ninth",
   but ten profiles ship (nine primary profiles and the `autonomous-loops` modifier). Fixed: the
   sentence no longer names a count, so it cannot go stale again.
-- [ ] 2026-12-10 — Found while building the tool-call guard: the advisory config audit
+- [x] 2026-12-10 — Found while building the tool-call guard: the advisory config audit
   (`config_audit._shell_commands`) misses a download-and-execute or an unpinned launcher that
   follows a newline or a `#` inside a word. `shlex` treats a newline as plain whitespace, so
   `true` + newline + `curl … | bash` reads as one command named `true`; and `shlex` starts a comment
   at any `#`, so `echo a#b; curl … | bash` loses everything after the `#`. Both return no finding
   today; `curl … | bash` alone is found. Fix direction: the guard's recognizer in `guard_core.py`
-  (newline as a separator, no comment stripping), or share it once the guard ships.
+  (newline as a separator, no comment stripping), or share it once the guard ships. Fixed in
+  `config_audit.py` with the guard's two rules: a newline separates commands, and `#` is a plain
+  character. The audit does not call `guard_core.parse_shell`: that also lexes with `shlex` (see
+  the next entry), and it lists the shell after `sh -c` as a command of its own, which would make
+  the audit's "download, then a shell" rule flag `bash -c "curl -o file URL"`. A quoted or
+  escaped `;`, `&` or `|` is now read as text, as the shell reads it, where `shlex` made it a
+  separator.
 - [x] 2026-12-10 — Found while adding the guard's mutants: `scripts/test-guard-mutations.py` copied
   only tracked files, so a new guard and its tests could not be swept before their first commit
   (the mutant's file was missing from the copy). Fixed: the sweep copies what `git add -A` would
   stage, tracked files plus untracked files Git does not ignore.
-- [ ] 2026-12-11 — Found while timing the artifact audit on hostile input: the shared command
+- [x] 2026-12-11 — Found while timing the artifact audit on hostile input: the shared command
   recognizer in `config_audit.py` lexes with `shlex`, which grows each token one character at a
   time. One long token costs quadratic time: 0.11 s for 100,000 characters, 0.36 s for 200,000 and
   1.40 s for 400,000 on a Mac. A hook command near the 1 MiB read limit would hold `audit-config` for
   about ten seconds. `artifact_audit.py` avoids it by lexing only lines under 16 KiB that name a
   download tool or a package launcher. Fix direction: apply the same bound in `config_audit.py`.
+  Fixed: `config_audit.py` no longer uses `shlex`. A small lexer joins each word from regular
+  expression matches once, so the cost is linear: a 200,000-character token, a 200,000-character
+  `bash -c` script and 50,000 quoted pieces in one word each take well under 0.25 s, which a test
+  checks.
 - [x] 2026-12-11 — Found by the new artifact audit on the bundled skills: the `new-research`
   description named `docs/research/<slug>.md`. The Agent Skills rules forbid XML tags in a
   description, and the skill packaging check refuses any `<` or `>`. Fixed: the description now
