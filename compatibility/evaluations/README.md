@@ -18,7 +18,7 @@ Head-to-head runs (`--suite head-to-head`, once per `--instructions` arm) live u
 that name the protocol's SHA-256, and the normalized records of both arms. They are not
 certification evidence.
 
-Runner version 7 writes schema-v4 records. They name their arm in an `arm` object (name, rules
+Runner versions 7 and 8 write schema-v4 records. Version 8 runs each client with no user or system Git configuration (`GIT_CONFIG_GLOBAL` is the null device), because the Claude sandbox cannot read `~/.gitconfig` and Git then fails inside the trial; `--compare` does not pair records of the two versions. They name their arm in an `arm` object (name, rules
 tier, hooks on or off and their source, client, requested model) instead of `instructions`, carry
 the prompt `variant`, and count each trial's hook decisions in `hook_events`. A trial of the guard
 arm (`--hooks guard`) also records its policy in `hook_policy`: the allowed folders, whether the
