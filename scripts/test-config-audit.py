@@ -200,6 +200,13 @@ class RecognizerTests(unittest.TestCase):
         self.assertTrue(config_audit._download_execute("echo $'\\'' ; " + self.FETCH + " ; echo \\'"))
         self.assertEqual(config_audit._shell_commands("echo $'a\\tb' $x"), [['echo', 'a\tb', '$x']])
 
+    def test_long_assignment_and_env_option_prefixes_stay_linear(self):
+        for command in ('A=1 ' * 25_000 + self.FETCH, 'env ' + '-i ' * 33_000 + self.FETCH,
+                        'env ' + 'A=1 ' * 25_000 + self.FETCH):
+            started = time.perf_counter()
+            self.assertTrue(config_audit._download_execute(command), command[:12])
+            self.assertLess(time.perf_counter() - started, 0.25, command[:12])
+
     def test_long_input_is_lexed_in_linear_time(self):
         # One 200 KB token took 0.36 s with shlex (it grows each token a character at a time).
         for command in ('echo ' + 'a' * 200_000 + '; ' + self.FETCH,

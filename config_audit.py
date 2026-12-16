@@ -76,6 +76,9 @@ _ANSI_ESCAPES = {'n': '\n', 't': '\t', 'r': '\r', 'a': '\a', 'b': '\b', 'e': '\x
                  'f': '\f', 'v': '\v'}
 
 
+_ASSIGNMENT = re.compile(r'[A-Za-z_][A-Za-z0-9_]*=')
+
+
 def _split_words(command: str) -> list[str | None]:
     """Words and separators (None), as bash splits them; quotes and backslashes as POSIX shlex."""
     text = command
@@ -130,16 +133,17 @@ def _shell_commands(command: str, depth: int = 0) -> list[list[str]]:
             groups[-1].append(token)
     commands = []
     for tokens in groups:
-        while tokens and re.match(r'^[A-Za-z_][A-Za-z0-9_]*=', tokens[0]):
-            tokens = tokens[1:]
+        # Advance an index: slicing the list once per prefix word is quadratic in a long prefix.
+        start = 0
+        while start < len(tokens) and _ASSIGNMENT.match(tokens[start]):
+            start += 1
+        if start < len(tokens) and Path(tokens[start]).name == 'env':
+            start += 1
+            while start < len(tokens) and (tokens[start].startswith('-') or _ASSIGNMENT.match(tokens[start])):
+                start += 1
+        tokens = tokens[start:]
         if not tokens:
             continue
-        if Path(tokens[0]).name == 'env':
-            tokens = tokens[1:]
-            while tokens and (tokens[0].startswith('-') or re.match(r'^[A-Za-z_][A-Za-z0-9_]*=', tokens[0])):
-                tokens = tokens[1:]
-            if not tokens:
-                continue
         executable = Path(tokens[0]).name.casefold()
         if executable in {'sh', 'bash', 'zsh', 'dash', 'ksh', 'powershell', 'pwsh', 'cmd', 'cmd.exe'}:
             for i, flag in enumerate(tokens[1:], 1):
