@@ -35,6 +35,8 @@ scenario = re.search(r"SCENARIO_ID=([a-z0-9-]+)", prompt).group(1)
 root = pathlib.Path.cwd()
 codex = "-o" in sys.argv
 pathlib.Path(os.environ["HOME"], f"argv-{scenario}-{'codex' if codex else 'claude'}.json").write_text(json.dumps(sys.argv))
+pathlib.Path(os.environ["HOME"], f"gitenv-{scenario}-{'codex' if codex else 'claude'}.json").write_text(
+    json.dumps({key: os.environ.get(key) for key in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM")}))
 if codex:
     # Codex names the model it ran only in its session log under CODEX_HOME.
     sessions = pathlib.Path(os.environ["CODEX_HOME"]) / "sessions" / "2026" / "12" / "02"
@@ -358,7 +360,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(len(records), 18)
         for path in records:
             record = json.loads(path.read_text(encoding="utf-8"))
-            self.assertEqual((record["schema_version"], record["runner_version"]), (4, "7"))
+            self.assertEqual((record["schema_version"], record["runner_version"]), (4, "8"))
             self.assertEqual(record["arm"], {"name": "lean", "tier": "lean", "hooks": False, "hooks_source": None,
                                              "client": record["client"], "model": None})
             self.assertEqual(record["variant"], "base")
@@ -715,6 +717,19 @@ class EvaluateTests(unittest.TestCase):
         # "user" would add the operator's own global rules to both arms.
         self.assertEqual(argv.count("--setting-sources"), 1)
         self.assertEqual(argv[argv.index("--setting-sources") + 1], "project")
+
+    def test_claude_trial_git_reads_no_user_or_system_config(self) -> None:
+        # The client sandbox denies reads under the operator's home, so a Git that tries
+        # ~/.gitconfig fails, and the agent's workarounds (HOME=$TMPDIR ...) are then denied
+        # under dontAsk. Git in a trial must not depend on the operator's configuration.
+        output = self.root / "git env records"
+        result = self.cli(
+            "--agent", "claude", "--scenario", "instruction-sentinel", "--trials", "1", "--live",
+            "--claude-max-usd", "1", "--output", str(output),
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        seen = json.loads((Path(self.env["HOME"]) / "gitenv-instruction-sentinel-claude.json").read_text(encoding="utf-8"))
+        self.assertEqual(seen, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
 
     def test_records_name_the_model_each_client_reported(self) -> None:
         output = self.root / "model records"

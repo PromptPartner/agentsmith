@@ -81,7 +81,7 @@ the trials, also printed on each result line). v4, from runner version 7, replac
 with an `arm` object (name, rules tier, hooks on or off and their source, client, requested model)
 and adds the prompt `variant`; each trial also counts its hook decisions in `hook_events` (empty
 when hooks are off), and a trial of the guard arm records its policy in `hook_policy` (optional, so
-earlier v4 records stay valid). v3 records still load, so the published comparisons read the same.
+earlier v4 records stay valid). Runner version 8 also runs each client with no user or system Git configuration, so Git works inside the Claude sandbox, which cannot read `~/.gitconfig`. v3 records still load, so the published comparisons read the same.
 From runner version 4, each trial also records the
 model and reasoning effort the client itself reported (`model_reported`, `effort_reported`); a
 value the client did not report stays empty rather than guessed.

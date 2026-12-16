@@ -17,7 +17,10 @@ workflow/reference:
 - **verify** — "is this shippable?" with evidence, never a bare "should pass".
 - **harness-doctor** — is this project's harness installed correctly and lean?
 - **harness-help** — orient a non-coder: your profile, rules, safety mode, what to type next.
-- **new-research** — scaffold a durable `docs/research/` source note (R9).
+- **new-research** — research a question online against primary sources, in a background agent,
+  and record the cited findings in a durable `docs/research/` note (R9). The delegation and
+  primary-source steps are adapted from Matt Pocock's
+  [`research`](https://github.com/mattpocock/skills/blob/main/skills/engineering/research/SKILL.md) (MIT).
 - **new-feedback** — scaffold a numbered `docs/feedback/` post-incident (the System-Evolution loop).
 - **writing-rules** — the reference for anything an agent reads: a `core/` rule, a profile gate, a
   skill description, a subagent prompt. Its default move is deletion, so it earns
