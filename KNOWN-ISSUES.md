@@ -3,6 +3,12 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-16 — Found while building pack removal, by reading `uninstall` and then reproduced
+  in a temporary project: after `install --with-mcp context7` and `install --uninstall`, a person's
+  own `.mcp.json` keeps its servers but comes back reformatted (indented, with a final line break),
+  because uninstall rewrites the file after taking the bundled servers out. Pack connectors already
+  restore the file byte for byte from the backup when nothing else changed it. Fix direction: record
+  before and after hashes for the bundled MCP write too, as the guard and packs do.
 - [x] 2026-12-13 — Found in a review of the guard installer, by reading `guard.py`: guard-integrity
   protected the hook files in a `CODEX_HOME` or `FREEHAND_HOME` with another folder name only when the
   hook's own environment held those variables. A client that started the hook without them left
