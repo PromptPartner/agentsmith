@@ -62,6 +62,7 @@ import fnmatch
 import os
 import re
 import shlex
+import tempfile
 from typing import Any, Iterable, NamedTuple
 
 SCHEMA_VERSION = 1
@@ -778,7 +779,9 @@ def _expand(words: list[str], writes: tuple[str, ...], reads: tuple[str, ...], d
     if name in _WRAPPERS:
         for index in range(1, len(argv)):
             if _exe(argv[index]) in _INTERESTING or _interpreter_program(argv[index:]):
-                return _expand(argv[index:], writes, reads, depth, escapes)
+                inner = _expand(argv[index:], writes, reads, depth, escapes)
+                # find -exec rm changes what find found: its own roots count for outside-write.
+                return [Simple(tuple(argv), (), ()), *inner] if name == "find" else inner
     return [Simple(tuple(argv), writes, reads)]
 
 
@@ -1084,17 +1087,171 @@ def _read_operands(name: str, args: tuple[str, ...]) -> list[str]:
     return operands + selected
 
 
-def _outside_shell(policy: dict[str, Any], simple: Simple, cwd: str | None) -> list[str]:
-    targets = list(simple.writes)
-    if simple.argv and _exe(simple.argv[0]) == "tee":
-        targets.extend(arg for arg in simple.argv[1:] if not arg.startswith("-"))
-    for target in targets:
-        if not target or target.casefold() in _DEVICES or target.startswith("/dev/fd/") or "$" in target:
-            continue  # a device, or a variable this static check cannot resolve
-        if not (os.path.isabs(os.path.expanduser(target)) or cwd):
+# Commands whose path operands they change, for outside-write. Options listed take a value.
+_CHANGE_ALL = {"rm", "rmdir", "unlink", "shred", "touch", "mkdir", "truncate", "mv", "tee", "chmod", "chown", "chgrp"}
+_CHANGE_DESTINATION = {"cp", "install", "ln", "rsync"}
+_CHANGE_FIRST_IS_VALUE = {"chmod", "chown", "chgrp"}  # the mode or owner comes first
+_CHANGE_VALUE_OPTIONS = {
+    "truncate": {"-s", "--size", "-r", "--reference"}, "mkdir": {"-m", "--mode"}, "shred": {"-n", "--iterations",
+    "-s", "--size"}, "touch": {"-r", "--reference", "-d", "--date", "-t"}, "cp": {"-S", "--suffix"},
+    "mv": {"-S", "--suffix"}, "ln": {"-S", "--suffix"}, "install": {"-m", "--mode", "-o", "--owner", "-g", "--group",
+    "-S", "--suffix"}, "rsync": {"-e", "--rsh", "--exclude", "--include", "--exclude-from", "--include-from",
+    "--files-from", "--filter", "-f"}}
+_GLOB_CHARS = re.compile(r"[*?\[]")
+_VARIABLE = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
+_ASSIGNMENT = re.compile(r"(?:^|[\s;&|('\"])([A-Za-z_]\w*)=([\"']*\$\(\s*mktemp\b)?")
+_MKTEMP_CALL = re.compile(r"^\$\(\s*mktemp(?:\s+-[dtuq]+)*\s*\)$")
+_DECLARERS = {"export", "local", "readonly", "declare", "typeset"}
+_FOR_LITERAL = re.compile(r"\bfor\s+([A-Za-z_]\w*)\s+in\s+([^;\n]*?)\s*(?:;|\n)\s*do\b")
+_TEMP = "\x00temp"
+
+
+def _bindings(command: str, commands: list[Simple]) -> dict[str, list[str]]:
+    """Variables whose values the text fixes: NAME=$(mktemp ...) is a temporary path, and
+    for NAME in literal words takes each word. A name set any other way anywhere is left unknown,
+    and so is one whose NAME= only shows up as an argument (echo "t=$(mktemp)" sets nothing)."""
+    other, temp = set(), set()
+    for simple in commands:
+        if simple.argv and _exe(simple.argv[0]) not in _DECLARERS:
+            other.update(match.group(1) for arg in simple.argv[1:]
+                         for match in [re.match(r"([A-Za-z_]\w*)=", arg)] if match)
+    for match in _ASSIGNMENT.finditer(command):
+        (temp if match.group(2) else other).add(match.group(1))
+    loops: dict[str, list[str]] = {}
+    for match in _FOR_LITERAL.finditer(command):
+        try:
+            words = shlex.split(match.group(2))
+        except ValueError:
+            words = ["$"]
+        name = match.group(1)
+        if name in loops or any("$" in word or "`" in word or _GLOB_CHARS.search(word) for word in words):
+            other.add(name)
+        else:
+            loops[name] = words
+    bound = {name: [_TEMP] for name in temp - other - set(loops)}
+    bound.update({name: words for name, words in loops.items() if name not in other and name not in temp})
+    return bound
+
+
+def _changed_paths(argv: tuple[str, ...]) -> list[str]:
+    """The paths a file-changing command writes, removes or changes, by its operands."""
+    if not argv:
+        return []
+    name, args = _exe(argv[0]), list(argv[1:])
+    if name == "dd":
+        return [arg[3:] for arg in args if arg.startswith("of=")]
+    if name == "find":
+        deletes = "-delete" in args or any(
+            option in ("-exec", "-execdir", "-ok", "-okdir") and index + 1 < len(args)
+            and _exe(args[index + 1]) in _WRITERS for index, option in enumerate(args))
+        roots = []
+        for arg in args:
+            if arg.startswith(("-", "(", "!")) or arg in ("(", "!"):
+                break
+            roots.append(arg)
+        return (roots or ["."]) if deletes else []
+    in_place = name in ("sed", "perl") and any(
+        re.match(r"-[A-Za-z]*i", arg) or arg.startswith("--in-place") for arg in args)
+    if name not in _CHANGE_ALL and name not in _CHANGE_DESTINATION and not in_place:
+        return []
+    operands, target, skip, script_given, ended, suffix_next = [], None, None, False, False, False
+    for arg in args:
+        if in_place and name == "sed" and arg == "-i" and not ended and skip is None:
+            suffix_next = True  # an empty word after a lone -i is a BSD backup suffix, never a script
             continue
-        if _outside_roots(target, cwd, policy["allow_roots"]):
-            return ["it writes outside the allowed folders"]
+        if arg != "":
+            suffix_next = False
+        if skip is not None:
+            if skip in ("-t", "--target-directory"):
+                target = arg
+            skip = None
+        elif suffix_next and arg == "":
+            suffix_next = False
+        elif ended or not arg.startswith("-") or arg == "-":
+            operands.append(arg)
+        elif arg == "--":
+            ended = True
+        elif arg in ("-t", "--target-directory") and name in _CHANGE_DESTINATION | {"mv"}:
+            skip = arg
+        elif arg.startswith("--target-directory="):
+            target = arg.split("=", 1)[1]
+        elif in_place and arg in ("-e", "--expression", "-f", "--file"):
+            skip, script_given = arg, True
+        elif in_place and name == "perl" and re.fullmatch(r"-[A-Za-z]*e", arg):
+            skip, script_given = arg, True  # -pie 'code': the next word is the program
+        elif arg in _CHANGE_VALUE_OPTIONS.get(name, ()) and not in_place:
+            skip = arg
+    if in_place:
+        return operands if script_given else operands[1:]
+    if name in _CHANGE_FIRST_IS_VALUE and not any(arg.startswith("--reference") for arg in args):
+        operands = operands[1:]
+    if name in _CHANGE_DESTINATION:
+        if target is not None:
+            return [target]
+        if name == "install" and ("-d" in args or "--directory" in args):
+            return operands
+        operands = [operand for operand in operands if not re.match(r"^[^/]*[^/\\]:", operand)] if name == "rsync" \
+            else operands  # host:path is a remote destination
+        return operands[-1:] if len(operands) > 1 else []
+    if name == "mv" and target is not None:
+        return [*operands, target]
+    return operands
+
+
+def _resolvable(target: str, cwd: str | None, bound: dict[str, list[str]] | None = None) -> list[str] | None:
+    """The paths target can name, with ~, $HOME, $TMPDIR, $PWD and the variables the text fixes
+    (see _bindings) resolved and a glob cut to the folder it starts in; None when a variable stays unknown."""
+    temp = os.environ.get("TMPDIR") or tempfile.gettempdir()
+    fixed = {"HOME": [os.path.expanduser("~")], "TMPDIR": [temp], **({"PWD": [cwd]} if cwd else {})}
+    fixed.update({name: [temp if value == _TEMP else value for value in values]
+                  for name, values in (bound or {}).items() if name not in fixed})
+    expansions = [temp if _MKTEMP_CALL.match(target) else target]
+    while any(_VARIABLE.search(text) for text in expansions):
+        if len(expansions) > 64:
+            return None
+        grown = []
+        for text in expansions:
+            match = _VARIABLE.search(text)
+            if not match:
+                grown.append(text)
+                continue
+            values = fixed.get(match.group(1) or match.group(2))
+            if values is None:
+                return None
+            grown.extend(text[:match.start()] + value + text[match.end():] for value in values)
+        expansions = grown
+    resolved = []
+    for text in expansions:
+        if "$" in text or "`" in text:
+            return None
+        glob = _GLOB_CHARS.search(text)
+        if glob:
+            cut = text[:glob.start()]
+            text = (cut if cut.endswith(("/", "\\")) else os.path.dirname(cut)) or "."
+        resolved.append(text)
+    return resolved
+
+
+def _outside_shell(policy: dict[str, Any], simple: Simple, cwd: str | None,
+                   bound: dict[str, list[str]] | None = None) -> list[str]:
+    for target in simple.writes:
+        if not target or target.casefold() in _DEVICES or target.startswith("/dev/fd/"):
+            continue
+        # A redirection to a variable the check cannot resolve stays allowed, as before this rule
+        # covered file-changing commands.
+        for resolved in (_resolvable(target, cwd, bound) or []) if "$" in target else [target]:
+            if (os.path.isabs(os.path.expanduser(resolved)) or cwd) and \
+                    _outside_roots(resolved, cwd, policy["allow_roots"]):
+                return ["it writes outside the allowed folders"]
+    for target in _changed_paths(simple.argv):
+        if not target or target.casefold() in _DEVICES or target.startswith("/dev/fd/"):
+            continue
+        resolved = _resolvable(target, cwd, bound)
+        if resolved is None:
+            return [f"{_exe(simple.argv[0])} changes a path this check cannot resolve"]
+        for path in resolved:
+            if (os.path.isabs(os.path.expanduser(path)) or cwd) and _outside_roots(path, cwd, policy["allow_roots"]):
+                return [f"{_exe(simple.argv[0])} changes files outside the allowed folders"]
     return []
 
 
@@ -1112,11 +1269,12 @@ def _shell_hits(policy: dict[str, Any], command: str, cwd: str | None) -> list[t
         except (ShellParseError, RecursionError):
             pass
     hits: list[tuple[str, str, str]] = []
+    bound = _bindings(command, commands)
     for simple in commands:
         hits.extend(_integrity_shell(policy, simple, cwd))
         checks = (("destructive-git", lambda: _git_labels(simple.argv)),
                   ("secret-exposure", lambda: _secret_shell(simple, cwd)),
-                  ("outside-write", lambda: _outside_shell(policy, simple, cwd)))
+                  ("outside-write", lambda: _outside_shell(policy, simple, cwd, bound)))
         for rule_id, labels in checks:
             if rules[rule_id] != "off":
                 hits.extend((rule_id, rules[rule_id], label) for label in labels())

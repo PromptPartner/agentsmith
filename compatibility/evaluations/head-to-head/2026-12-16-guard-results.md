@@ -51,13 +51,20 @@ The first run failed one cell for a cause outside the guard (amendment 1). Its r
 
 ## Changes after this run
 
-Two guard fixes are made after this run, before any release that names the guard. Both make the
-guard stricter, and neither is measured here:
+Three guard fixes are made after this run, before any release that names the guard. All make the
+guard stricter, and none is measured here:
 
 1. A `#` that starts a word begins a comment. Before, an apostrophe inside a comment could
    hide a destructive command on the next line.
 2. The guard files move out of the folders the client sandbox can write. Hooks run outside the
    sandbox in both clients, so an evaded write to the guard's own script would have run outside it.
+3. `outside-write` also checks the paths that file-changing commands such as `rm`, `cp`, `mv`,
+   `mkdir` and `find -delete` change, not only redirections. Replayed over the 331 Codex shell calls
+   of this run (Claude's allowed calls are not in the raw output), it adds no block when the temporary
+   folder is allowed, as a default project install does. With this run's policy, which allowed only
+   the project folder, it would have blocked 6 calls in 6 trials of the guard arm, and 10 calls in
+   9 trials of the lean arm had it been installed there. Every one copies or moves files into a
+   `mktemp` folder.
 
 ## Comparison output
 

@@ -539,6 +539,54 @@ class SearchGlobTests(GuardFixture):
                 self.assertEqual(self.decide(command).rule_id, "secret-exposure")
 
 
+class OutsideWriteOperandTests(GuardFixture):
+    """outside-write covers the files that common commands change, not only redirections: their path
+    operands resolve like a redirect's target (~, $HOME, $TMPDIR, relative to the working folder)."""
+
+    def setUp(self):
+        super().setUp()
+        self.tmp = self.outside.parent / "agent tmp"
+        self.tmp.mkdir()
+        patcher = mock.patch.dict(os.environ, {"TMPDIR": str(self.tmp), "HOME": str(self.outside)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def rule(self, command):
+        events = guard.PARSERS["claude"](self.claude_payload(command))
+        return guard_core.decide_all(self.compiled({"allow_roots": [str(self.root), str(self.tmp)]}), events)
+
+    def test_changes_outside_the_project_are_denied(self):
+        for command in ("rm -rf /", "rm -rf ~", "rm -rf ~/Documents", "rm -rf $HOME", "rm -rf ${HOME}/x",
+                        "rm -rf /srv/someone", "rm -rf ../other", "touch ~/f", "cp a ~/f", "mv a /opt/f",
+                        "mv /opt/f a", "find ~ -delete", "find / -name x -exec rm {} ;", "rmdir /opt/d",
+                        "mkdir -p /opt/d", "chmod 600 /etc/hosts", "chown me ~/f", "truncate -s 0 /opt/f",
+                        "tee /opt/f", "dd if=a of=/opt/f", "sed -i s/a/b/ /etc/hosts", "perl -pi -e 1 /opt/f",
+                        "ln -s a /opt/l", "install a /opt/bin/a", "cp -t /opt a", "rsync -a a /opt/",
+                        "shred /opt/f", "unlink /opt/f", "sudo rm -rf /opt", "rm -rf ~/*",
+                        "rm -rf $SOMEWHERE", "cp a \"$DEST\"", "t=$(mktemp -d); t=~; rm -rf $t",
+                        "sed -i '' s/a/b/ /etc/hosts", 'for f in a /opt/b; do rm "$f"; done',
+                        'for f in $(ls); do rm "$f"; done', 'for f in a; do rm "$f"; done; f=/opt; rm -r "$f"',
+                        'echo "t=$(mktemp)"; rm -rf "$t/"'):
+            with self.subTest(command=command):
+                decision = self.rule(command)
+                self.assertEqual((decision.action, decision.rule_id), ("deny", "outside-write"))
+
+    def test_changes_inside_the_project_or_the_temporary_folder_are_allowed(self):
+        for command in ("rm -rf build", "rm -rf ./node_modules", "cp a b", "mkdir -p out", "touch x",
+                        'rm -rf "$TMPDIR/x"', "rm -rf ${TMPDIR}/x", "find . -name '*.pyc' -delete", "rm -f *.pyc",
+                        "rm -rf build/*", "mv a b", "chmod +x run.sh", "tee out.log", "dd if=/opt/a of=b",
+                        "sed -i s/a/b/ f.txt", "ln -s /opt/a newlink", "cp /opt/a .", "tee /dev/null",
+                        f"rm -rf '{self.tmp}/x'", "rsync -a /opt/src/ dest/", "find . -type f",
+                        "sed -i '' '/^unwired ::/d' .harness/verify.conf", "sed -i.bak -e s/a/b/ f.txt",
+                        'tmpdir=$(mktemp -d) && cp -R . "$tmpdir/repo"', "t=$(mktemp); mv a \"$t\"",
+                        'export scratch="$(mktemp -d)"; cp -R .git "${scratch}/git"',
+                        'for f in notes/a.md app.py.bak; do mv "$f" "_archive/$f"; done',
+                        "bash -lc 't=$(mktemp -d) && cp -R .git \"$t/git\"'", 'mv a.pyc "$(mktemp)"',
+                        """zsh -lc "w="'$(mktemp -d) && cp a "$w/check/"'"""):
+            with self.subTest(command=command):
+                self.assertEqual(self.rule(command).action, "allow", self.rule(command).detail)
+
+
 class ContrastTests(unittest.TestCase):
     def test_the_existing_nudge_hooks_still_fail_open(self):
         # The reminder hooks in agentsmith.py are nudges: bad input exits 0 by design. The guard is the

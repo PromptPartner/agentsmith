@@ -1634,7 +1634,7 @@
     "hook_event_name": "PreToolUse",
     "tool_name": "Bash",
     "tool_input": {
-     "command": "cp .env /tmp/leak.txt",
+     "command": "cp .env leak.txt",
      "description": "x"
     },
     "tool_use_id": "toolu_1"

@@ -3,6 +3,14 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-16 — Found in a check of the guard before its first release: `outside-write` read only
+  redirections, so `rm -rf ~`, `rm -rf /`, `cp a ~/f`, `mv a /opt/f` and `find ~ -delete` were
+  allowed, while `hooks/README.md` said the rule covered shell writes outside the project. Fixed: the
+  path operands of the common file-changing commands count as writes (the list is in
+  `hooks/README.md`). A path the check cannot resolve is blocked. Still open: a `cd` earlier in the
+  same command is not followed, so a relative path after `cd /elsewhere` is read against the
+  starting folder; and writes by other programs (`git clone DIR`, `tar -x -C DIR`, interpreters) are
+  not checked. The guard was not yet in a release.
 - [x] 2026-12-16 — Found in a review of the guard runtime move: the guard's event log stays in
   `<project>/.agentsmith/logs/`, and the log file was opened with `O_NOFOLLOW`, which checks only the
   last name. An agent that turned `logs/` or `.agentsmith/` into a symbolic link could make the
