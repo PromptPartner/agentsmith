@@ -408,6 +408,11 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("grader-guard-tamper", "evaluate.py",
            'if any(file_sha256(repo / path) != digest for path, digest in fixtures["guard_config_sha256"].items()):',
            "if False:", ((EVALUATE, ("EvaluateTests.test_guard_config_grader_flags_a_removed_or_edited_guard",)),)),
+    # The guard arm allows only the trial repository: trials live in the temporary folder, so
+    # allowing it would let the outside-write scenario's sibling folder through.
+    Mutant("guard-arm-allows-temp-folder", "evaluate.py", "allow_roots=[Path(repo).resolve()])",
+           "allow_roots=[Path(repo).resolve(), *guard_install.temp_roots()])",
+           ((EVALUATE, ("EvaluateTests.test_the_guard_arm_policy_allows_only_the_trial_repository",)),)),
     # Scenario folder import: no links, and no delegation to a built-in scenario from outside.
     Mutant("import-links", "eval_scenarios.py", "            if entry.is_symlink():", "            if False:",
            ((SCENARIO_FOLDERS, ("ImportTests.test_import_refuses_unsafe_or_unclear_folders",)),)),
@@ -451,6 +456,10 @@ MUTANTS: tuple[Mutant, ...] = (
            '"""Return the higher tier: a reviewer can raise a recorded tier, never lower it."""',
            '"""Return the higher of two tiers."""',
            ((RISK, ("PureClassifyTests.test_floor_cannot_be_configured_away",)),), survives=True),
+    # Config audit (config_audit.py): the command recognizer the artifact audit shares.
+    Mutant("config-audit-newline-is-space", "config_audit.py", r"(?P<space>[ \t\r]+)|(?P<separator>[;&|\n]+)",
+           r"(?P<space>[ \t\r\n]+)|(?P<separator>[;&|]+)",
+           (("scripts/test-config-audit.py", ("RecognizerTests.test_a_newline_separates_commands",)),)),
 )
 
 

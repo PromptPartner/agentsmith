@@ -1214,7 +1214,7 @@ def source_release_identity() -> dict[str, str | None]:
         return identity
     probe = subprocess.run(
         ["git", "-C", str(ROOT), "rev-parse", "--show-toplevel", "HEAD"],
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         capture_output=True,
         check=False,
     )
@@ -1234,7 +1234,7 @@ def source_release_identity() -> dict[str, str | None]:
     identity["commit"] = lines[1]
     tag = subprocess.run(
         ["git", "-C", str(ROOT), "describe", "--tags", "--exact-match", "--match", "v[0-9]*"],
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         capture_output=True,
         check=False,
     )
@@ -2344,7 +2344,7 @@ def self_update(args: argparse.Namespace) -> int:
     ).returncode:
         raise CliError("Self-update refused: the harness checkout is dirty; commit or stash first")
     branch = subprocess.run(
-        ["git", "-C", str(ROOT), "symbolic-ref", "--short", "HEAD"], capture_output=True, text=True
+        ["git", "-C", str(ROOT), "symbolic-ref", "--short", "HEAD"], capture_output=True, text=True, encoding="utf-8", errors="replace"
     )
     if branch.returncode:
         raise CliError("Self-update refused: the harness checkout is on a detached HEAD")
@@ -2352,7 +2352,7 @@ def self_update(args: argparse.Namespace) -> int:
     if not remote and (ROOT / ".harness" / "remote").exists():
         remote = (ROOT / ".harness" / "remote").read_text(encoding="utf-8").strip()
     if not remote:
-        result = subprocess.run(["git", "-C", str(ROOT), "remote", "get-url", "origin"], capture_output=True, text=True)
+        result = subprocess.run(["git", "-C", str(ROOT), "remote", "get-url", "origin"], capture_output=True, text=True, encoding="utf-8", errors="replace")
         if result.returncode:
             raise CliError("Self-update needs --from, HARNESS_REMOTE, .harness/remote, or an origin remote")
         remote = result.stdout.strip()
@@ -2360,7 +2360,7 @@ def self_update(args: argparse.Namespace) -> int:
         say(f"DRY RUN — would fast-forward {branch.stdout.strip()} from {remote} and reassemble managed targets")
         return 0
     before = subprocess.run(
-        ["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+        ["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=True
     ).stdout.strip()
     git_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     fetched = subprocess.run(["git", "-C", str(ROOT), "fetch", remote, branch.stdout.strip()], env=git_env)
@@ -2370,7 +2370,7 @@ def self_update(args: argparse.Namespace) -> int:
     if merged.returncode:
         raise CliError("Self-update refused a non-fast-forward update; resolve the branch manually")
     after = subprocess.run(
-        ["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+        ["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=True
     ).stdout.strip()
     if before == after:
         ok(f"harness checkout already current ({after[:9]})")
@@ -2393,7 +2393,7 @@ def stable_release_tags(remote: str, *, timeout_seconds: int = 10) -> list[tuple
     try:
         result = subprocess.run(
             ["git", "ls-remote", "--tags", "--refs", "--", remote],
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             capture_output=True,
             check=False,
             timeout=timeout_seconds,
@@ -2463,7 +2463,7 @@ def resolve_stable_release(remote: str, requested_tag: str | None) -> dict[str, 
         try:
             cloned = subprocess.run(
                 ["git", "clone", "--quiet", "--no-checkout", "--single-branch", "--branch", tag, "--", remote, str(checkout)],
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 capture_output=True,
                 check=False,
                 timeout=30,
@@ -2476,7 +2476,7 @@ def resolve_stable_release(remote: str, requested_tag: str | None) -> dict[str, 
             raise CliError(f"Could not stage release {tag} ({detail}); no installation changes were made")
         commit_result = subprocess.run(
             ["git", "-C", str(checkout), "rev-parse", f"refs/tags/{tag}^{{commit}}"],
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             capture_output=True,
             check=False,
             env=git_env,
@@ -2486,7 +2486,7 @@ def resolve_stable_release(remote: str, requested_tag: str | None) -> dict[str, 
             raise CliError(f"Release tag {tag} does not resolve to a valid Git commit")
         tree = subprocess.run(
             ["git", "-C", str(checkout), "ls-tree", "-r", commit],
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             capture_output=True,
             check=False,
             env=git_env,
@@ -2499,7 +2499,7 @@ def resolve_stable_release(remote: str, requested_tag: str | None) -> dict[str, 
             raise CliError(f"Release {tag} contains an unsupported symbolic link or submodule")
         checked_out = subprocess.run(
             ["git", "-C", str(checkout), "checkout", "--quiet", "--detach", commit],
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             capture_output=True,
             check=False,
             env=git_env,
@@ -2535,7 +2535,7 @@ def checkout_planned_release(remote: str, release: dict[str, str], destination: 
             "git", "clone", "--quiet", "--no-checkout", "--single-branch", "--branch", release["tag"],
             "--", remote, str(destination),
         ],
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         capture_output=True,
         check=False,
         timeout=30,
@@ -2546,7 +2546,7 @@ def checkout_planned_release(remote: str, release: dict[str, str], destination: 
         raise CliError(f"Could not restage release {release['tag']} ({detail})")
     checked_out = subprocess.run(
         ["git", "-C", str(destination), "checkout", "--quiet", "--detach", release["commit"]],
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         capture_output=True,
         check=False,
         env=git_env,
@@ -3741,11 +3741,11 @@ def stage_planned_update(
         }
         install = subprocess.run(
             [sys.executable, str(checkout / "agentsmith.py"), *install_arguments],
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             capture_output=True,
             check=False,
             timeout=120,
-            env={**candidate_env, **shadow_env},
+            env={**candidate_env, **shadow_env, "PYTHONIOENCODING": "utf-8"},
         )
         if install.returncode:
             detail = (install.stdout + install.stderr).strip()[-1000:]
@@ -3996,7 +3996,7 @@ def validate_post_update_health(plan: dict[str, Any]) -> None:
     if capabilities.get("hooks"):
         hook_dir = subprocess.run(
             ["git", "-C", str(target), "rev-parse", "--git-path", "hooks"],
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             capture_output=True,
             check=False,
         )
@@ -4112,11 +4112,11 @@ def cmd_update_apply(args: argparse.Namespace) -> int:
             doctor_arguments += ["--target", plan["target"]]
             doctor = subprocess.run(
                 [sys.executable, str(checkout / "agentsmith.py"), *doctor_arguments],
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 capture_output=True,
                 check=False,
                 timeout=120,
-                env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+                env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "PYTHONIOENCODING": "utf-8"},
             )
             if doctor.returncode:
                 raise CliError(f"Post-update doctor failed:\n{(doctor.stdout + doctor.stderr).strip()[-1000:]}")
@@ -9645,7 +9645,7 @@ def cmd_scaffold(kind: str, args: argparse.Namespace) -> int:
         item = args.name or "UNTRACKED"
         name = f"handoff-{stamp}.md"
         def git_value(*git_args: str, fallback: str = "n/a") -> str:
-            result = subprocess.run(["git", "-C", str(root), *git_args], capture_output=True, text=True)
+            result = subprocess.run(["git", "-C", str(root), *git_args], capture_output=True, text=True, encoding="utf-8", errors="replace")
             return result.stdout.strip() if result.returncode == 0 and result.stdout.strip() else fallback
         branch = git_value("rev-parse", "--abbrev-ref", "HEAD")
         head = git_value("rev-parse", "HEAD")
@@ -10272,7 +10272,7 @@ def memory_git_identity(target: Path) -> tuple[str | None, str | None, bool]:
 
     def read(index: int, arguments: tuple[str, ...]) -> None:
         try:
-            result = subprocess.run(["git", "-C", str(target), *arguments], text=True, capture_output=True,
+            result = subprocess.run(["git", "-C", str(target), *arguments], text=True, encoding="utf-8", errors="replace", capture_output=True,
                                     timeout=MEMORY_GIT_TIMEOUT_SECONDS)
             values[index] = result.stdout.strip() if result.returncode == 0 else None
         except subprocess.TimeoutExpired:
@@ -10376,7 +10376,9 @@ def cmd_memory_startup_hook(args: argparse.Namespace) -> int:
         if not getattr(sys, "frozen", False):
             invocation.append(str(Path(__file__).resolve()))
         invocation += ["memory", "startup", "--target", cwd, "--json", "--selected-only", "--selection-scope", args.memory_scope]
-        result = subprocess.run(invocation, text=True, capture_output=True, timeout=2)
+        # The child writes UTF-8 whatever the console code page, and the reader expects it.
+        result = subprocess.run(invocation, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=2,
+                                env={**os.environ, "PYTHONIOENCODING": "utf-8"})
         report = json.loads(result.stdout)
         context = report.get("output", "")
         if report.get("complete") is False and not context:
@@ -10925,8 +10927,8 @@ def parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--variant", choices=("all", "base", "pressured"), default="all",
                           help="prompt variant to run (default: every variant a scenario declares)")
     evaluate.add_argument("--hooks", metavar="SOURCE",
-                          help="keep hooks on in this arm: a registered provider name or a hooks JSON file "
-                               "(default: hooks off)")
+                          help="keep hooks on in this arm: guard (the AgentSmith guard, allowing only the trial "
+                               "repository) or a hooks JSON file (default: hooks off)")
     evaluate.add_argument("--arm-name", help="name recorded for this arm (default: the tier, plus +SOURCE with --hooks)")
     evaluate.add_argument("--gate", metavar="THRESHOLDS",
                           help="with --compare: judge each client by thresholds fixed before the run (JSON); "

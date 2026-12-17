@@ -3,6 +3,29 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-16 — Found in a review of the config audit fix: the audit's command recognizer
+  (`config_audit._shell_commands`, which the artifact audit shares) reads only simple commands
+  joined by `;`, `&`, `|` and newlines, and `sh -c`, `env` and assignment prefixes. It gives no
+  finding for a download that runs inside `$(curl …)`, backticks or `<(curl …)`, in a subshell
+  `(curl …) | sh` or a group `{ curl …; } | sh`, behind a wrapper (`curl … | sudo sh`,
+  `time curl … | sh`), or inside `if …; then curl … | sh; fi`. Each was checked to return no
+  finding. Static reading of these forms is out of scope for this audit, which is advisory. Fix
+  direction: follow the guard's handling of substitutions, wrappers and reserved words.
+- [ ] 2026-12-16 — Found while fixing the config audit's lexing cost (entry of 2026-12-11 below), by
+  timing `guard_core.parse_shell`: the guard lexes shell text with `shlex` too, and one long token
+  costs quadratic time there as well: 0.10 s for 100,000 characters and 0.32 s for 200,000 on a Mac.
+  The guard reads payloads up to 1 MiB, so one tool call with a single near-1 MiB word would hold the
+  hook for several seconds before it answers (about 8 s by the same curve). Not yet tried through a
+  client, so what a client does when the hook runs that long is not checked. Fix direction: the linear lexer in `config_audit._split_words`, with
+  the guard's here-document, backtick and redirection handling kept.
+- [ ] 2026-12-14 — Found by reading `evaluate.py` while adding the guard as an evaluation arm; not
+  reproduced, since no standalone build was at hand: a live `agentsmith evaluate` from the
+  standalone build cannot work. The runner starts Python as `sys.executable`, which in that build
+  is the `agentsmith` program itself: each trial's install (`sys.executable agentsmith.py install`),
+  the secret scan of each record, the `{python}` placeholder of a hooks file and the `--hooks
+  guard` hook command all use it. Dry runs and `--compare` do not start Python. Workaround: run
+  live evaluations from a checkout. Fix direction: find a Python on PATH for these calls, as
+  `install --with-guard` does in the standalone build, or refuse `--live` there with that advice.
 - [ ] 2026-12-16 — Found while building pack removal, by reading `uninstall` and then reproduced
   in a temporary project: after `install --with-mcp context7` and `install --uninstall`, a person's
   own `.mcp.json` keeps its servers but comes back reformatted (indented, with a final line break),
@@ -108,14 +131,21 @@ been authorized, so the entries are kept here.
   edited policy, so the call kept failing. Fixed: the message names `agentsmith install --with-guard`
   (with `--global` for a user-wide guard), and a test runs the named command and checks that the
   hook allows calls again.
-- [ ] 2026-12-14 — Found while fixing the Windows secret-scan failure above: 19 calls in
+- [x] 2026-12-14 — Found while fixing the Windows secret-scan failure above: 19 calls in
   `agentsmith.py` run a child process in text mode without an `encoding`, so on Windows they decode
   its output in the code page (often cp1252). Four of them read a path from git:
   `source_release_identity` (`rev-parse --show-toplevel`), `validate_post_update_health`
   (`rev-parse --git-path hooks`), `git_value` and the memory helper's `read`. A folder name with a
   "ü" or another non-ASCII letter would come back garbled, as it did for secret-scan. Not yet
   reproduced for these calls. Fix direction: read git output as UTF-8 with `errors="replace"`, and
-  extend the test that already checks `evaluate.py` for this to `agentsmith.py`.
+  extend the test that already checks `evaluate.py` for this to `agentsmith.py`. Reproduced on a Mac
+  with the Windows default simulated (cp1252): in a repository whose folder and branch hold a "ü",
+  `source_release_identity` found no commit, and `memory_git_identity` and the handoff note gave the
+  branch as "feature-Ã¼". Fixed: all 19 calls read UTF-8 with `errors="replace"`, and the three that
+  start AgentSmith itself (the staged install and doctor of `update apply`, and the startup recall
+  hook) also set `PYTHONIOENCODING=utf-8`, so the child writes what the parent reads.
+  `scripts/test-subprocess-encoding.py` fails on any text-mode call in `agentsmith.py` that names no
+  encoding, and repeats the three reproductions.
 - [x] 2026-12-13 — Found by the Windows CI runner on the pull request for the evaluation runner 7:
   in a project installed by the test and made a Git repository with `git init` and `git add`, the
   verify phase `.agentsmith\agentsmith.cmd secret-scan --all` stopped with "needs a Git
@@ -164,23 +194,36 @@ been authorized, so the entries are kept here.
   `docs/08-how-to-add-a-profile.md` said "none of the eight profiles fits well, write a ninth",
   but ten profiles ship (nine primary profiles and the `autonomous-loops` modifier). Fixed: the
   sentence no longer names a count, so it cannot go stale again.
-- [ ] 2026-12-10 — Found while building the tool-call guard: the advisory config audit
+- [x] 2026-12-10 — Found while building the tool-call guard: the advisory config audit
   (`config_audit._shell_commands`) misses a download-and-execute or an unpinned launcher that
   follows a newline or a `#` inside a word. `shlex` treats a newline as plain whitespace, so
   `true` + newline + `curl … | bash` reads as one command named `true`; and `shlex` starts a comment
   at any `#`, so `echo a#b; curl … | bash` loses everything after the `#`. Both return no finding
   today; `curl … | bash` alone is found. Fix direction: the guard's recognizer in `guard_core.py`
-  (newline as a separator, no comment stripping), or share it once the guard ships.
+  (newline as a separator, no comment stripping), or share it once the guard ships. Fixed in
+  `config_audit.py`: a newline separates commands, and `#` starts a comment only at the start of a
+  word, as in bash. A first version read every `#` as a plain character, as the guard does; a
+  review showed that an apostrophe inside a real comment (`true; # don't` + newline +
+  `curl … | sh`) then opened a quote that hid the download, and that `echo done # don't remove`
+  made the file unreadable. The audit does not call `guard_core.parse_shell`: that also lexes with `shlex` (see
+  the next entry), and it lists the shell after `sh -c` as a command of its own, which would make
+  the audit's "download, then a shell" rule flag `bash -c "curl -o file URL"`. A quoted or
+  escaped `;`, `&` or `|` is now read as text, as the shell reads it, where `shlex` made it a
+  separator.
 - [x] 2026-12-10 — Found while adding the guard's mutants: `scripts/test-guard-mutations.py` copied
   only tracked files, so a new guard and its tests could not be swept before their first commit
   (the mutant's file was missing from the copy). Fixed: the sweep copies what `git add -A` would
   stage, tracked files plus untracked files Git does not ignore.
-- [ ] 2026-12-11 — Found while timing the artifact audit on hostile input: the shared command
+- [x] 2026-12-11 — Found while timing the artifact audit on hostile input: the shared command
   recognizer in `config_audit.py` lexes with `shlex`, which grows each token one character at a
   time. One long token costs quadratic time: 0.11 s for 100,000 characters, 0.36 s for 200,000 and
   1.40 s for 400,000 on a Mac. A hook command near the 1 MiB read limit would hold `audit-config` for
   about ten seconds. `artifact_audit.py` avoids it by lexing only lines under 16 KiB that name a
   download tool or a package launcher. Fix direction: apply the same bound in `config_audit.py`.
+  Fixed: `config_audit.py` no longer uses `shlex`. A small lexer joins each word from regular
+  expression matches once, so the cost is linear: a 200,000-character token, a 200,000-character
+  `bash -c` script and 50,000 quoted pieces in one word each take well under 0.25 s, which a test
+  checks.
 - [x] 2026-12-11 — Found by the new artifact audit on the bundled skills: the `new-research`
   description named `docs/research/<slug>.md`. The Agent Skills rules forbid XML tags in a
   description, and the skill packaging check refuses any `<` or `>`. Fixed: the description now

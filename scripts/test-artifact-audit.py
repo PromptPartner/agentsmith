@@ -109,6 +109,21 @@ class TempCase(unittest.TestCase):
             self.skipTest(f"symbolic links unavailable here: {exc}")
 
 
+class QuotedLineMemoryTests(unittest.TestCase):
+    def test_a_long_quoted_script_line_is_masked_in_bounded_memory(self):
+        # One repeat per character kept a backtracking record per character: 123 MB for 1 MB.
+        import tracemalloc
+        line = 'echo "' + "a" * 1_000_000 + '"'
+        tracemalloc.start()
+        try:
+            masked = artifact_audit.LITERAL_QUOTES.sub("''", line)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(masked, "echo ''")
+        self.assertLess(peak, 16_000_000, f"{peak / 1e6:.0f} MB")
+
+
 class BundledSkillTests(unittest.TestCase):
     def test_every_bundled_skill_passes(self):
         folders = sorted(path.parent for path in (ROOT / "skills").glob("*/SKILL.md"))
