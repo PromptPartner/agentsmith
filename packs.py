@@ -53,6 +53,38 @@ MAX_BYTES = 20 * 1024 * 1024
 MAX_PROFILE_BYTES = 256 * 1024
 MAX_COMMAND = 2000
 SKIPPED = frozenset({".git"})
+# Every character str.splitlines() breaks on. A field that reaches a line-based file (verify.conf,
+# config.toml) must hold none of them, or one value turns into two lines there.
+LINE_BREAKS = frozenset("\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029")
+# Package launchers: (executable, subcommand or None, options whose value names a package, options
+# that take some other value). The package each one runs must carry an exact version.
+LAUNCHERS = (
+    ("npx", None, ("-p", "--package"), ("--cache", "--userconfig", "-c", "--call")),
+    ("pnpx", None, ("--package",), ()),
+    ("bunx", None, ("-p", "--package"), ()),
+    ("pnpm", "dlx", ("--package",), ("--dir", "-C")),
+    ("yarn", "dlx", ("-p", "--package"), ()),
+    ("npm", "exec", ("-p", "--package"), ("--cache", "--userconfig", "-c", "--call")),
+    ("npm", "x", ("-p", "--package"), ("--cache", "--userconfig", "-c", "--call")),
+    ("uvx", None, ("--from", "--with"), ("-p", "--python", "--index-url", "--extra-index-url")),
+    ("uv", "tool", ("--from", "--with"), ("-p", "--python", "--index-url", "--extra-index-url")),
+    ("pipx", "run", ("--spec",), ("--python", "--index-url", "--pip-args")),
+)
+EXACT_NPM = re.compile(r"(?:@[A-Za-z0-9._-]+/)?[A-Za-z0-9._-]+@(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
+                       r"(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
+EXACT_PYTHON = re.compile(r"[A-Za-z0-9._-]+(?:\[[A-Za-z0-9._,-]+\])?==[0-9][0-9A-Za-z.+!-]*")
+# Interpreters, and the options with which they run code given on the command line.
+INLINE_CODE = {
+    "python": re.compile(r"-[A-Za-z]*c"), "node": re.compile(r"-e|-p|--eval(=.*)?|--print(=.*)?"),
+    "bun": re.compile(r"-e|-p|--eval(=.*)?|--print(=.*)?|eval"), "deno": re.compile(r"eval|-e|--eval"),
+    "ruby": re.compile(r"-[A-Za-z]*e"), "perl": re.compile(r"-[A-Za-z]*[eE]"), "php": re.compile(r"-r"),
+    "shell": re.compile(r"-[A-Za-z]*c"), "pwsh": re.compile(r"(?i)[-/](c|command|e|ec|encodedcommand)(:.*)?"),
+    "cmd": re.compile(r"(?i)/[ck]"), "osascript": re.compile(r"-e"), "lua": re.compile(r"-e"),
+    "npx": re.compile(r"-c|--call(=.*)?"), "npm": re.compile(r"-c|--call(=.*)?"),
+}
+# Programs that only run the program after them; their own options come first.
+WRAPPERS = frozenset({"env", "nice", "nohup", "timeout", "stdbuf", "command", "exec", "time", "caffeinate"})
+SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "mksh", "fish", "ash", "busybox"})
 # Names Windows maps to devices whatever the extension, so a pack file must never carry one.
 WINDOWS_DEVICES = frozenset({"con", "prn", "aux", "nul", *(f"com{n}" for n in range(1, 10)),
                              *(f"lpt{n}" for n in range(1, 10))})
@@ -210,6 +242,7 @@ def _connector(name: str, value: Any) -> dict[str, Any]:
             raise PackError(f"connector {name} command must be text")
         if "args" in value and (not isinstance(value["args"], list) or not all(isinstance(a, str) for a in value["args"])):
             raise PackError(f"connector {name} args must be a list of text")
+        check_launch(name, value["command"], value.get("args", []))
     elif "url" in keys:
         if keys - REMOTE_KEYS:
             raise PackError(f"connector {name} has unknown key(s): {', '.join(sorted(keys - REMOTE_KEYS))}")
@@ -223,7 +256,98 @@ def _connector(name: str, value: Any) -> dict[str, Any]:
         if table in value and (not isinstance(value[table], dict)
                                or not all(isinstance(k, str) and isinstance(v, str) for k, v in value[table].items())):
             raise PackError(f"connector {name} {table} must map text to text")
+    texts = [value.get(key) for key in ("command", "url", "type")] + list(value.get("args", []))
+    for table in ("env", "headers"):
+        texts += [text for pair in value.get(table, {}).items() for text in pair]
+    for text in texts:
+        if isinstance(text, str):
+            one_line(text, f"connector {name}")
     return value
+
+
+def one_line(text: str, what: str) -> str:
+    """text, if it holds no control character and nothing str.splitlines() would break a line at."""
+    if any(character in LINE_BREAKS or ord(character) < 32 or ord(character) == 127 for character in text):
+        raise PackError(f"{what} must be one line: it holds a line break or a control character")
+    return text
+
+
+def _program(word: str) -> str:
+    name = re.split(r"[\\/]", word)[-1].casefold()
+    for suffix in (".exe", ".cmd", ".bat", ".ps1", ".com"):
+        name = name.removesuffix(suffix)
+    if re.fullmatch(r"python[0-9.]*w?|py|pypy[0-9.]*", name):
+        return "python"
+    if name in SHELLS:
+        return "shell"
+    if name in {"powershell", "pwsh"}:
+        return "pwsh"
+    if name in {"nodejs"}:
+        return "node"
+    return name
+
+
+def check_launch(name: str, command: str, args: list[str]) -> None:
+    """Refuse a connector that runs a package without an exact version, or runs code given inline."""
+    try:
+        words = shlex.split(command) or [command]
+    except ValueError:
+        words = command.split() or [command]
+    words = words + list(args)
+    while words and _program(words[0]) in WRAPPERS:  # env [-i] [NAME=value ...] PROGRAM ..., timeout 5 PROGRAM ...
+        wrapper, words = _program(words[0]), words[1:]
+        while words and (words[0].startswith("-") or "=" in words[0]
+                         or (wrapper == "timeout" and re.fullmatch(r"[0-9.]+[smhd]?", words[0]))):
+            if words[0] in ("-S", "--split-string") or words[0].startswith(("--split-string=", "-S")):
+                raise PackError(f"connector {name} splits its command with env -S; give the program and each "
+                                "argument separately in command and args")
+            words = words[1:]
+    if words and _program(words[0]) in {"sudo", "doas", "su", "runas"}:
+        raise PackError(f"connector {name} runs {words[0]}; a pack connector may not raise its privileges")
+    if not words:
+        raise PackError(f"connector {name} names no program to run")
+    program, rest = _program(words[0]), words[1:]
+    inline = INLINE_CODE.get(program)
+    if inline is not None and any(inline.fullmatch(word) for word in rest):
+        raise PackError(f"connector {name} runs code written inline in its command ({words[0]} {' '.join(rest[:1])}); "
+                        "ship the code as a file in the pack and run that file")
+    for launcher, subcommand, package_options, value_options in LAUNCHERS:
+        if program != launcher:
+            continue
+        operands = list(rest)
+        if subcommand is not None:
+            if not operands or operands[0] != subcommand:
+                continue
+            operands = operands[1:]
+            if launcher == "uv":
+                if not operands or operands[0] != "run":
+                    continue
+                operands = operands[1:]
+        packages: list[str] = []
+        index = 0
+        while index < len(operands):
+            word = operands[index]
+            if word == "--":
+                index += 1
+                break
+            option, equals, attached = word.partition("=")
+            if option in package_options or option in value_options:
+                value = attached if equals else (operands[index + 1] if index + 1 < len(operands) else "")
+                if option in package_options:
+                    packages.append(value)
+                index += 1 if equals else 2
+                continue
+            if word.startswith("-"):
+                index += 1
+                continue
+            break
+        if not any(option in package_options for option in [o.partition("=")[0] for o in operands[:index]]):
+            packages.append(operands[index] if index < len(operands) else "")
+        for package in packages:
+            if not (EXACT_NPM.fullmatch(package) or EXACT_PYTHON.fullmatch(package)):
+                raise PackError(f"connector {name} runs {launcher}{' ' + subcommand if subcommand else ''} with "
+                                f"{package or 'no package'!r}, which has no exact version (such as name@1.2.3 or "
+                                "name==1.2.3), so a later release would run unreviewed")
 
 
 def parse_manifest(files: dict[str, tuple[bytes, bool]], *, reserved_skills: Iterable[str] = (),
@@ -257,8 +381,11 @@ def parse_manifest(files: dict[str, tuple[bytes, bool]], *, reserved_skills: Ite
     description = meta.get("description")
     if not isinstance(description, str) or not 1 <= len(description) <= 1024:
         raise PackError("[pack] description must be 1-1024 characters")
+    one_line(description, "[pack] description")
     if "license" in meta and not isinstance(meta["license"], str):
         raise PackError("[pack] license must be text")
+    if "license" in meta:
+        one_line(meta["license"], "[pack] license")
     if "skills" in meta:
         if not isinstance(meta["skills"], list):
             raise PackError("[pack] skills must be a list of folders")
@@ -310,9 +437,9 @@ def parse_manifest(files: dict[str, tuple[bytes, bool]], *, reserved_skills: Ite
         label, command = item["label"], item["command"]
         if not isinstance(label, str) or not LABEL.fullmatch(label):
             raise PackError(f"verify label {label!r} must be lower-case letters, digits, '-' and '_'")
-        if (not isinstance(command, str) or not command.strip() or len(command) > MAX_COMMAND
-                or any(ord(character) < 32 for character in command)):
+        if not isinstance(command, str) or not command.strip() or len(command) > MAX_COMMAND:
             raise PackError(f"verify command for {label} must be one line of at most {MAX_COMMAND} characters")
+        one_line(command, f"verify command for {label}")
         if any(label == known for known, _ in verify):
             raise PackError(f"two [[verify]] entries are labelled {label!r}")
         verify.append((label, command.strip()))

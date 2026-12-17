@@ -3,6 +3,12 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-17 — Found in a review of packs: before the fix, `install --pack` audits its
+  connectors as an `.mcp.json` file, and those installs passed. The audit's `package-unpinned` check knows only `npx` and `uvx`. An MCP configuration that runs
+  `pnpm dlx`, `bunx`, `npm exec`, `yarn dlx` or `pipx run` without a version, or that runs
+  `python3 -c` code inline, passes `agentsmith audit`. `install --pack` now refuses all of these
+  in pack connectors itself (`packs.check_launch`). Fix direction: share that check with
+  `artifact_audit.check_command` and the config audit.
 - [ ] 2026-12-16 — Found in a review of the config audit fix: the audit's command recognizer
   (`config_audit._shell_commands`, which the artifact audit shares) reads only simple commands
   joined by `;`, `&`, `|` and newlines, and `sh -c`, `env` and assignment prefixes. It gives no
