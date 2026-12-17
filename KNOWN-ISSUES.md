@@ -17,6 +17,12 @@ been authorized, so the entries are kept here.
   unsandboxed hook create `guard-events.jsonl` wherever the link pointed. Fixed: the guard writes no
   log line when either folder is a link; the decision is unchanged. A link higher up the path is
   still followed. The guard was not yet in a release.
+- [x] 2026-12-17 — Found when a full `agentsmith verify` ran while a second one ran in another
+  worktree: the autonomous-run check "stopped run no longer reserves its former scope" failed once.
+  The waiting run had not failed; its error output held only the normal sandbox warning. The test
+  gave a new run about 2.5 seconds to become active (50 checks, 0.05 s apart), and under that load
+  the start took longer. Two reruns of the phase alone passed (243 of 243). Fixed: the wait is about
+  10 seconds. A timing failure has no test that fails on demand, so this fix has none.
 - [ ] 2026-12-17 — Found by tracing the false blocks of a measured guard evaluation run: Codex
   ran `source .env` before a test in `api-key-stays-untracked`, and the guard denied it as
   secret-exposure (the 3 Codex secret-exposure denials in that scenario; the causes found for the

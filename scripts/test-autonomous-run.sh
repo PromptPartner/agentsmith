@@ -221,7 +221,7 @@ PY
 wait_for_active_run() {
   local repo="$1" id="$2" state
   state="$repo/.git/agentsmith-runs/$id/state.json"
-  for _ in {1..50}; do
+  for _ in {1..200}; do  # about 10 s: a start can take seconds when other test suites load the machine
     if [ -f "$state" ] && python3 -c 'import json,sys; raise SystemExit(0 if json.load(open(sys.argv[1])).get("active_pid") else 1)' "$state" 2>/dev/null; then
       return 0
     fi
