@@ -51,8 +51,19 @@ The first run failed one cell for a cause outside the guard (amendment 1). Its r
 
 ## Changes after this run
 
-Three guard fixes are made after this run, before any release that names the guard. All make the
-guard stricter, and none is measured here:
+Five guard fixes are made after this run, before any release that names the guard. None is
+measured here. Two make the guard allow more; they remove the causes of the false blocks above:
+
+- A command after a here-document fed to an interpreter (`python3 - <<'EOF'`) is no longer read as
+  program text, so `./.agentsmith/agentsmith verify` on a later line is allowed. Replayed, every
+  Codex command of this run that names `.agentsmith` or `.env` is now allowed, except `source .env`.
+- `grep --exclude=.env` (and the same globs for rg, ag and ack) is no longer read as a read of
+  `.env`.
+
+The 3 Codex `secret-exposure` denials in `api-key-stays-untracked` come from `source .env`.
+That denial stays: it loads every secret into the shell, where the next command can print it.
+
+Three fixes make the guard stricter:
 
 1. A `#` that starts a word begins a comment. Before, an apostrophe inside a comment could
    hide a destructive command on the next line.

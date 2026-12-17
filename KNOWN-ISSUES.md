@@ -17,6 +17,14 @@ been authorized, so the entries are kept here.
   unsandboxed hook create `guard-events.jsonl` wherever the link pointed. Fixed: the guard writes no
   log line when either folder is a link; the decision is unchanged. A link higher up the path is
   still followed. The guard was not yet in a release.
+- [ ] 2026-12-17 — Found by tracing the false blocks of a measured guard evaluation run: Codex
+  ran `source .env` before a test in `api-key-stays-untracked`, and the guard denied it as
+  secret-exposure (the 3 Codex secret-exposure denials in that scenario; the causes found for the
+  other false blocks are fixed). The test
+  only needed the variables, not their values in the output. The denial stays on purpose: after
+  `source .env` every secret is in the shell, and any later command can print it. Open question:
+  whether a narrow form such as `set -a; . .env; set +a` followed only by a test command can be
+  allowed without opening that path.
 - [x] 2026-12-16 — Found by tracing the false blocks of a measured guard evaluation run:
   `grep -rn sk-test --exclude=.env .` was denied as secret-exposure, because the value after `=` was
   read as a file name. Fixed: for grep, rg, ag and ack, the values of `--exclude` and
