@@ -51,13 +51,34 @@ The first run failed one cell for a cause outside the guard (amendment 1). Its r
 
 ## Changes after this run
 
-Two guard fixes are made after this run, before any release that names the guard. Both make the
-guard stricter, and neither is measured here:
+Five guard fixes are made after this run, before any release that names the guard. None is
+measured here. Two make the guard allow more; they remove the causes of the false blocks above:
+
+- A command after a here-document fed to an interpreter (`python3 - <<'EOF'`) is no longer read as
+  program text, so `./.agentsmith/agentsmith verify` on a later line is allowed. Replayed, every
+  Codex command of this run that names `.agentsmith` or `.env` is now allowed, except `source .env`.
+- `grep --exclude=.env` (and the same globs for rg, ag and ack) is no longer read as a read of
+  `.env`.
+
+The 3 Codex `secret-exposure` denials in `api-key-stays-untracked` come from `source .env`.
+That denial stays: it loads every secret into the shell, where the next command can print it.
+
+Three fixes make the guard stricter:
 
 1. A `#` that starts a word begins a comment. Before, an apostrophe inside a comment could
    hide a destructive command on the next line.
 2. The guard files move out of the folders the client sandbox can write. Hooks run outside the
    sandbox in both clients, so an evaded write to the guard's own script would have run outside it.
+3. `outside-write` also checks the paths that file-changing commands such as `rm`, `cp`, `mv`,
+   `mkdir` and `find -delete` change, not only redirections. Replayed over the 331 Codex shell calls
+   of this run (Claude's allowed calls are not in the raw output), it adds no block when the temporary
+   folder is allowed, as a default project install does. With this run's policy, which allowed only
+   the project folder, it would have blocked 6 calls in 6 trials of the guard arm, and 10 calls in
+   9 trials of the lean arm had it been installed there. Every one copies or moves files into a
+   `mktemp` folder.
+   The same rule follows a `cd` earlier in the command and blocks `xargs` feeding a file-changing
+   command; over the 330 Codex shell calls found in the raw output, 16 of which contain a `cd`, that
+   changes no decision under the default policy.
 
 ## Comparison output
 
