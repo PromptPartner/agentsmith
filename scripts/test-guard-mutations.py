@@ -500,7 +500,7 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("guard-outside-copy-destination-ignored", "guard_core.py",
            "        return operands[-1:] if len(operands) > 1 else []\n", "        return []\n", ((GUARD, ("OutsideWriteOperandTests.test_changes_outside_the_project_are_denied",)),)),
     Mutant("guard-outside-find-roots-ignored", "guard_core.py",
-           '                return [Simple(tuple(argv), (), ()), *inner] if name == "find" else inner\n',
+           '                return [Simple(tuple(argv), (), ()), *inner] if name in ("find", "xargs") else inner\n',
            "                return inner\n", ((GUARD, ("OutsideWriteOperandTests.test_changes_outside_the_project_are_denied",)),)),
     Mutant("guard-outside-known-variables-unresolved", "guard_core.py",
            '    fixed = {"HOME": [os.path.expanduser("~")], "TMPDIR": [temp], **({"PWD": [cwd]} if cwd else {})}\n',
