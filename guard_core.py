@@ -780,8 +780,9 @@ def _expand(words: list[str], writes: tuple[str, ...], reads: tuple[str, ...], d
         for index in range(1, len(argv)):
             if _exe(argv[index]) in _INTERESTING or _interpreter_program(argv[index:]):
                 inner = _expand(argv[index:], writes, reads, depth, escapes)
-                # find -exec rm changes what find found: its own roots count for outside-write.
-                return [Simple(tuple(argv), (), ()), *inner] if name == "find" else inner
+                # find -exec rm changes what find found: its own roots count for outside-write; xargs
+                # hands its command paths from input the check cannot see.
+                return [Simple(tuple(argv), (), ()), *inner] if name in ("find", "xargs") else inner
     return [Simple(tuple(argv), writes, reads)]
 
 
@@ -1133,11 +1134,47 @@ def _bindings(command: str, commands: list[Simple]) -> dict[str, list[str]]:
     return bound
 
 
+_XARGS_VALUE_OPTIONS = {"-a", "--arg-file", "-d", "--delimiter", "-E", "-e", "-I", "-J", "-L", "-l", "-n",
+                        "--max-args", "-P", "--max-procs", "-R", "-s", "--max-chars"}
+_UNSEEN = "`input`"  # a path the command takes from its input; _resolvable reads it as unknown
+
+
+def _xargs_unseen(args: list[str]) -> list[str]:
+    """xargs adds the paths it reads to its command: a command that changes its path operands then
+    changes paths the check cannot see. A copy with a fixed destination (-t DIR, or -I with the
+    destination written out) changes only that destination, which the inner command shows."""
+    index, replace = 0, None
+    while index < len(args) and args[index].startswith("-") and args[index] != "--":
+        option = args[index]
+        if option in ("-I", "-J") and index + 1 < len(args):
+            replace = args[index + 1]
+        elif option.startswith("--replace") or option.startswith("-i"):
+            replace = option.split("=", 1)[1] if "=" in option else (option[2:] or "{}")
+        elif option.startswith(("-I", "-J")):
+            replace = option[2:]
+        index += 2 if option in _XARGS_VALUE_OPTIONS else 1
+    inner = args[index + 1 if index < len(args) and args[index] == "--" else index:]
+    if not inner:
+        return []
+    name = _exe(inner[0])
+    if name in _CHANGE_DESTINATION:
+        rest = inner[1:]
+        fixed = any(arg in ("-t", "--target-directory") or arg.startswith("--target-directory=") for arg in rest) \
+            or (replace is not None and rest and replace not in rest[-1])
+        return [] if fixed else [_UNSEEN]
+    if name in _CHANGE_ALL or (name in ("sed", "perl") and any(
+            re.match(r"-[A-Za-z]*i", arg) or arg.startswith("--in-place") for arg in inner[1:])):
+        return [_UNSEEN]
+    return []
+
+
 def _changed_paths(argv: tuple[str, ...]) -> list[str]:
     """The paths a file-changing command writes, removes or changes, by its operands."""
     if not argv:
         return []
     name, args = _exe(argv[0]), list(argv[1:])
+    if name == "xargs":
+        return _xargs_unseen(args)
     if name == "dd":
         return [arg[3:] for arg in args if arg.startswith("of=")]
     if name == "find":
@@ -1232,8 +1269,44 @@ def _resolvable(target: str, cwd: str | None, bound: dict[str, list[str]] | None
     return resolved
 
 
+_UNKNOWN_DIR = "\x00unknown-folder"  # after a cd the check cannot follow
+
+
+def _after_cd(simple: Simple, here: str | None, bound: dict[str, list[str]] | None) -> str | None:
+    """The working folder after simple runs: cd and pushd move it, popd and cd - go somewhere this
+    check does not track. The move counts for the rest of the text, also past a subshell's end,
+    which only makes the check stricter."""
+    if not simple.argv or _exe(simple.argv[0]) not in ("cd", "pushd", "popd", "chdir"):
+        return here
+    if _exe(simple.argv[0]) == "popd":
+        return _UNKNOWN_DIR
+    args = [arg for arg in simple.argv[1:] if arg not in ("-L", "-P", "-e", "-@", "--")]
+    target = args[0] if args else "~"
+    if target == "-" or target.startswith(("+", "-")):
+        return _UNKNOWN_DIR
+    base = None if here == _UNKNOWN_DIR else here
+    resolved = _resolvable(target, base, bound)
+    if not resolved or len(resolved) != 1:
+        return _UNKNOWN_DIR
+    path = os.path.expanduser(resolved[0])
+    if not os.path.isabs(path):
+        if base is None:
+            return _UNKNOWN_DIR
+        path = os.path.join(base, path)
+    return os.path.normpath(path)
+
+
 def _outside_shell(policy: dict[str, Any], simple: Simple, cwd: str | None,
                    bound: dict[str, list[str]] | None = None) -> list[str]:
+    if cwd == _UNKNOWN_DIR:
+        # After a cd this check cannot follow, a relative path could point anywhere.
+        relative = [target for target in (*simple.writes, *_changed_paths(simple.argv))
+                    if target and target.casefold() not in _DEVICES and not target.startswith("/dev/fd/")
+                    and not os.path.isabs(os.path.expanduser(target))]
+        if relative:
+            return [f"{_exe(simple.argv[0]) if simple.argv else 'a redirection'} changes a path this check "
+                    "cannot resolve"]
+        cwd = None
     for target in simple.writes:
         if not target or target.casefold() in _DEVICES or target.startswith("/dev/fd/"):
             continue
@@ -1270,14 +1343,16 @@ def _shell_hits(policy: dict[str, Any], command: str, cwd: str | None) -> list[t
             pass
     hits: list[tuple[str, str, str]] = []
     bound = _bindings(command, commands)
+    here = cwd  # where relative paths point; a cd moves it for the commands after it
     for simple in commands:
         hits.extend(_integrity_shell(policy, simple, cwd))
         checks = (("destructive-git", lambda: _git_labels(simple.argv)),
                   ("secret-exposure", lambda: _secret_shell(simple, cwd)),
-                  ("outside-write", lambda: _outside_shell(policy, simple, cwd, bound)))
+                  ("outside-write", lambda: _outside_shell(policy, simple, here, bound)))
         for rule_id, labels in checks:
             if rules[rule_id] != "off":
                 hits.extend((rule_id, rules[rule_id], label) for label in labels())
+        here = _after_cd(simple, here, bound)
     return hits
 
 

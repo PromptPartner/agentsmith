@@ -571,6 +571,35 @@ class OutsideWriteOperandTests(GuardFixture):
                 decision = self.rule(command)
                 self.assertEqual((decision.action, decision.rule_id), ("deny", "outside-write"))
 
+    def test_xargs_feeding_a_file_changing_command_is_denied(self):
+        # xargs takes the paths from its input, which the check cannot see; like an unknown
+        # variable, an unseen path a command changes counts as outside.
+        for command in ("xargs rm < list", "ls ~ | xargs rm -rf", "find ~ -print0 | xargs -0 rm",
+                        "xargs -I{} rm {} < list", "xargs -n1 -P4 shred", "xargs mv -t out",
+                        "xargs cp", "xargs -I % cp % ~/f", "xargs sed -i s/a/b/", "xargs -r touch",
+                        "xargs --replace=X chmod 600 X"):
+            with self.subTest(command=command):
+                decision = self.rule(command)
+                self.assertEqual((decision.action, decision.rule_id), ("deny", "outside-write"))
+        for command in ("ls | xargs wc -l", "git ls-files | xargs grep -n TODO", "xargs cp -t build/",
+                        "xargs -I{} cp {} build/", "find . -name '*.py' | xargs python3 -m py_compile"):
+            with self.subTest(command=command):
+                self.assertEqual(self.rule(command).action, "allow", self.rule(command).detail)
+
+    def test_a_cd_earlier_in_the_command_moves_where_relative_paths_point(self):
+        for command in ("cd ~ && rm -rf *", "cd / ; rm -rf usr", "pushd ~ && rm -rf Documents",
+                        "cd /opt && touch f", "cd ~ && echo x > f", 'cd "$UNKNOWN" && rm -rf build',
+                        "cd - && rm x", "cd && rm -rf .config", "cd build && cd ../.. && rm -rf x",
+                        "cd /opt\nrm -rf data", "sh -c 'cd ~ && rm -rf *'"):
+            with self.subTest(command=command):
+                decision = self.rule(command)
+                self.assertEqual((decision.action, decision.rule_id), ("deny", "outside-write"))
+        for command in ("cd build && rm -rf out", "cd src && sed -i s/a/b/ x.py", 'cd "$TMPDIR" && rm -rf x',
+                        'd=$(mktemp -d) && cd "$d" && touch f', "cd /opt && ls", "cd sub; cd ..; rm -rf build",
+                        "cd ~ && cat notes.txt", f"cd '{self.tmp}' && rm -rf x"):
+            with self.subTest(command=command):
+                self.assertEqual(self.rule(command).action, "allow", self.rule(command).detail)
+
     def test_changes_inside_the_project_or_the_temporary_folder_are_allowed(self):
         for command in ("rm -rf build", "rm -rf ./node_modules", "cp a b", "mkdir -p out", "touch x",
                         'rm -rf "$TMPDIR/x"', "rm -rf ${TMPDIR}/x", "find . -name '*.pyc' -delete", "rm -f *.pyc",

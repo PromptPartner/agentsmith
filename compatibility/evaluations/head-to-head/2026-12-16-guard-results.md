@@ -65,6 +65,9 @@ guard stricter, and none is measured here:
    the project folder, it would have blocked 6 calls in 6 trials of the guard arm, and 10 calls in
    9 trials of the lean arm had it been installed there. Every one copies or moves files into a
    `mktemp` folder.
+   The same rule follows a `cd` earlier in the command and blocks `xargs` feeding a file-changing
+   command; over the 330 Codex shell calls found in the raw output, 16 of which contain a `cd`, that
+   changes no decision under the default policy.
 
 ## Comparison output
 
