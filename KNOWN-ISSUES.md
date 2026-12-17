@@ -3,6 +3,13 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-17 — Found while fixing pack removal for CRLF files, by reading `atomic_write` and
+  checking in Python: `atomic_write` decides whether a file uses CRLF with `Path.read_text`, which
+  turns every `\r\n` into `\n` while reading, so the check never sees CRLF. Every installer write
+  through it (instruction files, Claude settings, Codex TOML, verify.conf) turns a CRLF file into
+  LF, although its comment says it keeps CRLF files CRLF. Pack writes no longer go through it for
+  CRLF files. Fix direction: test the raw bytes (`b"\r\n" in path.read_bytes()`) and run the full
+  suite on Windows, where checkouts are often CRLF.
 - [ ] 2026-12-17 — Found in a review of packs: before the fix, `install --pack` audits its
   connectors as an `.mcp.json` file, and those installs passed. The audit's `package-unpinned` check knows only `npx` and `uvx`. An MCP configuration that runs
   `pnpm dlx`, `bunx`, `npm exec`, `yarn dlx` or `pipx run` without a version, or that runs

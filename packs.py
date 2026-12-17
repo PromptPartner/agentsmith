@@ -898,7 +898,7 @@ def _write_shared(host: Host, root: Path, relative: str, text: str, records: dic
     host.note_created(path, root)
     new_folder = not os.path.lexists(path.parent)
     saved = host.backup(path) if before is not None else None
-    host.write_text(path, text)
+    _write_like(host, path, text)
     after = sha256(path.read_bytes())
     prior = records.get(relative)
     if isinstance(prior, dict) and before is not None and sha256(before) == prior.get("after"):
@@ -913,8 +913,28 @@ def _write_shared(host: Host, root: Path, relative: str, text: str, records: dic
     host.ok(f"reconciled {path}")
 
 
-def _mcp_text(data: dict[str, Any]) -> str:
-    return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+def _mcp_text(data: dict[str, Any], original: str = "") -> str:
+    """data as JSON, laid out like the person's file: one line stays one line, and an indented file
+    keeps its indent unit. A new or empty file gets two spaces."""
+    body = original.strip()
+    end = "\n" if not original or original.endswith("\n") else ""
+    if body and "\n" not in body:
+        separators = (",", ":") if re.search(r'"\s*:\S', body) and not re.search(r'"\s*: ', body) else (", ", ": ")
+        return json.dumps(data, ensure_ascii=False, separators=separators) + end
+    indent: str | int = 2
+    match = re.search(r"\n([ \t]+)\S", original)
+    if match:
+        indent = match.group(1)
+    return json.dumps(data, indent=indent, ensure_ascii=False) + end
+
+
+def _write_like(host: Host, path: Path, text: str) -> None:
+    """Write text to path with the file's own line endings: a CRLF file stays CRLF."""
+    if path.is_file() and not path.is_symlink() and b"\r\n" in path.read_bytes():
+        data = text.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8")
+        host.write_bytes(path, data, stat.S_IMODE(path.stat().st_mode))
+    else:
+        host.write_text(path, text)
 
 
 def _toml_string(value: str) -> str:
@@ -1152,7 +1172,8 @@ def _apply(host: Host, plan: Plan, target: Path, agents: list[str], installation
             updated.update(pack.connectors)
             if updated != servers or (pack.connectors and "mcpServers" not in data):
                 changed = {**data, "mcpServers": updated} if updated else {k: v for k, v in data.items() if k != "mcpServers"}
-                _write_shared(host, target, ".mcp.json", _mcp_text(changed), records, had_pack_content=had)
+                _write_shared(host, target, ".mcp.json", _mcp_text(changed, _read_text(path)), records,
+                              had_pack_content=had)
         if (pack.connectors or mine) and "codex" in agents:
             path = target / ".codex" / "config.toml"
             old = _read_text(path)
@@ -1236,7 +1257,7 @@ def _take_out(host: Host, target: Path, relative: str, edited: str | None, recor
         return
     host.backup(path)
     if edited.strip() and edited.strip() != "{}":
-        host.write_text(path, edited)
+        _write_like(host, path, edited)
     else:
         host.remove_emptied(path, target, empty)
     if not last and isinstance(record, dict):
@@ -1298,7 +1319,8 @@ def remove(host: Host, target: Path, agents: list[str], leaving: list[dict[str, 
             kept = {key: value for key, value in servers.items() if key not in connectors}
             edited = None
             if kept != servers:
-                edited = _mcp_text({**data, "mcpServers": kept} if kept else {k: v for k, v in data.items() if k != "mcpServers"})
+                edited = _mcp_text({**data, "mcpServers": kept} if kept else {k: v for k, v in data.items() if k != "mcpServers"},
+                                   _read_text(mcp))
             _take_out(host, target, ".mcp.json", edited, records, last=not still, empty="{}\n")
     for relative in (".codex/config.toml", ".harness/verify.conf"):
         path = target.joinpath(*relative.split("/"))

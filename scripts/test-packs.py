@@ -181,7 +181,7 @@ class InstallTests(PackTestCase):
 
     def test_without_pack_and_uninstall_restore_shared_files_byte_for_byte(self) -> None:
         # Files the person already had, in shapes AgentSmith would not write itself.
-        (self.target / ".mcp.json").write_bytes(b'{"mcpServers":{"mine":{"command":"my-server"}}}')
+        (self.target / ".mcp.json").write_bytes(b'{ "mcpServers":{"mine":{"command":"my-server"}} }')
         (self.target / ".codex").mkdir()
         (self.target / ".codex" / "config.toml").write_bytes(b'model = "x"\r\n[mcp_servers.mine]\r\ncommand = "m"\r\n')
         self.assert_ok(self.install())
@@ -198,7 +198,7 @@ class InstallTests(PackTestCase):
         # Install once more, then a full uninstall: the person's own files come back exactly.
         self.assert_ok(self.install("--pack", str(self.make_pack("pack-src-2"))))
         self.assert_ok(self.run_core("install", "--uninstall", "--agent", "claude,codex", "--target", str(self.target)))
-        self.assertEqual((self.target / ".mcp.json").read_bytes(), b'{"mcpServers":{"mine":{"command":"my-server"}}}')
+        self.assertEqual((self.target / ".mcp.json").read_bytes(), b'{ "mcpServers":{"mine":{"command":"my-server"}} }')
         self.assertEqual((self.target / ".codex" / "config.toml").read_bytes(),
                          b'model = "x"\r\n[mcp_servers.mine]\r\ncommand = "m"\r\n')
         self.assertFalse((self.target / ".agentsmith" / "packs").exists())
@@ -232,6 +232,26 @@ class InstallTests(PackTestCase):
         self.assert_ok(result)
         self.assertIn("My own note.", skill.read_text(encoding="utf-8"))
         self.assertIn("preserved", result.stdout + result.stderr)
+
+    def test_removal_after_a_person_edit_keeps_crlf_and_compact_json(self) -> None:
+        self.assert_ok(self.install())
+        verify = self.target / ".harness" / "verify.conf"
+        verify.write_bytes(verify.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+        codex = self.target / ".codex" / "config.toml"
+        codex.parent.mkdir(exist_ok=True)
+        codex.write_bytes(b'[mcp_servers.mine]\r\ncommand = "mine"\r\n')
+        mcp = self.target / ".mcp.json"
+        mcp.write_bytes(b'{"mcpServers":{"mine":{"command":"mine"}}}\n')
+        originals = {path: path.read_bytes() for path in (verify, codex)}
+        self.assert_ok(self.install("--pack", str(self.make_pack())))
+        for path in (verify, codex):
+            self.assertNotIn(b"\n", path.read_bytes().replace(b"\r\n", b""), path)
+            path.write_bytes(path.read_bytes() + b"# my note\r\n")
+        mcp.write_bytes(mcp.read_bytes().replace(b'"command":"mine"', b'"command":"mine2"'))
+        self.assert_ok(self.install("--without-pack", "data-checks"))
+        for path in (verify, codex):
+            self.assertEqual(path.read_bytes(), originals[path] + b"# my note\r\n")
+        self.assertEqual(mcp.read_bytes(), b'{"mcpServers":{"mine":{"command":"mine2"}}}\n')
 
     def test_dry_run_writes_nothing(self) -> None:
         self.assert_ok(self.install())
