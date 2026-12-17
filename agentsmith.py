@@ -5114,6 +5114,7 @@ def prepare_packs(args: argparse.Namespace, target: Path, agents: list[str], pro
             target, agents, requested=requested, without=without, installation=installation, profiles=profiles,
             global_mode=args.global_mode, force=args.force, audit_module=artifact_audit,
             reserved_skills=reserved_skills, reserved_connectors=list(reserved_connectors),
+            user_servers=packs.user_scope_servers(target, home_dir(), codex_home()),
         )
     except (packs.PackError, OSError) as exc:
         raise CliError(f"Pack refused before any write: {exc}") from exc

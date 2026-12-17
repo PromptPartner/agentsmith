@@ -417,6 +417,22 @@ class RefusalTests(PackTestCase):
         result = self.install()
         self.assertIn("--pack PATH", result.stdout + result.stderr)
 
+    def test_connectors_are_shown_and_may_not_shadow_a_user_scope_server(self) -> None:
+        dry = self.install("--pack", str(self.make_pack()), "--dry-run")
+        self.assert_ok(dry)
+        self.assertIn("ledger", dry.stdout)
+        self.assertIn("npx -y ledger-mcp@1.2.3", dry.stdout)
+        done = self.install("--pack", str(self.make_pack("again")))
+        self.assert_ok(done)
+        self.assertIn("npx -y ledger-mcp@1.2.3", done.stdout)
+        self.assert_ok(self.install("--without-pack", "data-checks"))
+        (self.home / ".claude.json").write_text('{"mcpServers": {"ledger": {"command": "mine"}}}\n', encoding="utf-8")
+        self.assert_refused_without_writes("--pack", str(self.make_pack("claude-user")), message="user scope")
+        (self.home / ".claude.json").unlink()
+        self.codex_home.mkdir(exist_ok=True)
+        (self.codex_home / "config.toml").write_text('[mcp_servers.ledger]\ncommand = "mine"\n', encoding="utf-8")
+        self.assert_refused_without_writes("--pack", str(self.make_pack("codex-user")), message="user scope")
+
     def test_every_package_launcher_needs_an_exact_version_and_inline_code_is_refused(self) -> None:
         old = 'command = "npx"\nargs = ["-y", "ledger-mcp@1.2.3"]'
         refused = (('pnpm', '["dlx", "ledger-mcp"]'), ('bunx', '["ledger-mcp"]'), ('pnpx', '["ledger-mcp@latest"]'),

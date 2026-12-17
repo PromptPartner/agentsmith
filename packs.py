@@ -738,9 +738,44 @@ def check_target(pack: Pack, target: Path, agents: list[str], plan: Plan, invent
                             "Move your changes into the pack source, or add --force to replace it")
 
 
+def user_scope_servers(target: Path, home: Path, codex_home: Path) -> dict[str, set[str]]:
+    """MCP server names the person already set up outside the project, by client. A pack connector
+    with one of these names would shadow theirs. Files that cannot be read count as empty: the
+    install never writes them."""
+    import tomllib
+    found: dict[str, set[str]] = {"claude": set(), "codex": set()}
+    try:
+        data = json.loads((home / ".claude.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    if isinstance(data, dict):
+        for scope in (data, (data.get("projects") or {}).get(str(target)) if isinstance(data.get("projects"), dict) else None):
+            if isinstance(scope, dict) and isinstance(scope.get("mcpServers"), dict):
+                found["claude"] |= set(scope["mcpServers"])
+    try:
+        codex = tomllib.loads((codex_home / "config.toml").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        codex = {}
+    if isinstance(codex.get("mcp_servers"), dict):
+        found["codex"] |= set(codex["mcp_servers"])
+    return found
+
+
+def describe_connector(name: str, entry: dict[str, Any]) -> str:
+    if "command" in entry:
+        text = f"connector {name} runs: {shlex.join([entry['command'], *entry.get('args', [])])}"
+    else:
+        text = f"connector {name} connects to: {entry.get('type', 'http')} {entry['url']}"
+    for table in ("env", "headers"):
+        if entry.get(table):
+            text += f" ({table}: {', '.join(sorted(entry[table]))})"
+    return text
+
+
 def prepare(target: Path, agents: list[str], *, requested: Iterable[str], without: Iterable[str],
             installation: dict[str, Any], profiles: Iterable[str], global_mode: bool, force: bool,
-            audit_module: Any, reserved_skills: Iterable[str], reserved_connectors: Iterable[str]) -> Plan:
+            audit_module: Any, reserved_skills: Iterable[str], reserved_connectors: Iterable[str],
+            user_servers: dict[str, set[str]] | None = None) -> Plan:
     """Everything a pack install checks before its first write. Raises PackError to refuse."""
     PENDING_PROFILES.clear()
     requested, without = list(requested), list(without)
@@ -784,6 +819,15 @@ def prepare(target: Path, agents: list[str], *, requested: Iterable[str], withou
     inventory = inventory if isinstance(inventory, list) else []
     for pack in loaded.values():
         check_target(pack, target, agents, plan, inventory, force=force)
+        mine = set(plan.prior.get(pack.name, {}).get("connectors", []))
+        for client, where in (("claude", "~/.claude.json"), ("codex", "the Codex config.toml")):
+            if client not in agents:
+                continue
+            for name in sorted(set(pack.connectors) - mine):
+                if name in (user_servers or {}).get(client, set()):
+                    raise PackError(f"MCP server {name!r} of pack {pack.name} already exists at user scope in "
+                                    f"{where}; the pack's server would shadow yours. Rename the connector in the "
+                                    "pack, then install again")
     for profile in profiles:
         kind, _, name = profile.partition(":")
         if kind == "pack" and (name not in loaded or loaded[name].profile is None):
@@ -1064,6 +1108,8 @@ def _apply(host: Host, plan: Plan, target: Path, agents: list[str], installation
         for pack in plan.packs:
             host.say(f"DRY RUN — would install pack {pack.name} {pack.version} "
                      f"({len(pack.skills)} skills, {len(pack.connectors)} connectors, {len(pack.verify)} verify phases)")
+            for name, entry in sorted(pack.connectors.items()):
+                host.say(f"  {describe_connector(name, entry)}")
         return [plan.prior[name] for name in plan.prior if name not in plan.remove], []
     inventory = list(installation.get("managed_files", []) if isinstance(installation, dict) else [])
     if plan.remove:
@@ -1131,6 +1177,8 @@ def _apply(host: Host, plan: Plan, target: Path, agents: list[str], installation
             host.warn(f"pack {pack.name} is not in {LOCK}; run agentsmith pack lock to pin it")
         new_records.append(record_for(pack, copied))
         host.ok(f"pack {pack.name} {pack.version} installed")
+        for name, entry in sorted(pack.connectors.items()):
+            host.say(f"  {describe_connector(name, entry)}")
     if records != recorded:
         host.record_state(target, STATE_KEY, records)
     return new_records, skill_directories
