@@ -262,6 +262,50 @@ class InstallTests(PackTestCase):
         self.assertEqual(tree(self.target), before)
 
 
+class PersonDataTests(PackTestCase):
+    """A pack never takes, overwrites or deletes something that is the person's."""
+
+    def test_removing_a_codex_only_pack_keeps_the_persons_claude_connector(self) -> None:
+        mcp = self.target / ".mcp.json"
+        mcp.write_text('{"mcpServers": {"ledger": {"command": "personal"}}}\n', encoding="utf-8")
+        before = mcp.read_bytes()
+        source = self.make_pack()
+        self.assert_ok(self.install("--pack", str(source), agents="codex"))
+        self.assertEqual(mcp.read_bytes(), before)
+        # Adding Claude later must not take the person's server over either.
+        self.assert_refused_without_writes("--pack", str(source), message="already exists in .mcp.json")
+        self.assert_ok(self.install("--without-pack", "data-checks", agents="codex"))
+        self.assertEqual(mcp.read_bytes(), before)
+
+    def test_two_packs_in_one_install_cannot_share_a_connector(self) -> None:
+        first = self.make_pack("first")
+        second = self.make_pack("second", BASE_MANIFEST.replace('name = "data-checks"', 'name = "data-checks-b"'))
+        self.assert_refused_without_writes("--pack", str(first), "--pack", str(second),
+                                           message="MCP server 'ledger' is in both pack")
+
+    def test_reinstall_keeps_an_edited_claude_skill_copy(self) -> None:
+        source = self.make_pack()
+        self.assert_ok(self.install("--pack", str(source)))
+        adapter = self.target / ".claude" / "skills" / "reconcile" / "SKILL.md"
+        adapter.write_text(SKILL + "\nMy Claude note.\n", encoding="utf-8")
+        result = self.install("--pack", str(source))
+        self.assert_ok(result)
+        self.assertIn("My Claude note.", adapter.read_text(encoding="utf-8"))
+        self.assertIn("preserved", result.stdout + result.stderr)
+
+    def test_removal_keeps_a_git_repository_made_inside_a_pack_folder(self) -> None:
+        for relative in (".agents/skills/reconcile", ".agentsmith/packs/data-checks"):
+            with self.subTest(folder=relative):
+                self.setUp()
+                self.assert_ok(self.install("--pack", str(self.make_pack())))
+                folder = self.target.joinpath(*relative.split("/"))
+                subprocess.run(["git", "init", "-q", str(folder)], check=True, capture_output=True)
+                result = self.install("--without-pack", "data-checks")
+                self.assert_ok(result)
+                self.assertTrue((folder / ".git").is_dir(), result.stdout + result.stderr)
+                self.assertIn("preserved", result.stdout + result.stderr)
+
+
 class RefusalTests(PackTestCase):
     def setUp(self) -> None:
         super().setUp()

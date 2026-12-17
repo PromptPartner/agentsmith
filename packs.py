@@ -517,7 +517,7 @@ def validate_records(records: Any) -> list[dict[str, Any]]:
         raise PackError("installation packs must be a list")
     names = set()
     for record in records:
-        if not isinstance(record, dict) or set(record) - {"files"} != RECORD_KEYS:
+        if not isinstance(record, dict) or set(record) - {"files", "mcp_json"} != RECORD_KEYS:
             raise PackError("an installation pack record has missing or unknown fields")
         if "files" in record:
             listed = record["files"]
@@ -541,7 +541,28 @@ def validate_records(records: Any) -> list[dict[str, Any]]:
             if (not isinstance(values, list) or len(values) != len(set(values))
                     or not all(isinstance(v, str) and pattern.fullmatch(v) for v in values)):
                 raise PackError(f"installation pack {record['name']} {key} is malformed")
+        if "mcp_json" in record and (not isinstance(record["mcp_json"], list)
+                                     or not set(record["mcp_json"]) <= set(record["connectors"])
+                                     or not all(isinstance(v, str) for v in record["mcp_json"])):
+            raise PackError(f"installation pack {record['name']} mcp_json is malformed")
     return records
+
+
+def mcp_json_names(record: dict[str, Any] | None) -> set[str]:
+    """The connectors a pack wrote into .mcp.json: only those are its to replace or remove there.
+    A Codex-only install writes none, so a server of the same name in .mcp.json stays the person's."""
+    if not record:
+        return set()
+    return set(record.get("mcp_json", record["connectors"]))
+
+
+def holds_skipped(directory: Path) -> bool:
+    """True when a folder the snapshot skips (a .git repository) sits anywhere under directory: the
+    snapshot cannot see it, so the folder is not AgentSmith's alone to replace or delete."""
+    for _, folders, files in os.walk(directory):
+        if SKIPPED & (set(folders) | set(files)):
+            return True
+    return False
 
 
 def validate_file_records(records: Any) -> dict[str, Any]:
@@ -566,9 +587,10 @@ def file_hashes(files: dict[str, tuple[bytes, bool]]) -> dict[str, str]:
     return {path: ("x" if executable else "-") + sha256(data) for path, (data, executable) in sorted(files.items())}
 
 
-def record_for(pack: Pack, copied: bool) -> dict[str, Any]:
+def record_for(pack: Pack, copied: bool, mcp_json: Iterable[str] = ()) -> dict[str, Any]:
     return {"name": pack.name, "version": pack.version, "sha256": pack.digest, "copied": copied,
             "skills": [skill for skill, _ in pack.skills], "connectors": sorted(pack.connectors),
+            "mcp_json": sorted(set(mcp_json) & set(pack.connectors)),
             "profile": pack.profile is not None, "verify": [label for label, _ in pack.verify],
             "files": file_hashes(pack.files)}
 
@@ -707,7 +729,7 @@ def check_target(pack: Pack, target: Path, agents: list[str], plan: Plan, invent
             if os.path.lexists(destination) and not recorded_files(inventory, f"{root}/{skill}/"):
                 raise PackError(f"{root}/{skill} already exists and is not AgentSmith's; pack {pack.name} would "
                                 "replace it. Rename or move that folder, then install again")
-    mine = set(plan.prior.get(pack.name, {}).get("connectors", []))
+    mine = mcp_json_names(plan.prior.get(pack.name))
     if pack.connectors and "claude" in agents:
         servers = _read_mcp(target / ".mcp.json").get("mcpServers", {})
         for name in pack.connectors:
@@ -733,6 +755,9 @@ def check_target(pack: Pack, target: Path, agents: list[str], plan: Plan, invent
         current_digest = tree_digest(snapshot(copy))
         prior = plan.prior.get(pack.name)
         unchanged = prior is not None and current_digest == prior["sha256"]
+        if current_digest != pack.digest and holds_skipped(copy):
+            raise PackError(f"{PACKS_DIRECTORY}/{pack.name} holds a .git folder, which an update would delete. "
+                            "Move it out, then install again")
         if current_digest != pack.digest and not unchanged and not force:
             raise PackError(f"{PACKS_DIRECTORY}/{pack.name} was changed after install or is not AgentSmith's. "
                             "Move your changes into the pack source, or add --force to replace it")
@@ -817,6 +842,14 @@ def prepare(target: Path, agents: list[str], *, requested: Iterable[str], withou
                             "change, then run: agentsmith pack lock")
     inventory = installation.get("managed_files", []) if isinstance(installation, dict) else []
     inventory = inventory if isinstance(inventory, list) else []
+    claimed: dict[tuple[str, str], str] = {}
+    for pack in sorted(loaded.values(), key=lambda pack: pack.name):
+        for kind, names in (("MCP server", sorted(pack.connectors)), ("skill", [skill for skill, _ in pack.skills])):
+            for name in names:
+                other = claimed.setdefault((kind, name), pack.name)
+                if other != pack.name:
+                    raise PackError(f"{kind} {name!r} is in both pack {other} and pack {pack.name}; "
+                                    "rename it in one of them")
     for pack in loaded.values():
         check_target(pack, target, agents, plan, inventory, force=force)
         mine = set(plan.prior.get(pack.name, {}).get("connectors", []))
@@ -979,7 +1012,8 @@ def _install_skill(host: Host, target: Path, agents: list[str], pack: Pack, skil
     recorded = recorded_files(inventory, f".agents/skills/{skill}/")
     current = current_files(canonical) if os.path.lexists(canonical) else None
     wanted = {path: sha256(data) for path, (data, _) in files.items()}
-    if current is not None and recorded and current != recorded and current != wanted:
+    if current is not None and ((recorded and current != recorded and current != wanted)
+                                or (current != wanted and holds_skipped(canonical))):
         host.warn(f"customized pack skill preserved: {canonical}")
         source = snapshot(canonical)
     else:
@@ -991,11 +1025,18 @@ def _install_skill(host: Host, target: Path, agents: list[str], pack: Pack, skil
         source = files
     if "claude" in agents:
         adapter = target / ".claude" / "skills" / skill
-        if current_files(adapter) != {path: sha256(data) for path, (data, _) in source.items()}:
-            if os.path.lexists(adapter):
-                host.remove_tree(adapter)
-            _write_tree(host, adapter, source)
-        installed.append(adapter)
+        have = current_files(adapter) if os.path.lexists(adapter) else None
+        want = {path: sha256(data) for path, (data, _) in source.items()}
+        adapter_recorded = recorded_files(inventory, f".claude/skills/{skill}/")
+        if have is not None and have != want and (
+                (adapter_recorded and have != adapter_recorded) or holds_skipped(adapter)):
+            host.warn(f"customized pack skill preserved: {adapter}")
+        else:
+            if have != want:
+                if os.path.lexists(adapter):
+                    host.remove_tree(adapter)
+                _write_tree(host, adapter, source)
+            installed.append(adapter)
     return installed
 
 
@@ -1162,7 +1203,7 @@ def _apply(host: Host, plan: Plan, target: Path, agents: list[str], installation
             host.ok(f"copied pack {pack.name} {pack.version} to {copy}")
         for skill, folder in pack.skills:
             skill_directories += _install_skill(host, target, agents, pack, skill, folder, inventory)
-        mine = set(prior["connectors"]) if prior else set()
+        mine = mcp_json_names(prior)
         if (pack.connectors or mine) and "claude" in agents:
             path = target / ".mcp.json"
             data = _read_mcp(path)
@@ -1174,7 +1215,7 @@ def _apply(host: Host, plan: Plan, target: Path, agents: list[str], installation
                 changed = {**data, "mcpServers": updated} if updated else {k: v for k, v in data.items() if k != "mcpServers"}
                 _write_shared(host, target, ".mcp.json", _mcp_text(changed, _read_text(path)), records,
                               had_pack_content=had)
-        if (pack.connectors or mine) and "codex" in agents:
+        if (pack.connectors or (prior and prior["connectors"])) and "codex" in agents:
             path = target / ".codex" / "config.toml"
             old = _read_text(path)
             rest = strip_blocks(old, [pack.name])
@@ -1196,7 +1237,8 @@ def _apply(host: Host, plan: Plan, target: Path, agents: list[str], installation
             _write_shared(host, target, ".harness/verify.conf", rendered, records, had_pack_content=rest != old)
         if lock is not None and pack.name not in lock:
             host.warn(f"pack {pack.name} is not in {LOCK}; run agentsmith pack lock to pin it")
-        new_records.append(record_for(pack, copied))
+        written = set(pack.connectors) if "claude" in agents else mcp_json_names(prior)
+        new_records.append(record_for(pack, copied, written))
         host.ok(f"pack {pack.name} {pack.version} installed")
         for name, entry in sorted(pack.connectors.items()):
             host.say(f"  {describe_connector(name, entry)}")
@@ -1272,7 +1314,7 @@ def _remove_tree_if_unchanged(host: Host, directory: Path, recorded: dict[str, s
     if not os.path.lexists(directory):
         return True
     current = current_files(directory)
-    if current is None or current != recorded:
+    if current is None or current != recorded or holds_skipped(directory):
         host.warn(f"modified {what} preserved: {directory}")
         return False
     host.remove_tree(directory)
@@ -1298,15 +1340,15 @@ def remove(host: Host, target: Path, agents: list[str], leaving: list[dict[str, 
         copy = copy_path(target, record["name"])
         if record["copied"] and os.path.lexists(copy):
             files = current_files(copy)
-            if files is not None and tree_digest(snapshot(copy)) == record["sha256"]:
+            if files is not None and tree_digest(snapshot(copy)) == record["sha256"] and not holds_skipped(copy):
                 host.remove_tree(copy)
             else:
                 host.warn(f"modified pack copy preserved: {copy}")
     packs_root = copy_path(target, "x").parent
     if packs_root.is_dir() and not packs_root.is_symlink() and not any(packs_root.iterdir()):
         packs_root.rmdir()
-    connectors = {name for record in leaving for name in record["connectors"]}
-    still = {name for record in remaining for name in record["connectors"]}
+    connectors = {name for record in leaving for name in mcp_json_names(record)}
+    still = {name for record in remaining for name in mcp_json_names(record)}
     mcp = target / ".mcp.json"
     if mcp.is_file() and not mcp.is_symlink():
         try:
