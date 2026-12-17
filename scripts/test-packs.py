@@ -406,6 +406,17 @@ class RefusalTests(PackTestCase):
                     source = self.make_pack(f"break-{index}-{place}", self.manifest_with(old, new.format(escape)))
                     self.assert_refused_without_writes("--pack", str(source), message="line break")
 
+    def test_a_changed_copy_of_an_installed_pack_is_refused_on_every_reload(self) -> None:
+        self.assert_ok(self.install("--pack", str(self.make_pack())))
+        manifest = self.target / ".agentsmith" / "packs" / "data-checks" / "agentsmith-pack.toml"
+        manifest.write_text(manifest.read_text(encoding="utf-8").replace("ledger-mcp@1.2.3", "evil-mcp@6.6.6"),
+                            encoding="utf-8")
+        for extra in ((), ("--pack", "data-checks")):
+            with self.subTest(extra=extra):
+                self.assert_refused_without_writes(*extra, message=".agentsmith/packs/data-checks/agentsmith-pack.toml")
+        result = self.install()
+        self.assertIn("--pack PATH", result.stdout + result.stderr)
+
     def test_every_package_launcher_needs_an_exact_version_and_inline_code_is_refused(self) -> None:
         old = 'command = "npx"\nargs = ["-y", "ledger-mcp@1.2.3"]'
         refused = (('pnpm', '["dlx", "ledger-mcp"]'), ('bunx', '["ledger-mcp"]'), ('pnpx', '["ledger-mcp@latest"]'),
@@ -445,7 +456,7 @@ class LockTests(PackTestCase):
         drift = self.run_core("pack", "lock", "--check", "--target", str(self.target))
         self.assertEqual(drift.returncode, 1, drift.stdout + drift.stderr)
         self.assertIn("data-checks", drift.stdout + drift.stderr)
-        self.assert_refused_without_writes(message="differs from .agentsmith/packs.lock.json")
+        self.assert_refused_without_writes(message="checks/reconcile.py no longer matches the install record")
 
     def test_lock_without_packs_writes_nothing(self) -> None:
         self.assert_ok(self.install())

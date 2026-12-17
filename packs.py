@@ -517,8 +517,16 @@ def validate_records(records: Any) -> list[dict[str, Any]]:
         raise PackError("installation packs must be a list")
     names = set()
     for record in records:
-        if not isinstance(record, dict) or set(record) != RECORD_KEYS:
+        if not isinstance(record, dict) or set(record) - {"files"} != RECORD_KEYS:
             raise PackError("an installation pack record has missing or unknown fields")
+        if "files" in record:
+            listed = record["files"]
+            if (not isinstance(listed, dict) or len(listed) > MAX_FILES
+                    or not all(isinstance(k, str) and isinstance(v, str) and re.fullmatch(r"[x-][0-9a-f]{64}", v)
+                               for k, v in listed.items())):
+                raise PackError(f"installation pack {record.get('name')} files are malformed")
+            for relative in listed:
+                check_relative(relative, f"installation pack {record.get('name')} file")
         if not isinstance(record["name"], str) or not NAME.fullmatch(record["name"]) or record["name"] in names:
             raise PackError("installation pack names must be unique pack names")
         names.add(record["name"])
@@ -554,10 +562,34 @@ def validate_file_records(records: Any) -> dict[str, Any]:
     return records
 
 
+def file_hashes(files: dict[str, tuple[bytes, bool]]) -> dict[str, str]:
+    return {path: ("x" if executable else "-") + sha256(data) for path, (data, executable) in sorted(files.items())}
+
+
 def record_for(pack: Pack, copied: bool) -> dict[str, Any]:
     return {"name": pack.name, "version": pack.version, "sha256": pack.digest, "copied": copied,
             "skills": [skill for skill, _ in pack.skills], "connectors": sorted(pack.connectors),
-            "profile": pack.profile is not None, "verify": [label for label, _ in pack.verify]}
+            "profile": pack.profile is not None, "verify": [label for label, _ in pack.verify],
+            "files": file_hashes(pack.files)}
+
+
+def check_copy_unchanged(folder: Path, record: dict[str, Any]) -> None:
+    """Refuse a pack copy whose bytes differ from what its install recorded: a reload must never
+    quietly pick up an edit (a new connector command, a new verify phase) that nobody reviewed."""
+    files = snapshot(folder)
+    if tree_digest(files) == record["sha256"]:
+        return
+    recorded = record.get("files")
+    where = f"{PACKS_DIRECTORY}/{record['name']}"
+    if isinstance(recorded, dict):
+        current = file_hashes(files)
+        changed = sorted(path for path in set(recorded) | set(current) if recorded.get(path) != current.get(path))
+        shown = ", ".join(f"{where}/{path}" for path in changed[:5]) + (" and more" if len(changed) > 5 else "")
+    else:
+        shown = f"a file in {where}"
+    raise PackError(f"pack {record['name']} changed after install: {shown} no longer matches the install record. "
+                    "AgentSmith will not run or install an unreviewed change. To accept it, install the pack again "
+                    "from its source folder: agentsmith install --pack PATH --force (or put the file back)")
 
 
 def recorded_files(inventory: Iterable[Any], prefix: str) -> dict[str, str]:
@@ -728,6 +760,8 @@ def prepare(target: Path, agents: list[str], *, requested: Iterable[str], withou
     for folder, origin in sources:
         if origin == "name" and not os.path.lexists(folder):
             raise PackError(f"no pack copy {PACKS_DIRECTORY}/{folder.name}; give the pack folder as a path")
+        if origin == "name" and folder.name in plan.prior:
+            check_copy_unchanged(folder, plan.prior[folder.name])
         pack = load(folder, origin=origin, audit_module=audit_module, **reserved)
         if origin == "name" and pack.name != folder.name:
             raise PackError(f"{PACKS_DIRECTORY}/{folder.name} holds pack {pack.name!r}; the folder must carry its name")
@@ -738,6 +772,7 @@ def prepare(target: Path, agents: list[str], *, requested: Iterable[str], withou
         loaded[pack.name] = pack
     for name in plan.prior:  # recorded packs stay installed, from their copies
         if name not in loaded and name not in plan.remove:
+            check_copy_unchanged(plain_copy(target, name), plan.prior[name])
             loaded[name] = load(plain_copy(target, name), origin="name", audit_module=audit_module, **reserved)
     lock = read_lock(target)
     for pack in loaded.values():
