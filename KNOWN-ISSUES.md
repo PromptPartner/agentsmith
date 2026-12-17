@@ -3,6 +3,22 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-17 — Found in a review of packs and reproduced by real install and remove runs:
+  four ways a pack took or deleted what was the person's. Removing a pack installed for Codex
+  alone deleted a server of the same name from the person's `.mcp.json`; two packs in one install
+  could declare the same connector, and the second replaced the first; installing again replaced
+  an edited `.claude/skills` copy; and removal deleted a `.git` folder made inside a pack folder,
+  because the snapshot skips `.git`. Fixed: each pack record lists the servers it wrote to
+  `.mcp.json` and only those are replaced or removed there; a name used by two packs of one install
+  is refused; the `.claude/skills` copy has the same recorded-hash check as `.agents/skills`; and a
+  pack folder holding `.git` is kept with a warning. Packs were not yet in a release.
+- [ ] 2026-12-17 — Found in a review of packs: two checks look at a path and then open it by name,
+  so a program that swaps the path in between wins. (1) Reading a pack source, `snapshot` refuses a
+  link after `lstat`, but `open` follows one, so a file swapped for a link at that moment is read
+  from wherever the link points. (2) On removal, `_backup_bytes` refuses a linked backup and then
+  reads it by name, so a backup swapped in that moment is restored. Both need a local program that
+  already writes in the project or pack folder. Fix direction: open with `O_NOFOLLOW` and check the
+  open file with `fstat`; record the backup's hash and compare the bytes read with it.
 - [ ] 2026-12-17 — Found while fixing pack removal for CRLF files, by reading `atomic_write` and
   checking in Python: `atomic_write` decides whether a file uses CRLF with `Path.read_text`, which
   turns every `\r\n` into `\n` while reading, so the check never sees CRLF. Every installer write
