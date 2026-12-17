@@ -31,6 +31,8 @@ import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
+import shlex
+import shutil
 import stat
 import tempfile
 from typing import Any, Callable, Iterable, NamedTuple
@@ -516,8 +518,15 @@ def _read_mcp(path: Path) -> dict[str, Any]:
     return data
 
 
-def toml_servers(text: str) -> set[str]:
-    return set(re.findall(r"(?m)^\s*\[mcp_servers\.([A-Za-z0-9_-]+)(?:\.[^]]+)?\]\s*$", text))
+def toml_servers(text: str, path: str = "config.toml") -> set[str]:
+    """The MCP server names a Codex config.toml defines, in any TOML spelling (quoted, dotted, inline)."""
+    import tomllib
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise PackError(f"refusing to modify {path}: it is not valid TOML ({exc})") from exc
+    servers = data.get("mcp_servers", {})
+    return set(servers) if isinstance(servers, dict) else set()
 
 
 def verify_labels(text: str) -> set[str]:
@@ -546,7 +555,8 @@ def check_target(pack: Pack, target: Path, agents: list[str], plan: Plan, invent
             if name in owned_connectors or (name in servers and name not in mine):
                 raise PackError(f"MCP server {name!r} already exists in .mcp.json; pack {pack.name} would replace it")
     if pack.connectors and "codex" in agents:
-        foreign = toml_servers(strip_blocks(_read_text(target / ".codex" / "config.toml"), [pack.name]))
+        foreign = toml_servers(strip_blocks(_read_text(target / ".codex" / "config.toml"), [pack.name]),
+                               ".codex/config.toml")
         for name in pack.connectors:
             if name in foreign:
                 raise PackError(f"MCP server {name!r} already exists in .codex/config.toml; "
@@ -763,10 +773,129 @@ def _install_skill(host: Host, target: Path, agents: list[str], pack: Pack, skil
     return installed
 
 
+class Journal:
+    """The state of every path before a pack run first touched it, so a failed run can put it back.
+
+    Each entry is ("missing",), ("link", target), ("file", bytes, mode) or ("dir", entries) where
+    entries maps each relative path below the folder to one of those. Folders a write creates are
+    recorded as missing too, so the rollback removes them again.
+    """
+
+    def __init__(self) -> None:
+        self.saved: dict[str, tuple[Path, tuple[Any, ...]]] = {}
+
+    @staticmethod
+    def capture(path: Path) -> tuple[Any, ...]:
+        if path.is_symlink():
+            return ("link", os.readlink(path))
+        if path.is_file():
+            return ("file", path.read_bytes(), stat.S_IMODE(path.lstat().st_mode))
+        if path.is_dir():
+            entries: dict[str, tuple[Any, ...]] = {}
+            for child in sorted(path.iterdir()):
+                entries[child.name] = Journal.capture(child)
+            return ("dir", entries, stat.S_IMODE(path.lstat().st_mode))
+        if os.path.lexists(path):
+            raise PackError(f"{path} is not a file, folder or link")
+        return ("missing",)
+
+    def keep(self, path: Path) -> None:
+        path = Path(os.path.abspath(path))
+        missing = []
+        parent = path.parent
+        while not os.path.lexists(parent) and parent != parent.parent:
+            missing.append(parent)
+            parent = parent.parent
+        for folder in reversed(missing):  # outermost first, so it is restored (removed) last
+            self.saved.setdefault(str(folder), (folder, ("missing",)))
+        if str(path) not in self.saved:
+            self.saved[str(path)] = (path, self.capture(path))
+
+    @staticmethod
+    def put_back(path: Path, saved: tuple[Any, ...]) -> None:
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        elif path.is_dir():
+            shutil.rmtree(path)
+        elif os.path.lexists(path):
+            path.unlink()
+        kind = saved[0]
+        if kind == "link":
+            os.symlink(saved[1], path)
+        elif kind == "file":
+            path.write_bytes(saved[1])
+            os.chmod(path, saved[2])
+        elif kind == "dir":
+            path.mkdir()
+            for name, entry in saved[1].items():
+                Journal.put_back(path / name, entry)
+            os.chmod(path, saved[2])
+
+    def roll_back(self) -> list[str]:
+        """Restore every path, latest first; returns the paths it could not restore."""
+        failed = []
+        for path, saved in reversed(list(self.saved.values())):
+            try:
+                if saved[0] == "missing" and not os.path.lexists(path):
+                    continue
+                if path.parent.is_dir() or saved[0] == "missing":
+                    self.put_back(path, saved)
+            except OSError:
+                failed.append(str(path))
+        return failed
+
+    def host(self, host: Host, state_file: Callable[[Path], Path]) -> Host:
+        """host, with each write first recording what it is about to change."""
+        def before(function: Callable[..., Any], *keys: Callable[..., Path]) -> Callable[..., Any]:
+            def wrapped(*args: Any) -> Any:
+                for key in keys:
+                    self.keep(key(*args))
+                return function(*args)
+            return wrapped
+
+        def backup(path: Path) -> Path | None:
+            saved = host.backup(path)
+            if saved is not None:
+                self.saved.setdefault(str(Path(os.path.abspath(saved))), (Path(os.path.abspath(saved)), ("missing",)))
+            return saved
+
+        first = lambda path, *_: path  # noqa: E731
+        return host._replace(
+            write_bytes=before(host.write_bytes, first), write_text=before(host.write_text, first), backup=backup,
+            note_created=before(host.note_created, lambda _path, root: state_file(root)),
+            remove_emptied=before(host.remove_emptied, first, lambda _path, root, _empty: state_file(root)),
+            remove_file=before(host.remove_file, first), remove_tree=before(host.remove_tree, first),
+            record_state=before(host.record_state, lambda root, *_: state_file(root)),
+        )
+
+
+def state_file(root: Path) -> Path:
+    return root / ".agentsmith" / "state.json"
+
+
 def apply(host: Host, plan: Plan, target: Path, agents: list[str], installation: dict[str, Any], *,
           dry_run: bool) -> tuple[list[dict[str, Any]], list[Path]]:
     """Remove the packs plan.remove names, then write every pack of the plan. Returns the new
-    installation.packs records and the skill folders to record in managed_files."""
+    installation.packs records and the skill folders to record in managed_files.
+
+    All or nothing: if any step fails after the first write, every file, folder and backup this run
+    touched goes back to the bytes it had before, and the error is raised again."""
+    if dry_run:
+        return _apply(host, plan, target, agents, installation, dry_run=True)
+    journal = Journal()
+    try:
+        return _apply(journal.host(host, state_file), plan, target, agents, installation, dry_run=False)
+    except BaseException:
+        failed = journal.roll_back()
+        if failed:
+            host.warn("could not put back after the failed pack run: " + ", ".join(failed))
+        else:
+            host.warn("pack run failed; every file it changed was put back")
+        raise
+
+
+def _apply(host: Host, plan: Plan, target: Path, agents: list[str], installation: dict[str, Any], *,
+           dry_run: bool) -> tuple[list[dict[str, Any]], list[Path]]:
     if dry_run:
         for name in plan.remove:
             host.say(f"DRY RUN — would remove pack {name}")

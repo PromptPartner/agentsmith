@@ -384,6 +384,16 @@ class RefusalTests(PackTestCase):
         self.assertEqual(copy.read_bytes(), b"print('reconciled')\n")
 
 
+    def test_quoted_and_inline_codex_servers_are_collisions(self) -> None:
+        codex = self.target / ".codex" / "config.toml"
+        codex.parent.mkdir(exist_ok=True)
+        for index, text in enumerate(('\n[mcp_servers."ledger"]\ncommand = "my-ledger"\n',
+                                      '\n[mcp_servers]\nledger = { command = "my-ledger" }\n')):
+            with self.subTest(text=text):
+                codex.write_text(text, encoding="utf-8")
+                self.assert_refused_without_writes("--pack", str(self.make_pack(f"quoted-{index}")),
+                                                   message="already exists in .codex/config.toml")
+
 class LockTests(PackTestCase):
     def test_lock_pins_the_copy_and_install_refuses_a_different_one(self) -> None:
         self.assert_ok(self.install("--pack", str(self.make_pack())))
@@ -409,6 +419,53 @@ class LockTests(PackTestCase):
 
 
 class ModuleTests(unittest.TestCase):
+    def test_a_failure_after_the_first_write_puts_every_byte_back(self) -> None:
+        import agentsmith
+        import artifact_audit
+        case = PackTestCase("setUp")
+        case.setUp()
+        self.addCleanup(case.tearDown)
+        old_env = dict(os.environ)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old_env)))
+        os.environ.update(case.env)
+        case.assert_ok(case.install())
+        mcp = case.target / ".mcp.json"
+        mcp.write_text('{"mcpServers": {"mine": {"command": "mine"}}}\n', encoding="utf-8")
+        source = case.make_pack()
+
+        def full_tree() -> dict[str, object]:
+            result: dict[str, object] = {}
+            for path in sorted(case.target.rglob("*")):
+                relative = path.relative_to(case.target).as_posix()
+                mode = path.lstat().st_mode
+                result[relative] = (mode, path.read_bytes() if path.is_file() else None)
+            return result
+
+        for failing_step in ("config.toml", "verify.conf", "state"):
+            with self.subTest(step=failing_step):
+                installation = case.state()["installation"]
+                plan = packs.prepare(case.target, ["claude", "codex"], requested=[str(source)], without=[],
+                                     installation=installation, profiles=[], global_mode=False, force=False,
+                                     audit_module=artifact_audit, reserved_skills=[], reserved_connectors=[])
+                host = agentsmith.pack_host()
+                real_text, real_state = host.write_text, host.record_state
+
+                def write_text(path: Path, text: str, _step: str = failing_step) -> None:
+                    if path.name == _step:
+                        raise OSError("disk full")
+                    real_text(path, text)
+
+                def record_state(root: Path, key: str, value: object, _step: str = failing_step) -> None:
+                    if _step == "state":
+                        raise OSError("disk full")
+                    real_state(root, key, value)
+
+                host = host._replace(write_text=write_text, record_state=record_state)
+                before = full_tree()
+                with self.assertRaises(OSError):
+                    packs.apply(host, plan, case.target, ["claude", "codex"], installation, dry_run=False)
+                self.assertEqual(full_tree(), before)
+
     def test_update_arguments_rebuild_each_recorded_pack_from_its_copy(self) -> None:
         import agentsmith
         record = {"name": "data-checks", "version": "0.1.0", "sha256": "sha256:" + "0" * 64, "copied": True,

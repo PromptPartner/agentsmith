@@ -451,6 +451,12 @@ MUTANTS: tuple[Mutant, ...] = (
            '    if backup is not None and sha256(backup) == record.get("before"):\n        return "restore"',
            '    if False:\n        return "restore"',
            ((PACKS, ("InstallTests.test_without_pack_and_uninstall_restore_shared_files_byte_for_byte",)),)),
+    Mutant("pack-rollback", "packs.py", "        failed = journal.roll_back()", "        failed = []",
+           ((PACKS, ("ModuleTests.test_a_failure_after_the_first_write_puts_every_byte_back",)),)),
+    Mutant("pack-codex-toml-names", "packs.py",
+           '    return set(servers) if isinstance(servers, dict) else set()\n\n\ndef verify_labels',
+           '    return set()\n\n\ndef verify_labels',
+           ((PACKS, ("RefusalTests.test_quoted_and_inline_codex_servers_are_collisions",)),)),
     # Control: a docstring edit changes no behaviour, so it must survive.
     Mutant("control-docstring", "risk_map.py",
            '"""Return the higher tier: a reviewer can raise a recorded tier, never lower it."""',
