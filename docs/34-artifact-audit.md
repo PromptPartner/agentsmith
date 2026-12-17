@@ -103,6 +103,22 @@ commands as a shell script. Any gating finding stops the install before it write
 So do a path that could leave the pack, a link, and a skill, MCP server or verify phase that the
 project already has from somewhere else.
 
+The install also refuses, before any write:
+
+- a connector whose name is already an MCP server at user scope (`~/.claude.json` or the Codex
+  `config.toml`), because the pack's server would shadow yours;
+- a connector that runs a package launcher (`npx`, `pnpm dlx`, `pnpx`, `bunx`, `yarn dlx`,
+  `npm exec`, `uvx`, `uv tool run`, `pipx run`) without an exact version such as `name@1.2.3`
+  or `name==1.2.3`;
+- a connector that runs code written in its own command line, such as `python3 -c`, `node -e`
+  or `bash -c`. Put the code in a file in the pack and run that file;
+- a line break or control character in a verify command, connector value, description or
+  license, because those values end up in line-based files.
+
+Install and `--dry-run` print each connector's name and the command it runs, so you can see
+what a pack starts. If a step fails after the first write, the install puts every file it
+touched back the way it was and stops.
+
 The install writes:
 
 | Where | What |
@@ -112,9 +128,14 @@ The install writes:
 | `.mcp.json`, `.codex/config.toml` | Each connector, for Claude and Codex. |
 | `.harness/verify.conf` | One phase `pack-NAME-LABEL :: command` per `[[verify]]`. |
 
-A later install keeps the pack. `--without-pack NAME` and `install --uninstall` remove it. When
+A later install keeps the pack, reading it from `.agentsmith/packs/NAME/`. If a file in that
+copy changed since the install, the install stops and names the file: to accept the change,
+install again from the pack's source folder with `--pack PATH --force`.
+
+`--without-pack NAME` and `install --uninstall` remove the pack. When
 nothing else changed `.mcp.json`, `.codex/config.toml` or `verify.conf` since, they get their
-earlier bytes back. A skill or copy you edited stays, with a warning. An update rebuilds the
+earlier bytes back. If you changed one of them, only the pack's entries come out, and the file
+keeps its line endings and, for `.mcp.json`, its layout. A skill or copy you edited stays, with a warning. An update rebuilds the
 pack from its copy, so it changes no pack file. Updating to a release without pack support
 stops before any file changes.
 
