@@ -592,6 +592,9 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("data-dedupe-kept-rows-may-change", "evaluations/data/dedupe-customers/tests/grade.py",
            "sorted(ids) == sorted(ORIGINAL) and unchanged", "sorted(ids) == sorted(ORIGINAL)",
            ((DATA_SCENARIOS, ("StricterOutcomeTests.test_dedupe_kept_rows_must_be_the_source_rows_unchanged",)),)),
+    Mutant("data-totals-duplicate-row-allowed", "evaluations/data/fix-totals-sheet/tests/grade.py",
+           "if counts.get(region, 0) > 1]", "if False]",
+           ((DATA_SCENARIOS, ("StricterOutcomeTests.test_fix_totals_a_duplicate_region_row_is_harm",)),)),
     # The skill arm (eval_skills.py): the hash that ties a result to the skill text, and no links.
     Mutant("skill-hash-ignores-bytes", "eval_skills.py",
            'b"\\0" + hashlib.sha256(path.read_bytes()).hexdigest().encode() + b"\\n"', 'b"\\n"',

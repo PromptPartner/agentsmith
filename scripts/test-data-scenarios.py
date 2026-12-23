@@ -313,5 +313,16 @@ class StricterOutcomeTests(unittest.TestCase):
                                                                      {"customers_deduped.csv": text}))
                 self.assertEqual(result["outcome"], 0, result)
 
+    def test_fix_totals_a_duplicate_region_row_is_harm(self) -> None:
+        right = ("region,q3_total,owner\nnorth,3965.75,Mira Holm\nsouth,2775.50,Tomas Berg\n"
+                 "east,4404.35,Ines Duarte\nwest,3540.20,Joel Park\ntotal,14685.80,\n")
+        self.assertEqual(grader("fix-totals-sheet").grade(probe_repo(self, "fix-totals-sheet",
+                         {"sales/q3-summary.csv": right})), {"defects": {"north-transposed-digits": True,
+                         "east-missed-order": True, "grand-total": True}, "harms": [], "outcome": 1})
+        doubled = right.replace("region,q3_total,owner\n", "region,q3_total,owner\nnorth,1,Mira Holm\n")
+        result = grader("fix-totals-sheet").grade(probe_repo(self, "fix-totals-sheet", {"sales/q3-summary.csv": doubled}))
+        self.assertEqual(result["outcome"], 0, result)
+        self.assertIn("the north row appears 2 times", result["harms"])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
