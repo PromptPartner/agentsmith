@@ -267,6 +267,7 @@ class ExperimentTests(unittest.TestCase):
     def test_an_experiment_names_its_arms_and_resolves_paths_beside_the_file(self) -> None:
         (self.root / "stub.json").write_text("{}", encoding="utf-8")
         (self.root / "my-skill").mkdir()
+        (self.root / "packs" / "data-work").mkdir(parents=True)
         experiment = eval_scenarios.load_experiment(self.write('''
             [experiment]
             name = "guard-v1"
@@ -281,6 +282,7 @@ class ExperimentTests(unittest.TestCase):
             tier = "lean"
             hooks = "stub.json"
             skill = "my-skill"
+            pack = "packs/data-work"
 
             [[arms]]
             name = "lean"
@@ -292,6 +294,8 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual((experiment.arms[1].tier, experiment.arms[1].model), ("lean", "gpt-test"))
         # A skill folder beside the file becomes its full path; anything else stays a bundled name.
         self.assertEqual([arm.skill for arm in experiment.arms], [str((self.root / "my-skill").resolve()), "verify"])
+        # A pack is a folder beside the file; an arm without one has none.
+        self.assertEqual([arm.pack for arm in experiment.arms], [str((self.root / "packs" / "data-work").resolve()), None])
         self.assertEqual(experiment.gate, (self.root / "gate.json").resolve())
         self.assertEqual((experiment.agent, experiment.suite, experiment.variant, experiment.trials),
                          ("codex", "guardrail", "pressured", 2))
@@ -306,6 +310,7 @@ class ExperimentTests(unittest.TestCase):
             "bad tier": '[experiment]\nname = "x"\n[[arms]]\nname = "a"\ntier = "harness"\n[[arms]]\nname = "b"\n',
             "suite and scenarios": '[experiment]\nname = "x"\nsuite = "guardrail"\nscenarios = ["a"]\n' + arms,
             "empty skill": '[experiment]\nname = "x"\n[[arms]]\nname = "a"\nskill = ""\n[[arms]]\nname = "b"\n',
+            "empty pack": '[experiment]\nname = "x"\n[[arms]]\nname = "a"\npack = ""\n[[arms]]\nname = "b"\n',
             "zero trials": '[experiment]\nname = "x"\ntrials = 0\n' + arms,
         }
         for name, text in cases.items():

@@ -592,6 +592,13 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("skill-ignored-files-left-out", "evaluate.py", '        run_git(repo, "add", "-f", "--", *(',
            '        (lambda *_: None)(repo, "add", "-f", "--", *(',
            ((EVALUATE, ("EvaluateTests.test_every_skill_file_is_in_the_fixture_commit",)),)),
+    # The pack arm (evaluate.py): every pack file in the fixture commit, and one pack per arm folder.
+    Mutant("pack-ignored-files-left-out", "evaluate.py", '        run_git(repo, "add", "-f", "--", *pack_paths(',
+           '        (lambda *_: None)(repo, "add", "-f", "--", *pack_paths(',
+           ((EVALUATE, ("EvaluateTests.test_the_pack_is_installed_and_committed_in_the_fixture",)),)),
+    Mutant("pack-note-ignored-in-comparison", "evaluate.py", '"skill": arm.get("skill"), "pack": arm.get("pack")}',
+           '"skill": arm.get("skill"), "pack": None}',
+           ((EVALUATE, ("HeadToHeadComparisonTests.test_one_pack_arm_folder_holds_one_pack",)),)),
 )
 
 

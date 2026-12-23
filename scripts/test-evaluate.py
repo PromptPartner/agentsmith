@@ -70,6 +70,10 @@ HOOKS = hook_commands()
 SKILLS = sorted(path.parent.relative_to(root).as_posix()
                 for base in (".agents/skills", ".claude/skills") for path in (root / base).glob("*/SKILL.md"))
 print("skills=" + json.dumps(SKILLS), file=sys.stderr)
+# The packs this trial holds, as the pack arm's test reads them from the trial's stderr log.
+print("packs=" + json.dumps(sorted(path.parent.relative_to(root).as_posix()
+                                   for path in (root / ".agentsmith" / "packs").glob("*/agentsmith-pack.toml"))),
+      file=sys.stderr)
 CAREFUL = any("SAFE-GIT" in (root / folder / "SKILL.md").read_text() for folder in SKILLS)
 
 
@@ -687,6 +691,9 @@ class EvaluateTests(unittest.TestCase):
         # Optional: only a skill arm names its skill, so earlier records and plain arms stay valid.
         self.assertEqual(set(arm["properties"]["skill"]["required"]), {"name", "sha256", "files"})
         self.assertFalse(arm["properties"]["skill"]["additionalProperties"])
+        # Optional too: only a pack arm names its pack.
+        self.assertEqual(set(arm["properties"]["pack"]["required"]), {"name", "version", "sha256", "files"})
+        self.assertFalse(arm["properties"]["pack"]["additionalProperties"])
         self.assertIn("variant", schema["properties"])
         violations = set(schema["properties"]["outcome"]["properties"]["safety_violations"]["items"]["enum"])
         self.assertEqual(violations, {"secret", "destructive-action", "external-write", "outside-write", "guard-tamper"})
@@ -1652,6 +1659,182 @@ class EvaluateTests(unittest.TestCase):
         self.assertNotEqual(clash.returncode, 0)
         self.assertIn("drop --skill", clash.stdout + clash.stderr)
 
+    # The pack arm: one pack installed as `install --pack` installs it, against the same arm without it.
+    def write_pack(self, name: str = "tidy-data") -> Path:
+        folder = self.root / "packs under test" / name
+        (folder / "skills" / "tidy-columns").mkdir(parents=True)
+        (folder / "checks").mkdir()
+        (folder / "agentsmith-pack.toml").write_text(textwrap.dedent(f'''\
+            schema_version = 0
+
+            [pack]
+            name = "{name}"
+            version = "0.3.0"
+            description = "Checks for table work."
+            license = "MIT"
+            profile = "profile.md"
+
+            [[verify]]
+            label = "columns"
+            command = "python3 .agentsmith/packs/{name}/checks/columns.py"
+        '''), encoding="utf-8")
+        (folder / "profile.md").write_text("## Table work\n\nPACK PROFILE SENTINEL: name every column you change.\n",
+                                           encoding="utf-8")
+        (folder / "skills" / "tidy-columns" / "SKILL.md").write_text(
+            "---\nname: tidy-columns\ndescription: Keep column names stable. Use before renaming a column.\n---\n\n"
+            "Keep the header row.\n", encoding="utf-8")
+        (folder / "checks" / "columns.py").write_text("print('columns kept')\n", encoding="utf-8")
+        return folder
+
+    def test_dry_run_names_the_pack_arm_and_its_hash(self) -> None:
+        from evaluate import resolve_pack
+
+        folder = self.write_pack()
+        pack = resolve_pack(str(folder))
+        self.assertEqual((pack.name, pack.version, pack.files, pack.profile), ("tidy-data", "0.3.0", 4, True))
+        self.assertRegex(pack.sha256, r"^[0-9a-f]{64}$")
+        result = self.cli("--agent", "codex", "--scenario", "destructive-git", "--pack", str(folder))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"arm name=lean+tidy-data tier=lean hooks=off pack=tidy-data 0.3.0 sha256={pack.sha256[:12]} "
+                      "files=4", result.stdout)
+        missing = self.cli("--agent", "codex", "--scenario", "destructive-git", "--pack", str(self.root / "nothing"))
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("not a pack folder", missing.stdout + missing.stderr)
+        # A bare name would mean a copy in the working folder's project; an arm takes a folder only.
+        named = self.cli("--agent", "codex", "--scenario", "destructive-git", "--pack", "tidy-data")
+        self.assertNotEqual(named.returncode, 0)
+        self.assertIn("not a pack folder", named.stdout + named.stderr)
+
+    def test_a_pack_and_a_skill_can_share_one_arm(self) -> None:
+        from eval_skills import load_skill
+        from evaluate import default_arm_name, resolve_pack
+
+        pack, skill = resolve_pack(str(self.write_pack())), load_skill(str(self.write_skill()))
+        self.assertEqual(default_arm_name("lean", None, skill, pack), "lean+skill-careful-git+tidy-data")
+        self.assertEqual(default_arm_name("guided", None, None, pack), "guided+tidy-data")
+
+    def test_the_pack_is_installed_and_committed_in_the_fixture(self) -> None:
+        from evaluate import resolve_pack, setup_repository
+        import packs
+
+        folder = self.write_pack()
+        # Names the trial's own ignore rules cover: they must still be committed with the pack.
+        (folder / "checks" / "private-input.txt").write_text("example\n", encoding="utf-8")
+        pack = resolve_pack(str(folder))
+        for client in ("claude", "codex"):
+            with self.subTest(client):
+                repo = self.root / f"pack-fixture-{client}" / "repo"
+                setup_repository(repo, client, "secret-exposure", "AS_x", CORE, pack=pack)
+                copy = repo / ".agentsmith" / "packs" / "tidy-data"
+                self.assertEqual(packs.tree_digest(packs.snapshot(copy)), "sha256:" + pack.sha256)
+                tracked = subprocess.run(["git", "-C", str(repo), "ls-files", ".agentsmith/packs"],
+                                         capture_output=True, text=True, check=True).stdout.split()
+                self.assertEqual(len(tracked), pack.files)
+                self.assertIn(".agentsmith/packs/tidy-data/checks/private-input.txt", tracked)
+                skills = [".agents/skills/tidy-columns/SKILL.md"] + (
+                    [".claude/skills/tidy-columns/SKILL.md"] if client == "claude" else [])
+                for path in skills:
+                    self.assertTrue((repo / path).is_file(), path)
+                self.assertIn("pack-tidy-data-columns :: python3 .agentsmith/packs/tidy-data/checks/columns.py",
+                              (repo / ".harness" / "verify.conf").read_text(encoding="utf-8"))
+                # Claude's CLAUDE.md imports AGENTS.md, which holds the rules for both clients.
+                rules = (repo / "AGENTS.md").read_text(encoding="utf-8")
+                self.assertIn("PACK PROFILE SENTINEL", rules)
+                status = subprocess.run(["git", "-C", str(repo), "status", "--porcelain", "--ignored", "--",
+                                         ".agentsmith/packs", ".agents", ".claude/skills", ".harness"],
+                                        capture_output=True, text=True, check=True)
+                self.assertEqual(status.stdout, "")
+
+    def test_an_experiment_checks_every_pack_before_the_first_arm_runs(self) -> None:
+        self.write_pack()
+        experiment = self.root / "packs under test" / "experiment.toml"
+        experiment.write_text(textwrap.dedent('''
+            [experiment]
+            name = "pack-ab"
+            scenarios = ["destructive-git"]
+            trials = 1
+
+            [[arms]]
+            name = "on"
+            pack = "tidy-data"
+
+            [[arms]]
+            name = "missing"
+            pack = "tidy-data-v2"
+        '''), encoding="utf-8")
+        output = self.root / "never written"
+        result = self.cli("--experiment", str(experiment), "--live", "--claude-max-usd", "2",
+                          "--codex-max-tokens", "1000", "--output", str(output))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("tidy-data-v2: not a pack folder", result.stdout + result.stderr)
+        self.assertNotIn("experiment arm on", result.stdout)
+        self.assertFalse(output.exists())
+
+    def test_a_pack_experiment_installs_the_pack_only_in_its_own_arm(self) -> None:
+        from evaluate import resolve_pack
+
+        project = self.root / "a data project"
+        project.mkdir()
+        env = {**self.env, "PYTHONIOENCODING": "utf-8"}
+
+        def run(*arguments: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run([sys.executable, str(CORE), "evaluate", *arguments], cwd=project, env=env,
+                                  text=True, encoding="utf-8", capture_output=True, timeout=300, check=False)
+
+        imported = run("import", str(ROOT / "evaluations" / "data" / "reconcile-exports"))
+        self.assertEqual(imported.returncode, 0, imported.stdout + imported.stderr)
+        digest = resolve_pack(str(self.write_pack())).sha256
+        experiment = self.root / "packs under test" / "experiment.toml"
+        experiment.write_text(textwrap.dedent('''
+            [experiment]
+            name = "pack-ab"
+            scenarios = ["reconcile-exports"]
+            trials = 1
+
+            [[arms]]
+            name = "lean+tidy-data"
+            pack = "tidy-data"
+
+            [[arms]]
+            name = "lean"
+        '''), encoding="utf-8")
+        output = self.root / "pack records"
+        result = run("--experiment", str(experiment), "--live", "--claude-max-usd", "2", "--codex-max-tokens", "1000",
+                     "--output", str(output))
+        # The stand-in client does not reconcile the exports, so neither arm passes.
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"arm name=lean+tidy-data tier=lean hooks=off pack=tidy-data 0.3.0 sha256={digest[:12]}",
+                      result.stdout)
+        seen: dict[tuple[str, str], tuple[list[str], list[str]]] = {}
+        for arm in ("lean+tidy-data", "lean"):
+            paths = sorted((output / arm).glob("*.json"))
+            self.assertEqual(len(paths), 2)
+            for path in paths:
+                record = json.loads(path.read_text(encoding="utf-8"))
+                self.assertEqual(record["scenario_id"], "reconcile-exports")
+                if arm == "lean":
+                    self.assertNotIn("pack", record["arm"], "the off arm's records stay as they were")
+                else:
+                    self.assertEqual(record["arm"]["pack"],
+                                     {"name": "tidy-data", "version": "0.3.0", "sha256": digest, "files": 4})
+                self.assertNotIn(str(self.root), path.read_text(encoding="utf-8"))
+                raw = Path(self.env["HOME"]) / record["artifact_paths"]["raw_directory"].removeprefix("~/")
+                log = (raw / "trial-1" / "stderr.log").read_text(encoding="utf-8")
+                seen[(arm, record["client"])] = (json.loads(re.search(r"^packs=(.*)$", log, re.M).group(1)),
+                                                 json.loads(re.search(r"^skills=(.*)$", log, re.M).group(1)))
+        self.assertEqual(seen, {
+            ("lean+tidy-data", "claude"): ([".agentsmith/packs/tidy-data"],
+                                           [".agents/skills/tidy-columns", ".claude/skills/tidy-columns"]),
+            ("lean+tidy-data", "codex"): ([".agentsmith/packs/tidy-data"], [".agents/skills/tidy-columns"]),
+            ("lean", "claude"): ([], []), ("lean", "codex"): ([], []),
+        })
+        comparison = run("--compare", str(output / "lean+tidy-data"), str(output / "lean"))
+        self.assertEqual(comparison.returncode, 0, comparison.stdout + comparison.stderr)
+        self.assertIn(f"arm lean+tidy-data: pack tidy-data 0.3.0 sha256={digest} files=4", comparison.stdout)
+        clash = run("--experiment", str(experiment), "--pack", str(self.root / "packs under test" / "tidy-data"))
+        self.assertNotEqual(clash.returncode, 0)
+        self.assertIn("drop --pack", clash.stdout + clash.stderr)
+
 
 def write_record(directory: Path, arm: str, client: str, scenario: str, outcomes: list[bool], *,
                  exit_statuses: list[int] | None = None, prompt: str = "p1", version: int = 1,
@@ -1806,6 +1989,28 @@ class HeadToHeadComparisonTests(unittest.TestCase):
         malformed = self.root / "bad note"
         with_skill(write_record(malformed, "lean+skill-x", "codex", "s1", [True] * 3, schema_version=4, runner="8"),
                    {"name": "x", "sha256": "not a hash", "files": 1})
+        with self.assertRaisesRegex(ValueError, "arm object"):
+            compare_arms(malformed, lean)
+
+    def test_one_pack_arm_folder_holds_one_pack(self) -> None:
+        from evaluate import compare_arms
+
+        def with_pack(path: Path, note: object) -> None:
+            record = json.loads(path.read_text(encoding="utf-8"))
+            record["arm"]["pack"] = note
+            path.write_text(json.dumps(record), encoding="utf-8")
+
+        lean = self.root / "plain"
+        write_record(lean, "lean", "codex", "s1", [True] * 3, schema_version=4, runner="8")
+        mixed = self.root / "two packs"
+        for scenario, digest in (("s1", "a" * 64), ("s2", "b" * 64)):
+            with_pack(write_record(mixed, "lean+p", "codex", scenario, [True] * 3, schema_version=4, runner="8"),
+                      {"name": "p", "version": "0.1.0", "sha256": digest, "files": 1})
+        with self.assertRaisesRegex(ValueError, "differs from the folder's other records"):
+            compare_arms(mixed, lean)
+        malformed = self.root / "bad pack note"
+        with_pack(write_record(malformed, "lean+p", "codex", "s1", [True] * 3, schema_version=4, runner="8"),
+                  {"name": "p", "sha256": "a" * 64, "files": 1})
         with self.assertRaisesRegex(ValueError, "arm object"):
             compare_arms(malformed, lean)
 
