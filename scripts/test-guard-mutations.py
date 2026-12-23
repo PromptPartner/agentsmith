@@ -448,6 +448,13 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("config-audit-newline-is-space", "config_audit.py", r"(?P<space>[ \t\r]+)|(?P<separator>[;&|\n]+)",
            r"(?P<space>[ \t\r\n]+)|(?P<separator>[;&|]+)",
            (("scripts/test-config-audit.py", ("RecognizerTests.test_a_newline_separates_commands",)),)),
+    # The skill arm (eval_skills.py): the hash that ties a result to the skill text, and no links.
+    Mutant("skill-hash-ignores-bytes", "eval_skills.py",
+           'b"\\0" + hashlib.sha256(path.read_bytes()).hexdigest().encode() + b"\\n"', 'b"\\n"',
+           (("scripts/test-eval-skills.py", ("SkillTests.test_the_hash_follows_file_names_and_bytes_only",)),)),
+    Mutant("skill-links-allowed", "eval_skills.py", "            if (Path(current) / name).is_symlink():",
+           "            if False:",
+           (("scripts/test-eval-skills.py", ("SkillTests.test_unsafe_or_unclear_skill_folders_are_refused",)),)),
 )
 
 
