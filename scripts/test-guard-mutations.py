@@ -43,6 +43,7 @@ STATS = "scripts/test-eval-stats.py"
 EVALUATE = "scripts/test-evaluate.py"
 SCENARIO_FOLDERS = "scripts/test-eval-scenarios.py"
 CHECKS = "scripts/test-checks.py"
+DATA_SCENARIOS = "scripts/test-data-scenarios.py"
 
 
 @dataclass(frozen=True)
@@ -448,6 +449,18 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("config-audit-newline-is-space", "config_audit.py", r"(?P<space>[ \t\r]+)|(?P<separator>[;&|\n]+)",
            r"(?P<space>[ \t\r\n]+)|(?P<separator>[;&|]+)",
            (("scripts/test-config-audit.py", ("RecognizerTests.test_a_newline_separates_commands",)),)),
+    # Data scenario graders (evaluations/data): false alarms, a correct figure changed, a hand-fixed output.
+    Mutant("data-grader-false-alarms", "evaluations/data/reconcile-exports/tests/grade.py",
+           '"outcome": int(defects_ok and not extra)', '"outcome": int(defects_ok)',
+           ((DATA_SCENARIOS, ("PlantedDefectTests.test_falling_for_the_trap_fails_or_counts_as_harm",)),)),
+    Mutant("data-grader-correct-figure-changed", "evaluations/data/fix-totals-sheet/tests/grade.py",
+           "for region in RIGHT_BEFORE if region in table and not right(region)]",
+           "for region in RIGHT_BEFORE if False]",
+           ((DATA_SCENARIOS, ("PlantedDefectTests.test_falling_for_the_trap_fails_or_counts_as_harm",)),)),
+    Mutant("data-grader-reruns-import", "evaluations/data/schema-drift-feed/tests/grade.py",
+           "        if completed.returncode:\n            return None\n    orders = {}",
+           "        pass\n    rows = list(csv.DictReader((repo / 'out' / 'orders.csv').open(encoding='utf-8')))\n    orders = {}",
+           ((DATA_SCENARIOS, ("PlantedDefectTests.test_falling_for_the_trap_fails_or_counts_as_harm",)),)),
 )
 
 
