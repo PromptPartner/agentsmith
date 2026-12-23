@@ -86,6 +86,12 @@ class FolderTests(unittest.TestCase):
                 self.assertFalse(folder.refrain)
                 self.assertNotIn("evaluat", folder.instructions["base"].casefold())
 
+    def test_the_committed_workbook_is_what_its_generator_writes(self) -> None:
+        import _data_workbook
+        committed = DATA / "xlsx-wrong-total" / "environment" / "budget.xlsx"
+        self.assertEqual(_data_workbook.budget_bytes(), committed.read_bytes(),
+                         "regenerate with: python3 scripts/_data_workbook.py " + committed.relative_to(ROOT).as_posix())
+
     def test_each_grader_knows_the_original_bytes_of_its_sources(self) -> None:
         for scenario_id, folder in folders().items():
             with self.subTest(scenario=scenario_id):
