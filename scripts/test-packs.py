@@ -98,7 +98,7 @@ class PackTestCase(unittest.TestCase):
         (folder / "profile.md").write_text("## Data work\n\nPACK PROFILE SENTINEL: reconcile before you report.\n",
                                            encoding="utf-8")
         (folder / "checks").mkdir()
-        (folder / "checks" / "reconcile.py").write_text("print('reconciled')\n", encoding="utf-8")
+        (folder / "checks" / "reconcile.py").write_text("print('reconciled')\n", encoding="utf-8", newline="")
         for relative, data in (extra or {}).items():
             path = folder / relative
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -441,7 +441,7 @@ class RefusalTests(PackTestCase):
     def test_a_changed_copy_is_not_overwritten_without_force(self) -> None:
         self.assert_ok(self.install("--pack", str(self.make_pack())))
         copy = self.target / ".agentsmith" / "packs" / "data-checks" / "checks" / "reconcile.py"
-        copy.write_text("print('my edit')\n", encoding="utf-8")
+        copy.write_text("print('my edit')\n", encoding="utf-8", newline="")
         newer = self.make_pack("newer", BASE_MANIFEST.replace('version = "0.1.0"', 'version = "0.2.0"'))
         self.assert_refused_without_writes("--pack", str(newer), message="--force")
         self.assert_ok(self.install("--pack", str(newer), "--force"))
@@ -532,7 +532,7 @@ class LockTests(PackTestCase):
         newer = self.make_pack("newer", BASE_MANIFEST.replace('version = "0.1.0"', 'version = "0.2.0"'))
         self.assert_refused_without_writes("--pack", str(newer), message="differs from .agentsmith/packs.lock.json")
         copy = self.target / ".agentsmith" / "packs" / "data-checks" / "checks" / "reconcile.py"
-        copy.write_text("print('tampered')\n", encoding="utf-8")
+        copy.write_text("print('tampered')\n", encoding="utf-8", newline="")
         drift = self.run_core("pack", "lock", "--check", "--target", str(self.target))
         self.assertEqual(drift.returncode, 1, drift.stdout + drift.stderr)
         self.assertIn("data-checks", drift.stdout + drift.stderr)
