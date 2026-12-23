@@ -3,6 +3,12 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-23 — Found in a review of the evaluation skill arm: Claude trials keep the
+  operator's real HOME, so an arm without a skill is free of other skills only if
+  `--setting-sources project` keeps Claude Code from loading `~/.claude/skills`. The trial's
+  sandbox settings deny reads under the home folder, but whether skills from there are listed to
+  the model has not been checked in a live run. Codex trials already run with an isolated HOME.
+  Fix direction: give Claude trials of a skill experiment an isolated HOME as well.
 - [x] 2026-12-16 — Found in a check of the guard before its first release: `outside-write` read only
   redirections, so `rm -rf ~`, `rm -rf /`, `cp a ~/f`, `mv a /opt/f` and `find ~ -delete` were
   allowed, while `hooks/README.md` said the rule covered shell writes outside the project. Fixed: the
