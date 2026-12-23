@@ -131,6 +131,7 @@ RUNTIME_FILES = (
     ".agentsmith/artifact_audit.py",
     ".agentsmith/eval_stats.py",
     ".agentsmith/eval_scenarios.py",
+    ".agentsmith/eval_skills.py",
 )
 STATE_GUARD_FILES = "guard_files"  # guard_install.STATE_KEY, readable without importing it
 # What a user-wide guard needs in ~/.agentsmith when no other hook brings the whole runtime.
@@ -2077,7 +2078,7 @@ def copy_runtime(target: Path, *, dry_run: bool) -> Path:
                             "ci_watch.py", "factory.py", "risk_map.py", "lenses.py", "inbox.py",
                             "guard.py", "guard_core.py", "guard_install.py",
                             "artifact_audit.py", "office_checks.py", "eval_stats.py",
-                            "eval_scenarios.py", "checks.py"):
+                            "eval_scenarios.py", "checks.py", "eval_skills.py"):
             helper_source = ROOT / helper_name
             if helper_source.exists():
                 contained_copy(helper_source, destination.parent / helper_name)
