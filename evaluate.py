@@ -39,6 +39,7 @@ from eval_stats import (
 from eval_scenarios import (
     PROJECT_SCENARIOS,
     import_folder,
+    linked_step,
     load_experiment,
     load_folders,
     run_verifier,
@@ -491,7 +492,10 @@ def resolve_pack(source: str, base: Path | None = None) -> PackArm:
     path = Path(source).expanduser()
     if not path.is_absolute():
         path = (base if base is not None else Path.cwd()) / path
-    if path.is_symlink() or not (path / packs.MANIFEST).is_file():
+    linked = linked_step(base if base is not None else Path.cwd(), source)
+    if linked is not None:
+        raise ValueError(f"{path}: the pack path goes through a link ({linked}); name the folder itself")
+    if not (path / packs.MANIFEST).is_file():
         raise ValueError(f"{path}: not a pack folder (no {packs.MANIFEST} in it)")
     import artifact_audit
 

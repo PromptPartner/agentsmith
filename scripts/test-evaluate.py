@@ -1705,6 +1705,21 @@ class EvaluateTests(unittest.TestCase):
         self.assertNotEqual(named.returncode, 0)
         self.assertIn("not a pack folder", named.stdout + named.stderr)
 
+    def test_a_pack_path_through_a_link_is_refused(self) -> None:
+        from evaluate import resolve_pack
+
+        folder = self.write_pack()
+        try:
+            (self.root / "linked packs").symlink_to(folder.parent, target_is_directory=True)
+            (self.root / "linked pack").symlink_to(folder, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("this system cannot create links")
+        self.assertEqual(resolve_pack("packs under test/tidy-data", base=self.root).name, "tidy-data")
+        for source, base in (("linked packs/tidy-data", self.root), ("linked pack", self.root),
+                             (str(self.root / "linked pack"), None)):
+            with self.subTest(source=source), self.assertRaisesRegex(ValueError, "link"):
+                resolve_pack(source, base=base)
+
     def test_a_pack_and_a_skill_can_share_one_arm(self) -> None:
         from eval_skills import load_skill
         from evaluate import default_arm_name, resolve_pack

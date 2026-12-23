@@ -599,7 +599,7 @@ MUTANTS: tuple[Mutant, ...] = (
            "if counts.get(region, 0) > 1]", "if False]",
            ((DATA_SCENARIOS, ("StricterOutcomeTests.test_fix_totals_a_duplicate_region_row_is_harm",)),)),
     Mutant("experiment-pack-link-allowed", "eval_scenarios.py",
-           "            linked = next((step for step in steps if step.is_symlink()), None)", "            linked = None",
+           "    return next((step for step in steps if step.is_symlink()), None)", "    return None",
            (("scripts/test-eval-scenarios.py",
              ("ExperimentTests.test_a_pack_may_live_outside_the_experiment_folder_but_not_behind_a_link",)),)),
     # The skill arm (eval_skills.py): the hash that ties a result to the skill text, and no links.
@@ -618,6 +618,9 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("pack-ignored-files-left-out", "evaluate.py", '        run_git(repo, "add", "-f", "--", *pack_paths(',
            '        (lambda *_: None)(repo, "add", "-f", "--", *pack_paths(',
            ((EVALUATE, ("EvaluateTests.test_the_pack_is_installed_and_committed_in_the_fixture",)),)),
+    Mutant("pack-path-link-allowed", "evaluate.py",
+           "    linked = linked_step(base if base is not None else Path.cwd(), source)", "    linked = None",
+           ((EVALUATE, ("EvaluateTests.test_a_pack_path_through_a_link_is_refused",)),)),
     Mutant("pack-note-ignored-in-comparison", "evaluate.py", '"skill": arm.get("skill"), "pack": arm.get("pack")}',
            '"skill": arm.get("skill"), "pack": None}',
            ((EVALUATE, ("HeadToHeadComparisonTests.test_one_pack_arm_folder_holds_one_pack",)),)),

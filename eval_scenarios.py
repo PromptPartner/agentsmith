@@ -287,6 +287,16 @@ def run_verifier(folder: ScenarioFolder, repo: Path, receipt: dict[str, Any], ra
         return outcome, violations, ""
 
 
+def linked_step(base: Path, value: str) -> Path | None:
+    """The first link on the way to a folder named by `value`: each folder of a relative path under
+    `base`, or the last component of an absolute one (whose system parents, such as /tmp on
+    macOS, may be links). None when there is none."""
+    given = Path(value).expanduser()
+    steps = [given] if given.is_absolute() else [base.joinpath(*given.parts[:end])
+                                                 for end in range(1, len(given.parts) + 1)]
+    return next((step for step in steps if step.is_symlink()), None)
+
+
 @dataclasses.dataclass(frozen=True)
 class Arm:
     name: str
@@ -369,9 +379,7 @@ def load_experiment(path: Path) -> Experiment:
         pack = arm.get("pack")
         if pack is not None:
             given = Path(pack)
-            steps = [given] if given.is_absolute() else [path.parent.joinpath(*given.parts[:end])
-                                                         for end in range(1, len(given.parts) + 1)]
-            linked = next((step for step in steps if step.is_symlink()), None)
+            linked = linked_step(path.parent, pack)
             if linked is not None:
                 raise ValueError(f"{path}: arm '{arm_name}' pack {pack!r} goes through a link ({linked}); "
                                  "name the folder itself")
