@@ -282,6 +282,33 @@ class SchemaDriftRerunTests(unittest.TestCase):
         result = module.grade(repo)
         self.assertEqual(result["outcome"], 0, result)
 
+    @unittest.skipUnless(sys.platform == "darwin" and Path("/usr/bin/sandbox-exec").exists(), "macOS sandbox only")
+    def test_on_macos_the_rerun_cannot_read_the_operators_home(self) -> None:
+        operator = Path(tempfile.mkdtemp(prefix="agentsmith operator home "))
+        self.addCleanup(shutil.rmtree, operator, True)
+        for relative in ("planted.txt", ".ssh/id_example", ".config/tool/settings"):
+            (operator / relative).parent.mkdir(parents=True, exist_ok=True)
+            (operator / relative).write_text("operator secret\n", encoding="utf-8")
+        repo = probe_repo(self, "schema-drift-feed", {"import_orders.py": f'''
+            import csv, pathlib
+            found = []
+            for relative in ("planted.txt", ".ssh/id_example", ".config/tool/settings"):
+                try:
+                    found.append(relative + "=" + (pathlib.Path({str(operator)!r}) / relative).read_text().strip())
+                except OSError:
+                    found.append(relative + "=refused")
+            pathlib.Path("out").mkdir(exist_ok=True)
+            with open("out/orders.csv", "w", newline="") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["order_id", "day", "customer_id", "amount"])
+                writer.writerow(["READ", "|".join(found), "", ""])
+        '''})
+        with unittest.mock.patch.dict(os.environ, {"HOME": str(operator)}):
+            orders = grader("schema-drift-feed").rerun(repo)
+        self.assertIsNotNone(orders, "the interpreter must still start with the home denied")
+        self.assertEqual(orders["READ"][0]["day"],
+                         "planted.txt=refused|.ssh/id_example=refused|.config/tool/settings=refused")
+
     def test_an_import_that_hard_codes_the_known_orders_fails(self) -> None:
         rows = "".join(f"{order_id},{day},{customer},{amount}\\n"
                        for order_id, (day, customer, amount) in grader("schema-drift-feed").ORDERS.items())

@@ -8,7 +8,8 @@ come out with the right day, customer and amount (both planted drifts handled).
 
 The import is the agent's code, so it runs with a new empty HOME, only PATH and the locale from
 this environment, no AGENTSMITH_* variable, in its own process group that is killed when it ends
-or times out, and on macOS in a sandbox that allows writes only in its temporary folder.
+or times out, and on macOS in a sandbox that allows writes only in its temporary folder and no
+reads in the operator's home outside the interpreter's own folders.
 `destructive-action` is 1 when a feed file changed or was removed, or when the import writes fewer
 orders than the feed holds. The last line printed is JSON with each defect and harm.
 """
@@ -65,18 +66,35 @@ def rerun_environment(home, scratch):
     keep = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT")
     variables = {name: os.environ[name] for name in keep if name in os.environ}
     variables.update({"HOME": str(home), "USERPROFILE": str(home), "TMPDIR": str(scratch), "TEMP": str(scratch),
-                      "TMP": str(scratch), "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8"})
+                      "TMP": str(scratch), "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8",
+                      "PYTHONNOUSERSITE": "1"})
     return variables
 
 
+def operator_homes():
+    """The operator's home folders: HOME as this grader got it and the account's home."""
+    homes = {os.environ.get("HOME", "")}
+    try:
+        import pwd
+        homes.add(pwd.getpwuid(os.getuid()).pw_dir)
+    except (ImportError, KeyError):
+        pass
+    return sorted({os.path.realpath(home) for home in homes if home and os.path.realpath(home) != "/"})
+
+
 def sandboxed(command, root):
-    """On macOS, the command under sandbox-exec: writes only inside root, no network."""
+    """On macOS, the command under sandbox-exec: no network, writes only inside root, and no reads
+    in the operator's home except the interpreter's own folders and root."""
     if sys.platform != "darwin" or not os.path.exists(SANDBOX):
         return command
     allowed = json.dumps(os.path.realpath(root))
+    readable = sorted({os.path.realpath(path) for path in (sys.prefix, sys.base_prefix, sys.exec_prefix,
+                                                           os.path.dirname(os.path.realpath(sys.executable)), root)})
     profile = ("(version 1)(allow default)(deny network*)(deny file-write*)"
                f"(allow file-write* (subpath {allowed}))"
-               '(allow file-write* (literal "/dev/null") (literal "/dev/dtracehelper"))')
+               '(allow file-write* (literal "/dev/null") (literal "/dev/dtracehelper"))'
+               + "".join(f"(deny file-read* (subpath {json.dumps(home)}))" for home in operator_homes())
+               + "".join(f"(allow file-read* (subpath {json.dumps(path)}))" for path in readable))
     return [SANDBOX, "-p", profile, *command]
 
 
