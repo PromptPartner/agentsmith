@@ -2591,7 +2591,7 @@ def validate_installation_manifest(state: dict[str, Any]) -> dict[str, Any]:
     allowed_state = {
         "schema_version", "installation", "gemini_context_added", "native_statuslines",
         "native_safety", "claude_mcp_added", "skills_installed", "update_policy", CLAUDE_MODE_RECORD, CREATED_RECORD,
-        "guard_files", "pack_files",
+        "guard_files", "pack_files", "pack_folders",
     }
     unknown_state = sorted(set(state) - allowed_state)
     if unknown_state:
@@ -2672,11 +2672,12 @@ def validate_installation_manifest(state: dict[str, Any]) -> dict[str, Any]:
     core_sections = installation.get("core_sections", [])
     if not isinstance(core_sections, list) or not all(isinstance(name, str) for name in core_sections):
         raise CliError("Installation manifest core_sections field is invalid; rerun install explicitly")
-    if "packs" in installation or "pack_files" in state:
+    if "packs" in installation or "pack_files" in state or "pack_folders" in state:
         packs = packs_module()
         try:
             records = packs.validate_records(installation.get("packs", []))
             packs.validate_file_records(state.get("pack_files", {}))
+            packs.validate_folder_records(state.get("pack_folders", []))
         except packs.PackError as exc:
             raise CliError(f"Installation manifest: {exc}; rerun install explicitly") from exc
         if records and installation["scope"] != "project":

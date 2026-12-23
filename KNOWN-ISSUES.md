@@ -3,6 +3,12 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-23 — Found in the review of packs: `install --without-pack` leaves the empty
+  `.agents/`, `.agents/skills/` and `.claude/skills/` folders that the pack install created. Fixed:
+  a pack install records the skill folders it created (`pack_folders` in the install state), and
+  removal deletes each of them once it is empty. A folder that existed before the pack install is
+  not recorded, so it stays (`scripts/test-packs.py`).
+
 - [ ] 2026-12-24 — Found while making the runtime copy hold the bundled skills and profiles: no
   install or update deletes a runtime file that a later release no longer ships. Once a release
   removes or renames a bundled skill or profile, the old copy stays in `.agentsmith/bundled/`, and

@@ -213,6 +213,27 @@ class InstallTests(PackTestCase):
         self.assertFalse((self.target / ".mcp.json").exists())
         self.assertFalse((self.target / ".codex").exists())
 
+    def test_removal_deletes_the_empty_skill_folders_the_pack_created(self) -> None:
+        def folders() -> set[str]:
+            return {path.relative_to(self.target).as_posix() for path in self.target.rglob("*") if path.is_dir()}
+
+        self.assert_ok(self.install())
+        before = folders()
+        self.assert_ok(self.install("--pack", str(self.make_pack())))
+        self.assertTrue((self.target / ".agents" / "skills" / "reconcile").is_dir())
+        self.assert_ok(self.install("--without-pack", "data-checks"))
+        self.assertEqual(folders(), before)
+        self.assertNotIn("pack_folders", self.state())
+
+    def test_removal_keeps_a_skill_folder_that_existed_before(self) -> None:
+        self.assert_ok(self.install())
+        (self.target / ".claude" / "skills").mkdir(parents=True)
+        self.assert_ok(self.install("--pack", str(self.make_pack())))
+        self.assert_ok(self.install("--without-pack", "data-checks"))
+        self.assertTrue((self.target / ".claude" / "skills").is_dir())
+        self.assertEqual(list((self.target / ".claude" / "skills").iterdir()), [])
+        self.assertFalse((self.target / ".agents").exists())
+
     def test_a_shared_file_changed_after_install_keeps_the_change(self) -> None:
         self.assert_ok(self.install("--pack", str(self.make_pack())))
         mcp = self.target / ".mcp.json"
