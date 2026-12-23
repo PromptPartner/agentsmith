@@ -304,7 +304,7 @@ class ExperimentTests(unittest.TestCase):
         outside = self.root / "packs checkout" / "packs" / "data-work"
         outside.mkdir(parents=True)
         (self.root / "runs").mkdir()
-        arms = '[[arms]]\nname = "a"\npack = "{pack}"\n[[arms]]\nname = "b"\n'
+        arms = '[[arms]]\nname = "a"\npack = \'{pack}\'\n[[arms]]\nname = "b"\n'
         path = self.root / "runs" / "experiment.toml"
         for pack in ("../packs checkout/packs/data-work", str(outside)):
             with self.subTest(pack=pack):
