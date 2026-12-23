@@ -3,6 +3,13 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-23 — Found by a real install and removal of a pack in a new project: after
+  `install --pack FOLDER`, `install --without-pack NAME` removes the pack's copy and its skill
+  folders but leaves the empty `.agents/`, `.agents/skills/` and `.claude/skills/` folders that the
+  pack install created. Nothing of the person's is lost, but the project is not back to how it was.
+  A full `uninstall` restores the project. Fix direction: record these folders as created by the
+  pack install and remove them when they are empty after the removal.
+
 - [ ] 2026-12-23 — Found while merging the guard fixes (PR #117): each push to a branch with an open
   pull request starts the `verify` workflow twice, once for `push` and once for `pull_request`, and
   both runs need a macOS runner. When GitHub's macOS arm64 runners were short, the second run's
