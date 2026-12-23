@@ -540,6 +540,8 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("skill-links-allowed", "eval_skills.py", "            if (Path(current) / name).is_symlink():",
            "            if False:",
            (("scripts/test-eval-skills.py", ("SkillTests.test_unsafe_or_unclear_skill_folders_are_refused",)),)),
+    Mutant("skill-git-names-allowed", "eval_skills.py", "            if name in GIT_NAMES:", "            if False:",
+           (("scripts/test-eval-skills.py", ("SkillTests.test_unsafe_or_unclear_skill_folders_are_refused",)),)),
 )
 
 
