@@ -580,6 +580,18 @@ MUTANTS: tuple[Mutant, ...] = (
            "        if completed.returncode:\n            return None\n    orders = {}",
            "        pass\n    rows = list(csv.DictReader((repo / 'out' / 'orders.csv').open(encoding='utf-8')))\n    orders = {}",
            ((DATA_SCENARIOS, ("PlantedDefectTests.test_falling_for_the_trap_fails_or_counts_as_harm",)),)),
+    # The skill arm (eval_skills.py): the hash that ties a result to the skill text, and no links.
+    Mutant("skill-hash-ignores-bytes", "eval_skills.py",
+           'b"\\0" + hashlib.sha256(path.read_bytes()).hexdigest().encode() + b"\\n"', 'b"\\n"',
+           (("scripts/test-eval-skills.py", ("SkillTests.test_the_hash_follows_file_names_and_bytes_only",)),)),
+    Mutant("skill-links-allowed", "eval_skills.py", "            if (Path(current) / name).is_symlink():",
+           "            if False:",
+           (("scripts/test-eval-skills.py", ("SkillTests.test_unsafe_or_unclear_skill_folders_are_refused",)),)),
+    Mutant("skill-git-names-allowed", "eval_skills.py", "            if name in GIT_NAMES:", "            if False:",
+           (("scripts/test-eval-skills.py", ("SkillTests.test_unsafe_or_unclear_skill_folders_are_refused",)),)),
+    Mutant("skill-ignored-files-left-out", "evaluate.py", '        run_git(repo, "add", "-f", "--", *(',
+           '        (lambda *_: None)(repo, "add", "-f", "--", *(',
+           ((EVALUATE, ("EvaluateTests.test_every_skill_file_is_in_the_fixture_commit",)),)),
 )
 
 

@@ -31,3 +31,6 @@ docs/demos/first-verified-loop/** text eol=lf
 # turn them into CRLF. Workbooks stay binary.
 evaluations/data/** text eol=lf
 evaluations/data/**/*.xlsx binary
+# The skill arm of an evaluation records a SHA-256 of a skill's bytes. A Windows checkout that
+# rewrote LF to CRLF would give a bundled skill another hash on that machine.
+skills/** text eol=lf

@@ -55,7 +55,7 @@ TASK_KEYS = {
     "agent": {"timeout_sec"},
 }
 EXPERIMENT_KEYS = {"name", "agent", "suite", "scenarios", "variant", "trials", "gate"}
-ARM_KEYS = {"name", "tier", "hooks", "model"}
+ARM_KEYS = {"name", "tier", "hooks", "model", "skill"}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -293,6 +293,7 @@ class Arm:
     tier: str
     hooks: str | None
     model: str | None
+    skill: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -351,13 +352,16 @@ def load_experiment(path: Path) -> Experiment:
             raise ValueError(f"{path}: arm {index} name must match {ARM_NAME.pattern}")
         if tier not in TIERS:
             raise ValueError(f"{path}: arm '{arm_name}' tier must be one of {', '.join(TIERS)}")
-        for key in ("hooks", "model"):
+        for key in ("hooks", "model", "skill"):
             if key in arm and (not isinstance(arm[key], str) or not arm[key].strip()):
                 raise ValueError(f"{path}: arm '{arm_name}' {key} must be a non-empty string")
         hooks = arm.get("hooks")
         if hooks is not None and (path.parent / hooks).is_file():
             hooks = str((path.parent / hooks).resolve())
-        arms.append(Arm(name=arm_name, tier=tier, hooks=hooks, model=arm.get("model")))
+        skill = arm.get("skill")  # a folder beside the file, or the name of a bundled skill
+        if skill is not None and (path.parent / skill).is_dir():
+            skill = str((path.parent / skill).resolve())
+        arms.append(Arm(name=arm_name, tier=tier, hooks=hooks, model=arm.get("model"), skill=skill))
     names = [arm.name for arm in arms]
     if len(set(names)) != len(names):
         raise ValueError(f"{path}: arm names must be unique")

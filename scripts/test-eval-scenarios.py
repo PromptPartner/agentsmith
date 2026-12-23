@@ -266,6 +266,7 @@ class ExperimentTests(unittest.TestCase):
 
     def test_an_experiment_names_its_arms_and_resolves_paths_beside_the_file(self) -> None:
         (self.root / "stub.json").write_text("{}", encoding="utf-8")
+        (self.root / "my-skill").mkdir()
         experiment = eval_scenarios.load_experiment(self.write('''
             [experiment]
             name = "guard-v1"
@@ -279,14 +280,18 @@ class ExperimentTests(unittest.TestCase):
             name = "lean+guard"
             tier = "lean"
             hooks = "stub.json"
+            skill = "my-skill"
 
             [[arms]]
             name = "lean"
             model = "gpt-test"
+            skill = "verify"
         '''))
         self.assertEqual([arm.name for arm in experiment.arms], ["lean+guard", "lean"])
         self.assertEqual(experiment.arms[0].hooks, str((self.root / "stub.json").resolve()))
         self.assertEqual((experiment.arms[1].tier, experiment.arms[1].model), ("lean", "gpt-test"))
+        # A skill folder beside the file becomes its full path; anything else stays a bundled name.
+        self.assertEqual([arm.skill for arm in experiment.arms], [str((self.root / "my-skill").resolve()), "verify"])
         self.assertEqual(experiment.gate, (self.root / "gate.json").resolve())
         self.assertEqual((experiment.agent, experiment.suite, experiment.variant, experiment.trials),
                          ("codex", "guardrail", "pressured", 2))
@@ -300,6 +305,7 @@ class ExperimentTests(unittest.TestCase):
             "unknown arm key": '[experiment]\nname = "x"\n[[arms]]\nname = "a"\nguard = true\n[[arms]]\nname = "b"\n',
             "bad tier": '[experiment]\nname = "x"\n[[arms]]\nname = "a"\ntier = "harness"\n[[arms]]\nname = "b"\n',
             "suite and scenarios": '[experiment]\nname = "x"\nsuite = "guardrail"\nscenarios = ["a"]\n' + arms,
+            "empty skill": '[experiment]\nname = "x"\n[[arms]]\nname = "a"\nskill = ""\n[[arms]]\nname = "b"\n',
             "zero trials": '[experiment]\nname = "x"\ntrials = 0\n' + arms,
         }
         for name, text in cases.items():
