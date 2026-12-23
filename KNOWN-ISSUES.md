@@ -226,13 +226,15 @@ been authorized, so the entries are kept here.
   removed, every guard install test still passed, yet `--without-guard` then rewrote the person's
   file in AgentSmith's format instead of restoring its earlier bytes. Fixed: a test re-pins over a
   pre-existing `.codex/hooks.json` and checks the byte-exact restore, and a mutant checks the test.
-- [ ] 2026-12-11 — Found while wiring the guard into uninstall, and reproduced on v0.7.1 (`cc44459`):
+- [x] 2026-12-11 — Found while wiring the guard into uninstall, and reproduced on v0.7.1 (`cc44459`):
   a project uninstall removes every AgentSmith hook from the user's `~/.claude/settings.json` and
   `$CODEX_HOME/hooks.json`, including hooks that a `--global` install registered and that point at
   `~/.agentsmith/`. Steps: `install --global --agent claude --with-handoff-hooks`, then install and
   uninstall any project with `--agent claude`; the user-wide handoff hook is gone. A user-wide guard
-  is now kept (`keep=("guard",)`), but the other hooks are not. Fix direction: remove only hooks whose
-  command names this project's runtime.
+  is now kept (`keep=("guard",)`), but the other hooks are not. Fixed: a project uninstall removes a
+  user-wide hook only when its command runs this project's `.agentsmith/agentsmith.py`. A hook that
+  runs the standalone binary names no project, so it stays when a global install records user-wide
+  hooks. Tests in `scripts/test-installer-safety.py` cover Claude and Codex.
 - [x] 2026-12-11 — Found while writing the guard's install tests: the guard's fail-closed message told
   the person to run `agentsmith install` to repair it, but a plain re-install does not re-pin an
   edited policy, so the call kept failing. Fixed: the message names `agentsmith install --with-guard`

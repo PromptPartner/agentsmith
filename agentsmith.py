@@ -4907,10 +4907,42 @@ def remove_owned_text_block(path: Path, *, dry_run: bool, state_root: Path | Non
         remove_emptied_file(path, state_root, "")
 
 
+def hook_runtime(command: str) -> Path | None:
+    """The runtime an AgentSmith hook command runs: the script after the interpreter, or the program."""
+    try:
+        words = [word.strip('"') for word in shlex.split(command, posix=os.name != "nt")]
+    except ValueError:
+        return None
+    if len(words) >= 2 and Path(words[1]).name == "agentsmith.py":
+        return Path(words[1])
+    return Path(words[0]) if words else None
+
+
+def same_path(first: Path, second: Path) -> bool:
+    return os.path.normcase(os.path.realpath(first)) == os.path.normcase(os.path.realpath(second))
+
+
+def hook_belongs_to(command: str, runtime: Path) -> bool:
+    """True when a user-wide hook was written by the project whose runtime is runtime.
+
+    A hook that runs another .agentsmith/agentsmith.py (the user-wide one or another project's) is not
+    this project's. The standalone binary or a bare `agentsmith` names no project, so such a hook is
+    taken as the project's only while no global install records user-wide hooks."""
+    named = hook_runtime(command)
+    if named is not None and named.name == "agentsmith.py":
+        return same_path(named, runtime)
+    record = load_state(home_dir()).get("installation")
+    capabilities = record.get("capabilities", {}) if isinstance(record, dict) and record.get("scope") == "global" else {}
+    return not any(isinstance(capabilities, dict) and capabilities.get(name)
+                   for name in ("handoff_hooks", "ui_design_hook", "memory_startup"))
+
+
 def remove_owned_hooks(
     path: Path, *, dry_run: bool, hook_name: str | None = None, state_root: Path | None = None,
-    keep: tuple[str, ...] = (),
+    keep: tuple[str, ...] = (), runtime: Path | None = None,
 ) -> None:
+    """Remove AgentSmith's hooks from one hook file. hook_name limits it to one hook; runtime limits
+    it to the hooks that run that runtime (a project uninstall in a user-wide file)."""
     if not path.exists():
         return
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -4923,6 +4955,7 @@ def remove_owned_hooks(
             retained = [hook for hook in handlers if not (
                 managed_hook_name(hook.get("command", "")) not in (None, *keep)
                 and (hook_name is None or managed_hook_name(hook.get("command", "")) == hook_name)
+                and (runtime is None or hook_belongs_to(hook.get("command", ""), runtime))
             )]
             changed |= len(retained) != len(handlers)
             if retained:
@@ -5057,10 +5090,12 @@ def uninstall(args: argparse.Namespace, agents: list[str], target: Path) -> int:
                     backup(mcp_path)
                     if data: atomic_write(mcp_path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
                     else: remove_emptied_file(mcp_path, target, "{}\n")
-        # A project uninstall leaves a user-wide guard in place.
+        # A project uninstall leaves a user-wide guard, and every hook another runtime runs, in place.
+        project_runtime = target / ".agentsmith" / "agentsmith.py"
         remove_owned_hooks(home_dir() / ".claude" / "settings.json", dry_run=args.dry_run, state_root=home_dir(),
-                           keep=("guard",))
-        remove_owned_hooks(codex_home() / "hooks.json", dry_run=args.dry_run, state_root=home_dir(), keep=("guard",))
+                           keep=("guard",), runtime=project_runtime)
+        remove_owned_hooks(codex_home() / "hooks.json", dry_run=args.dry_run, state_root=home_dir(), keep=("guard",),
+                           runtime=project_runtime)
         if "claude" in agents:
             remove_owned_hooks(target / ".claude/settings.json", dry_run=args.dry_run, hook_name="memory-startup",
                                state_root=target)

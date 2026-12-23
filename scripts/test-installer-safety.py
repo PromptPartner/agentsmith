@@ -702,5 +702,44 @@ class RaceTests(InstallerFixture):
         self.assertEqual(list(outside.iterdir()), [], "a write followed the swapped link")
 
 
+class UserWideHookTests(InstallerFixture):
+    """A project uninstall takes out only the user-wide hooks that run this project's runtime."""
+
+    def hook_commands(self, path: Path) -> list[str]:
+        if not path.is_file():
+            return []
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return [handler.get("command", "") for groups in data.get("hooks", {}).values()
+                for group in groups for handler in group.get("hooks", [])]
+
+    def test_project_uninstall_keeps_the_hooks_a_global_install_registered(self) -> None:
+        self.assert_ok(self.run_core("install", "--global", "--agent", "claude,codex", "--with-handoff-hooks"))
+        codex_hooks = self.codex_home / "hooks.json"
+        before = (self.hook_commands(self.claude_settings), self.hook_commands(codex_hooks))
+        self.assertTrue(any("handoff-on-keyword" in command for command in before[0]), before)
+        self.assertTrue(any("handoff-on-keyword" in command for command in before[1]), before)
+        project = self.root / "project"
+        project.mkdir()
+        self.assert_ok(self.run_core("install", "--agent", "claude,codex", "--profile", "software-dev",
+                                     "--target", str(project)))
+        self.assert_ok(self.run_core("install", "--agent", "claude,codex", "--uninstall", "--target", str(project)))
+        self.assertEqual((self.hook_commands(self.claude_settings), self.hook_commands(codex_hooks)), before)
+
+    def test_project_uninstall_still_removes_the_projects_own_user_wide_hooks(self) -> None:
+        self.assert_ok(self.run_core("install", "--global", "--agent", "claude,codex", "--with-handoff-hooks"))
+        codex_hooks = self.codex_home / "hooks.json"
+        before = (self.hook_commands(self.claude_settings), self.hook_commands(codex_hooks))
+        project = self.root / "project"
+        project.mkdir()
+        self.assert_ok(self.run_core("install", "--agent", "claude,codex", "--profile", "software-dev",
+                                     "--with-ui-design-hook", "--target", str(project)))
+        runtime = str(project / ".agentsmith" / "agentsmith.py")
+        self.assertTrue(any(runtime in command for command in self.hook_commands(self.claude_settings)))
+        self.assert_ok(self.run_core("install", "--agent", "claude,codex", "--uninstall", "--target", str(project)))
+        after = (self.hook_commands(self.claude_settings), self.hook_commands(codex_hooks))
+        self.assertFalse([command for command in after[0] + after[1] if runtime in command], after)
+        self.assertEqual(after, before)
+
+
 if __name__ == "__main__":
     unittest.main()
