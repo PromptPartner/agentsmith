@@ -114,6 +114,7 @@ A profile tells the agent what “done” means for the work at hand. The wizard
 - `.harness/verify.conf` defines the real checks for this project.
 - `.agentsmith/state.json` records only AgentSmith-owned settings so updates and removal preserve foreign content.
 - Optional skills, MCP servers, and hooks are available in the collapsed advanced step.
+- `--with-guard` adds a tool-call guard that blocks destructive Git, writes outside the project and secret reads before they run. It is off by default and is a tripwire, not a sandbox. See [the tool-call guard](hooks/README.md#tool-call-guard).
 
 The cautious permission mode is the default. AgentSmith never treats a connected external service as permission to write to it.
 
