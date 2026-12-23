@@ -73,6 +73,7 @@ def budget_bytes() -> bytes:
             info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o644 << 16
+            info.create_system = 3  # Unix; zipfile writes 0 on Windows, which changes the bytes
             archive.writestr(info, text.encode("utf-8"))
     return buffer.getvalue()
 
