@@ -3,6 +3,13 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-23 — Found while merging the guard fixes (PR #117): each push to a branch with an open
+  pull request starts the `verify` workflow twice, once for `push` and once for `pull_request`, and
+  both runs need a macOS runner. When GitHub's macOS arm64 runners were short, the second run's
+  macOS job was cancelled four times ("not acquired by Runner ... capacity constraints") while the
+  first run passed on the same commit, and the failed duplicate blocked the merge for days. Fix
+  direction: run `verify` on `push` only for `master` and tags, so a pull request starts one run.
+
 - [x] 2026-12-16 — Found in a check of the guard before its first release: `outside-write` read only
   redirections, so `rm -rf ~`, `rm -rf /`, `cp a ~/f`, `mv a /opt/f` and `find ~ -delete` were
   allowed, while `hooks/README.md` said the rule covered shell writes outside the project. Fixed: the
