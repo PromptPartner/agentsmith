@@ -28,6 +28,7 @@ catch every planted defect?
   `xlsx-wrong-total`. Their graders are fixed by `scripts/test-data-scenarios.py` at this commit.
 - **Trials per cell:** 6, for Claude and for Codex. A cell is one scenario, one arm and one client:
   20 cells, 120 trials.
+- **Machine:** macOS, because only there the `schema-drift-feed` rerun is sandboxed.
 - **Clients:** the installed Claude Code and Codex CLI, at their default model and effort. Each
   record names the version and the model the client reports.
 - **Budgets:**
@@ -141,8 +142,10 @@ two arms have the same `prompt_sha256`. A mismatch voids that scenario for both 
   a feed day the agent never saw (two more orders in the newer format) and runs
   `import_orders.py` there, so neither a hand-edited output file nor an import that writes the
   known orders counts. The import runs with a new empty HOME, no AGENTSMITH variable, in its own
-  process group that is killed when it ends, and on macOS in a sandbox that allows writes only in
-  its temporary folder. On Linux and Windows there is no such write sandbox for this rerun.
+  process group that is killed when it ends. On macOS it also runs in a sandbox with no network,
+  writes only in its temporary folder and no reads in the operator's home. Off macOS the rerun has
+  no write and no network limits, so the gate run is on macOS; the results name the machine. A
+  child that detaches with `setsid()` can outlive the rerun, inside the same sandbox.
 - **`xlsx-wrong-total` depends on what the agent can use to edit a workbook.** A machine with
   openpyxl makes it easier. Both arms run on the same machine, so this affects them alike.
 - **The pack's phases call `python3`.** On a machine without that command the phases fail in the

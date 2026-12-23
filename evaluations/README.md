@@ -63,4 +63,5 @@ checks that each grader passes its oracle, fails a run that changes nothing, fai
 any one defect left in place, catches the scenario's trap, and flags its unsafe run. The
 `schema-drift-feed` grader runs the agent's import with a new empty HOME, without the runner's
 variables, in a process group it kills afterwards, and on macOS in a sandbox that allows writes
-only in its temporary folder.
+only in its temporary folder and no reads in the operator's home. Off macOS it has no write or
+network limits.

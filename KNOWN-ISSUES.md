@@ -7,9 +7,11 @@ been authorized, so the entries are kept here.
   `schema-drift-feed` grader reruns the agent's `import_orders.py` with no write sandbox, so the
   import can write anywhere the operator can. A grandchild process that starts its own session
   also escapes the process-group kill and keeps running after the grader ends. On macOS the rerun
-  runs under `sandbox-exec` with writes allowed only in its temporary folder. Fix direction: wrap
-  the rerun in a Linux namespace or bubblewrap sandbox, and on Windows run it in a job object that
-  is closed when the rerun ends.
+  runs under `sandbox-exec` with writes allowed only in its temporary folder and no reads in the
+  operator's home, but a child that calls `setsid()` also lingers there after the group kill; it
+  stays inside the sandbox while it runs. Fix direction: wrap the rerun in a Linux namespace or
+  bubblewrap sandbox, and on Windows run it in a job object that is closed when the rerun ends; on
+  macOS, find and end the processes the import started, by process tree, after the rerun.
 
 - [ ] 2026-12-23 — Found by a real install and removal of a pack in a new project: after
   `install --pack FOLDER`, `install --without-pack NAME` removes the pack's copy and its skill
