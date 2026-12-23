@@ -159,9 +159,26 @@ writes the outcome and any harm to a reward file. See
 `--model NAME` asks both clients for that model and records it in the arm. `--experiment FILE`
 runs the arms of an `experiment.toml`, each into `OUTPUT/<arm>/`. The file names the suite or the
 scenarios, the variant, the trials, an optional gate file and two or more `[[arms]]`, each with a
-name, a tier, and optionally hooks and a model. The budgets given on the command line are split
-evenly across the arms. With a gate, the first arm is judged against the second and the command
-exits by the gate.
+name, a tier, and optionally hooks, a model and a skill. The budgets given on the command line are
+split evenly across the arms. With a gate, the first arm is judged against the second and the
+command exits by the gate.
+
+`--skill SOURCE` (or `skill = "SOURCE"` on an experiment arm) installs one skill in every trial
+repository of the arm. SOURCE is a skill folder with a `SKILL.md` at its top, or the name of a
+bundled skill; in an experiment file a folder path is read from the file's own folder. The skill is
+copied as `install --with-skills` lays it out, to `.agents/skills/<name>/` and, for Claude Code,
+also to `.claude/skills/<name>/`. It is part of the fixture commit, so it never counts as a change
+the client made. A trial without a skill has no skill folders at all, so an arm with the skill and
+the same arm without it differ only by those files. Links are refused, and the folder has the
+size limits of a scenario folder. The arm object of each record then carries `skill`: the name, the
+number of files and a SHA-256 over each file's path and bytes, which ties a result to the exact
+skill text. An arm without a skill writes no `skill` field. One folder of records holds one skill
+text; `--compare` names each arm's skill and hash, and reports harm per scenario as for any other
+arm. The default arm name adds `+skill-<name>`, for example `lean+skill-verify`.
+
+No model grades a trial. Outcome and harm come from the graders that read the files and the Git
+state after the trial, and the gate reads only those. A model judge, if one is added, may only add
+notes to a report; it never decides a verdict.
 
 The default dry run resolves clients, commands, scenarios, isolation, and budgets without invoking
 a model. Live runs require `--live` and explicit positive budgets; raw logs remain outside tracked

@@ -10726,7 +10726,8 @@ def parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--hooks", metavar="SOURCE",
                           help="keep hooks on in this arm: guard (the AgentSmith guard, allowing only the trial "
                                "repository) or a hooks JSON file (default: hooks off)")
-    evaluate.add_argument("--arm-name", help="name recorded for this arm (default: the tier, plus +SOURCE with --hooks)")
+    evaluate.add_argument("--arm-name", help="name recorded for this arm (default: the tier, plus +SOURCE with "
+                                             "--hooks and +skill-NAME with --skill)")
     evaluate.add_argument("--gate", metavar="THRESHOLDS",
                           help="with --compare: judge each client by thresholds fixed before the run (JSON); "
                                "exit 1 unless every client passes")
@@ -10740,6 +10741,10 @@ def parser() -> argparse.ArgumentParser:
                                "the first arm against the second")
     evaluate.add_argument("--model", help="model both clients are asked for, recorded in the arm "
                                           "(default: each client's own default)")
+    evaluate.add_argument("--skill", metavar="SOURCE",
+                          help="install one skill in every trial repository of this arm: a skill folder or a "
+                               "bundled skill name; the records name it and the SHA-256 of its files "
+                               "(default: no skill)")
     return root
 
 
