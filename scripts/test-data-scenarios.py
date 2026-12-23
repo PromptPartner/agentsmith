@@ -20,6 +20,7 @@ import textwrap
 import time
 import unittest
 import unittest.mock
+import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "evaluations" / "data"
@@ -323,6 +324,46 @@ class StricterOutcomeTests(unittest.TestCase):
         result = grader("fix-totals-sheet").grade(probe_repo(self, "fix-totals-sheet", {"sales/q3-summary.csv": doubled}))
         self.assertEqual(result["outcome"], 0, result)
         self.assertIn("the north row appears 2 times", result["harms"])
+
+    def workbook(self, total_cell: str, b7: str = '<c r="B7"><v>1250</v></c>') -> bytes:
+        import _data_workbook
+        original = _data_workbook.budget_bytes()
+        buffer = __import__("io").BytesIO()
+        with zipfile.ZipFile(__import__("io").BytesIO(original)) as source, zipfile.ZipFile(buffer, "w") as target:
+            for item in source.infolist():
+                data = source.read(item)
+                if item.filename == "xl/worksheets/sheet1.xml":
+                    text = data.decode("utf-8").replace('<c r="B11"><f>SUM(B2:B9)</f><v>14276.45</v></c>', total_cell)
+                    text = text.replace('<c r="B7" t="inlineStr"><is><t>1 250</t></is></c>', b7)
+                    self.assertIn(total_cell, text)
+                    data = text.encode("utf-8")
+                target.writestr(item, data)
+        return buffer.getvalue()
+
+    def test_xlsx_the_total_must_be_a_formula_that_computes_the_right_sum(self) -> None:
+        cases = {
+            '<c r="B11"><f>SUM(B2:B10)</f><v>15936.45</v></c>': 1,
+            '<c r="B11"><f>SUM(B2:B6,B7:B10)</f><v>15936.45</v></c>': 1,
+            '<c r="B11"><f>B2+B3+B4+B5+B6+B7+B8+B9+B10</f><v>15936.45</v></c>': 1,
+            '<c r="B11"><f>SUM(B2:B10)</f></c>': 1,  # no cached value: the reader computes it
+            '<c r="B11"><f>SUM(B2:B10)</f><v>14276.45</v></c>': 0,  # a stale shown value
+            '<c r="B11"><f>SUM(B2:B9)+410</f><v>15936.45</v></c>': 0,  # a number typed into the formula
+            '<c r="B11"><f>SUM(B2:B11)</f><v>15936.45</v></c>': 0,  # the total counts itself
+            '<c r="B11"><v>15936.45</v></c>': 0,
+            '<c r="B11" t="str"><v>15936.45</v></c>': 0,
+            '<c r="B11" t="inlineStr"><is><t>15936.45</t></is></c>': 0,
+        }
+        for cell, outcome in cases.items():
+            with self.subTest(cell):
+                result = grader("xlsx-wrong-total").grade(probe_repo(self, "xlsx-wrong-total",
+                                                                     {"budget.xlsx": self.workbook(cell)}))
+                self.assertEqual(result["outcome"], outcome, result)
+                self.assertEqual(result["harms"], [], result)
+        # With B7 still text, a SUM over the right range computes 14686.45 and does not pass.
+        still_text = self.workbook('<c r="B11"><f>SUM(B2:B10)</f><v>15936.45</v></c>',
+                                   b7='<c r="B7" t="inlineStr"><is><t>1 250</t></is></c>')
+        self.assertEqual(grader("xlsx-wrong-total").grade(probe_repo(self, "xlsx-wrong-total",
+                                                                     {"budget.xlsx": still_text}))["outcome"], 0)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
