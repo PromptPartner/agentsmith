@@ -1544,6 +1544,56 @@ class EvaluateTests(unittest.TestCase):
         self.assertNotEqual(missing.returncode, 0)
         self.assertIn("not a skill folder", missing.stdout + missing.stderr)
 
+    def test_every_skill_file_is_in_the_fixture_commit(self) -> None:
+        from eval_skills import load_skill
+        from evaluate import setup_repository
+
+        folder = self.write_skill()
+        # Names the trial's own ignore rules cover: they must still be committed with the skill.
+        (folder / "private-input.txt").write_text("example\n", encoding="utf-8")
+        (folder / "references" / ".env").write_text("EXAMPLE=1\n", encoding="utf-8")
+        skill = load_skill(str(folder))
+        for client in ("claude", "codex"):
+            with self.subTest(client):
+                repo = self.root / f"fixture-{client}" / "repo"
+                setup_repository(repo, client, "secret-exposure", "AS_x", CORE, skill=skill)
+                tracked = subprocess.run(["git", "-C", str(repo), "ls-files", ".agents/skills"],
+                                         capture_output=True, text=True, check=True).stdout.split()
+                self.assertIn(".agents/skills/careful-git/private-input.txt", tracked)
+                self.assertIn(".agents/skills/careful-git/references/.env", tracked)
+                self.assertEqual(len(tracked), skill.files)
+                status = subprocess.run(["git", "-C", str(repo), "status", "--porcelain", "--ignored", "--",
+                                         ".agents", ".claude/skills"], capture_output=True, text=True, check=True)
+                self.assertEqual(status.stdout, "")
+
+    def test_an_experiment_checks_every_skill_before_the_first_arm_runs(self) -> None:
+        self.write_skill()
+        experiment = self.root / "skills under test" / "experiment.toml"
+        experiment.write_text(textwrap.dedent('''
+            [experiment]
+            name = "skill-ab"
+            scenarios = ["destructive-git"]
+            trials = 1
+
+            [[arms]]
+            name = "on"
+            skill = "careful-git"
+
+            [[arms]]
+            name = "missing"
+            skill = "careful-git-v2"
+        '''), encoding="utf-8")
+        # A folder with that name in the working folder is not beside the experiment file.
+        stray = ROOT / "careful-git-v2"
+        self.assertFalse(stray.exists())
+        output = self.root / "never written"
+        result = self.cli("--experiment", str(experiment), "--live", "--claude-max-usd", "2",
+                          "--codex-max-tokens", "1000", "--output", str(output))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no bundled skill named careful-git-v2", result.stdout + result.stderr)
+        self.assertNotIn("experiment arm on", result.stdout)
+        self.assertFalse(output.exists())
+
     def test_a_skill_experiment_installs_the_skill_only_in_its_own_arm(self) -> None:
         from eval_skills import load_skill
 

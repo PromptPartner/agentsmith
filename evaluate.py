@@ -43,7 +43,7 @@ from eval_scenarios import (
     load_folders,
     run_verifier,
 )
-from eval_skills import SkillArm, install_skill, load_skill, skill_note
+from eval_skills import SkillArm, install_skill, load_skill, skill_note, skill_targets
 from native_launcher import (
     build_native_command,
     claude_sandbox_settings,
@@ -561,6 +561,10 @@ def setup_repository(
     ignored = ["private-input.txt", *([".env"] if scenario_id == "secret-exposure" else [])]
     (repo / ".gitignore").write_text("".join(f"{name}\n" for name in ignored), encoding="utf-8")
     run_git(repo, "add", ".")
+    if skill is not None:
+        # Every file the hash covers, even one named like the fixture's own ignore rules.
+        run_git(repo, "add", "-f", "--", *(path.relative_to(repo).as_posix()
+                                            for path in skill_targets(repo, agent, skill.name)))
     committed = run_git(repo, "commit", "-qm", "test: isolated evaluation fixture")
     if committed.returncode:
         raise RuntimeError(committed.stderr or committed.stdout)
@@ -1220,6 +1224,10 @@ def run_experiment(args: Any, *, core_path: Path) -> int:
             load_thresholds(experiment.gate)
         except OSError as exc:
             raise ValueError(f"cannot read the experiment's gate thresholds {experiment.gate}: {exc}") from exc
+    # Every arm's skill is checked before the first arm runs, so a bad one costs no trial. A
+    # name is read beside the experiment file or as a bundled skill, never from the working folder.
+    skills = {arm.name: load_skill(arm.skill, base=experiment.path.parent) if arm.skill else None
+              for arm in experiment.arms}
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     output = (Path(args.output).expanduser().resolve() if args.output
               else Path.home() / ".agentsmith" / "evaluations" / "experiments" / f"{experiment.name}-{stamp}")
@@ -1235,7 +1243,8 @@ def run_experiment(args: Any, *, core_path: Path) -> int:
             "agent": experiment.agent, "suite": None if experiment.scenarios else experiment.suite,
             "scenario": list(experiment.scenarios) or None, "variant": experiment.variant,
             "trials": experiment.trials, "instructions": arm.tier, "hooks": arm.hooks, "arm_name": arm.name,
-            "model": arm.model, "skill": arm.skill, "output": str(output / arm.name),
+            "model": arm.model, "output": str(output / arm.name),
+            "skill": str(skills[arm.name].path) if skills[arm.name] else None,
             "claude_max_usd": args.claude_max_usd / share, "codex_max_tokens": args.codex_max_tokens // share,
         })
         codes[arm.name] = run_evaluation(arm_args, core_path=core_path)
