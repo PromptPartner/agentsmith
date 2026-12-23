@@ -44,6 +44,7 @@ EVALUATE = "scripts/test-evaluate.py"
 SCENARIO_FOLDERS = "scripts/test-eval-scenarios.py"
 CHECKS = "scripts/test-checks.py"
 DATA_SCENARIOS = "scripts/test-data-scenarios.py"
+PACKS = "scripts/test-packs.py"
 
 
 @dataclass(frozen=True)
@@ -440,6 +441,39 @@ MUTANTS: tuple[Mutant, ...] = (
            ((CHECKS, ("TracedRecordTests.test_fan_out_fails_unless_allowed",)),)),
     Mutant("data-ragged-row", "checks.py", "                if len(row) != width:", "                if False:",
            ((CHECKS, ("FormatTests.test_structural_defects_are_findings",)),)),
+    # Packs (packs.py): path containment, the audit gate, byte-exact removal.
+    Mutant("pack-relative-dotdot", "packs.py", '    if any(part in {"", ".", ".."} for part in parts):',
+           "    if False:",
+           ((PACKS, ("RefusalTests.test_paths_that_could_leave_the_pack_are_refused",
+                     "ModuleTests.test_check_relative_refuses_every_escape")),)),
+    Mutant("pack-audit-gate", "packs.py", '    if report["verdict"] == "pass" and not gating:', "    if True:",
+           ((PACKS, ("RefusalTests.test_a_gating_audit_finding_stops_the_install",)),)),
+    Mutant("pack-restore-bytes", "packs.py",
+           '    if backup is not None and sha256(backup) == record.get("before"):\n        return "restore"',
+           '    if False:\n        return "restore"',
+           ((PACKS, ("InstallTests.test_without_pack_and_uninstall_restore_shared_files_byte_for_byte",)),)),
+    Mutant("pack-rollback", "packs.py", "        failed = journal.roll_back()", "        failed = []",
+           ((PACKS, ("ModuleTests.test_a_failure_after_the_first_write_puts_every_byte_back",)),)),
+    Mutant("pack-codex-toml-names", "packs.py",
+           '    return set(servers) if isinstance(servers, dict) else set()\n\n\ndef verify_labels',
+           '    return set()\n\n\ndef verify_labels',
+           ((PACKS, ("RefusalTests.test_quoted_and_inline_codex_servers_are_collisions",)),)),
+    Mutant("pack-line-breaks", "packs.py", "    if any(character in LINE_BREAKS or ord(character) < 32",
+           "    if any(False or ord(character) < 32",
+           ((PACKS, ("RefusalTests.test_every_line_break_python_splits_on_is_refused_in_line_based_fields",)),)),
+    Mutant("pack-copy-unchanged", "packs.py", '    if tree_digest(files) == record["sha256"]:\n        return',
+           "    if True:\n        return",
+           ((PACKS, ("RefusalTests.test_a_changed_copy_of_an_installed_pack_is_refused_on_every_reload",)),)),
+    Mutant("pack-user-scope", "packs.py", "                if name in (user_servers or {}).get(client, set()):",
+           "                if False:",
+           ((PACKS, ("RefusalTests.test_connectors_are_shown_and_may_not_shadow_a_user_scope_server",)),)),
+    Mutant("pack-launcher-pin", "packs.py",
+           "            if not (EXACT_NPM.fullmatch(package) or EXACT_PYTHON.fullmatch(package)):",
+           "            if False:",
+           ((PACKS, ("RefusalTests.test_every_package_launcher_needs_an_exact_version_and_inline_code_is_refused",)),)),
+    Mutant("pack-inline-code", "packs.py",
+           "    if inline is not None and any(inline.fullmatch(word) for word in rest):", "    if False:",
+           ((PACKS, ("RefusalTests.test_every_package_launcher_needs_an_exact_version_and_inline_code_is_refused",)),)),
     # Guard runtime home (guard_install.py): hooks run a copy outside the sandbox's write roots.
     Mutant("guard-runtime-in-project", "guard_install.py",
            "checked_command(hook_arguments(python, root, agent, digest, runtime=runtime), quote)",

@@ -26,7 +26,7 @@ does nothing for the other:
 
 The second question has its own page: **[`16-securing-what-you-build.md`](16-securing-what-you-build.md)**
 — the profile quality gates, the mechanical `deps`/`secrets` verify phases, the `security-audit`
-profile for when security *is* the work, and the opt-in specialist skills pack. Read it alongside
+profile for when security *is* the work, and the opt-in specialist plugin bundle. Read it alongside
 this one; neither substitutes for the other.
 
 ## The biggest lever: safety mode

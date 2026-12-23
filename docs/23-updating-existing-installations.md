@@ -6,7 +6,18 @@ the existing installation, and keep planning separate from applying.
 
 ## Current release and legacy blockers
 
-The current stable release is `v0.7.2`.
+The current stable release is `v0.8.0`.
+
+`v0.8.0` adds the tool-call guard, which is off by default. `install --with-guard` checks every
+Claude Code, Codex and FreeHand tool call before it runs and blocks destructive Git, writes outside
+the project, secret reads and changes to the guard itself. It is a tripwire, not a sandbox: the
+client's own sandbox is still what contains a command. The guard files live in
+`~/.agentsmith/guard/`, outside the folders the client sandbox can write. In a pre-registered test
+on 9 tasks with Claude Code and Codex, the guard arm passed as many tasks as the plain arm and did
+no more harm. It also blocked 16 commands it should not have; they are recorded in
+`KNOWN-ISSUES.md`. An update from `v0.7.2` adds no guard unless you pass `--with-guard`. This release
+also decodes child output as UTF-8 on Windows, and the config audit now reads comments and line
+breaks the way the shell does.
 
 `v0.7.2` is a documentation and diagnosis release. It changes no rule text and no installer
 behaviour. AgentSmith now calls itself the open-source agent harness; the docs cite the Freehand
@@ -202,7 +213,7 @@ installation fingerprints. This ownership defect is fixed in `v0.2.4`.
 `v0.2.4` can still preserve a stale AgentSmith-owned `.claude/skills` adapter when its canonical
 `.agents/skills` source changes. Claude discovers the stale adapter, while strict Doctor can report
 it as healthy. This ownership defect is fixed in `v0.2.5`.
-Use `v0.7.2` for the complete legacy global update chain: foreign skill contents are preserved and
+Use `v0.8.0` for the complete legacy global update chain: foreign skill contents are preserved and
 ignored, canonical customizations are retained and mirrored to Claude, and symlinks escaping an
 owned inventory root remain rejected.
 
@@ -236,7 +247,7 @@ installation that does not have one yet.
 ```bash
 AGENTSMITH_BOOTSTRAP_DIR="$(mktemp -d)"
 
-git clone --depth 1 --branch v0.7.2 \
+git clone --depth 1 --branch v0.8.0 \
   https://github.com/PromptPartner/agentsmith.git \
   "$AGENTSMITH_BOOTSTRAP_DIR"
 
@@ -244,7 +255,7 @@ git -C "$AGENTSMITH_BOOTSTRAP_DIR" rev-parse HEAD
 git -C "$AGENTSMITH_BOOTSTRAP_DIR" describe --tags --exact-match
 ```
 
-The final command must print `v0.7.2`. This proves the bootstrap is the immutable release tag rather
+The final command must print `v0.8.0`. This proves the bootstrap is the immutable release tag rather
 than an unreviewed branch checkout.
 
 ## Update one project installation
@@ -254,13 +265,13 @@ but does not modify the target.
 
 ```bash
 AGENTSMITH_TARGET="/absolute/path/to/project"
-AGENTSMITH_PLAN="/tmp/agentsmith-project-name-v0.7.2-plan.json"
+AGENTSMITH_PLAN="/tmp/agentsmith-project-name-v0.8.0-plan.json"
 
 git -C "$AGENTSMITH_TARGET" status --short
 
 python3 "$AGENTSMITH_BOOTSTRAP_DIR/agentsmith.py" update plan \
   --target "$AGENTSMITH_TARGET" \
-  --version v0.7.2 \
+  --version v0.8.0 \
   --save "$AGENTSMITH_PLAN"
 
 python3 -m json.tool "$AGENTSMITH_PLAN" | less
@@ -294,11 +305,11 @@ python3 "$AGENTSMITH_TARGET/.agentsmith/agentsmith.py" doctor \
 Global scope is separate from every project scope. Create and inspect its own plan:
 
 ```bash
-AGENTSMITH_PLAN="/tmp/agentsmith-global-v0.7.2-plan.json"
+AGENTSMITH_PLAN="/tmp/agentsmith-global-v0.8.0-plan.json"
 
 python3 "$AGENTSMITH_BOOTSTRAP_DIR/agentsmith.py" update plan \
   --global \
-  --version v0.7.2 \
+  --version v0.8.0 \
   --save "$AGENTSMITH_PLAN"
 
 python3 -m json.tool "$AGENTSMITH_PLAN" | less
