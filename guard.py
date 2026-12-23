@@ -241,10 +241,14 @@ def respond(core: Any, adapter: str, decision: Any, payload: Any, stdout: Any, s
 
 
 def write_log(path: str | None, record: dict[str, Any]) -> None:
-    """Append one line; never raise. Past MAX_LOG_BYTES the log moves to <path>.1 and starts again."""
+    """Append one line; never raise. Past MAX_LOG_BYTES the log moves to <path>.1 and starts again.
+    Nothing is written when the log's folder or the one above it is a symbolic link."""
     if not path:
         return
     try:
+        folder = os.path.dirname(os.path.abspath(path))
+        if any(os.path.islink(part) for part in (folder, os.path.dirname(folder))):
+            return  # logs/ or .agentsmith/ is a link an agent could point anywhere: the hook runs unsandboxed
         entry = {"ts": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                  **{key: value for key, value in record.items() if value is not None or key == "rule_id"}}
         line = (json.dumps(entry, sort_keys=True) + "\n").encode("utf-8")

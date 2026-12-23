@@ -51,8 +51,9 @@ scripts written to disk and then run, git aliases and remote shells all hide a c
 Inline interpreter code (python -c, node -e, perl -e, or a script fed on standard input) is only
 searched for a protected path written out literally; a name built from pieces passes. Text with a
 backslash is read twice, once as POSIX shell and once with the backslash as a folder separator
-(PowerShell, cmd), and the stricter reading wins. This is a tripwire that stops the common, accidental destructive
-call and tells the person why; the boundary is the sandbox the runtime provides. Text that cannot be
+(PowerShell, cmd), and the stricter reading wins; so is text with a PowerShell <# #> comment or a cmd
+REM or :: line. A '#' that starts a word begins a comment to the end of the line, as in bash. This is
+a tripwire that stops the common, accidental destructive call and tells the person why; the boundary is the sandbox the runtime provides. Text that cannot be
 parsed is denied when it contains a trigger word of an enabled rule, and allowed otherwise.
 """
 from __future__ import annotations
@@ -61,6 +62,7 @@ import fnmatch
 import os
 import re
 import shlex
+import tempfile
 from typing import Any, Iterable, NamedTuple
 
 SCHEMA_VERSION = 1
@@ -432,6 +434,12 @@ _AGENTSMITH = {"agentsmith", "agentsmith.py", "setup.sh", "setup.ps1"}
 _COPIERS = {"cp", "scp", "rsync"}  # the last operand is the destination, not something read
 _PATTERN_FIRST = {"grep", "egrep", "fgrep", "rg", "ag", "ack", "awk", "gawk", "mawk", "sed", "jq", "yq"}
 _PATTERN_OPTIONS = {"-e", "--regexp", "-f", "--file", "--expression"}
+_PATTERN_FILE_OPTIONS = {"-f", "--file"}  # the pattern comes from a file, which is read
+# Search tools' file-name glob options. An excluding glob names no file they read (--exclude-from
+# reads one); a selecting glob names the files they read, unless '!' negates it.
+_SEARCHERS = {"grep", "egrep", "fgrep", "rg", "ag", "ack"}
+_EXCLUDE_GLOBS = {"--exclude", "--exclude-dir"}
+_SELECT_GLOBS = {"--include", "-g", "--glob", "--iglob"}
 _INTERESTING = ({"git", "git-filter-repo", "eval", "env", "printenv", "set", "export", "declare", "typeset", "tee",
                  "perl", "ruby", "python", "python3", "node", "deno", "bun", "php"} | _SHELLS | _READERS | _WRITERS
                 | _AGENTSMITH)
@@ -460,14 +468,15 @@ def _exe(word: str) -> str:
     return name
 
 
-def parse_shell(command: str, depth: int = 0, escapes: bool = True) -> list[Simple]:
+def parse_shell(command: str, depth: int = 0, escapes: bool = True, hash_comments: bool = True) -> list[Simple]:
     """Split shell text into simple commands, following sh -c, eval, wrappers, command substitution
     and here-documents that feed a shell. A bounded static recognizer, not a shell. With escapes
-    off, a backslash is a plain character, as in a PowerShell or cmd path."""
+    off, a backslash is a plain character, as in a PowerShell or cmd path. hash_comments is off for
+    the script of cmd /c, where '#' starts no comment."""
     if depth > MAX_NESTING:
         raise ShellParseError("shell nesting exceeds the inspection limit")
     text = command.replace("\\\r\n", "").replace("\\\n", "")
-    text, bodies = _cut_heredocs(text)
+    text, bodies = _cut_heredocs(text, escapes, hash_comments)
     commands: list[Simple] = []
     # Backticks run their text even inside double quotes. Quote context is not tracked here, so a
     # backtick inside single quotes is parsed too: the tripwire errs toward a deny.
@@ -479,38 +488,59 @@ def parse_shell(command: str, depth: int = 0, escapes: bool = True) -> list[Simp
         lexer.escape = ""
     lexer.whitespace = " \t\r"  # a newline separates commands, so it is punctuation here
     lexer.whitespace_split = True
-    lexer.commenters = ""  # shlex would end a comment at any '#'; bash only at a word start
+    lexer.commenters = ""  # _cut_heredocs removed the comments: shlex would end one at any '#'
     try:
         tokens = list(lexer)
     except ValueError as exc:
         raise ShellParseError(str(exc)) from exc
-    groups, here_strings = _group(tokens)
-    for words, writes, reads in groups:
-        for word in (*words, *writes, *reads):
+    groups = _group(tokens)
+    here_strings = [text for group in groups for text in group.here_strings]
+    stdin_pipelines: set[int] = set()
+    for group in groups:
+        for word in (*group.words, *group.writes, *group.reads):
             for inner in _substitutions(word):
                 commands.extend(parse_shell(inner, depth + 1, escapes))
-        commands.extend(_expand(words, tuple(writes), tuple(reads), depth, escapes))
+        expanded = _expand(group.words, tuple(group.writes), tuple(group.reads), depth, escapes)
+        # The last command _expand returns is this group's own; the others come from a nested script
+        # (sh -c, eval), which its own parse_shell call already examined.
+        if expanded and (_interpreter_program(expanded[-1].argv) or ("", []))[0] == "stdin":
+            stdin_pipelines.add(group.pipeline)
+        commands.extend(expanded)
     # Here-document text is data, unless something here runs a shell that reads its script from stdin.
     if any(simple.argv and _exe(simple.argv[0]) in _SHELLS and _command_flag(simple.argv) is None
            for simple in commands):
         for body in (*bodies, *here_strings):
             commands.extend(parse_shell(body, depth + 1, escapes))
-    # An interpreter that reads its program from stdin may get it from a here-document, a here-string
-    # or another command in the pipeline: all of that text is possible program text.
-    if any((_interpreter_program(simple.argv) or ("", []))[0] == "stdin" for simple in commands):
-        words_here = [word for simple in commands for word in simple.argv]
-        commands.append(Simple((), (), (), (*bodies, *here_strings, *words_here)))
+    # An interpreter that reads its program from stdin gets it from a here-document or here-string of
+    # its pipeline, or from another command in it: all of that text is possible program text. Commands
+    # after ; && || or a newline are not.
+    for pipeline in sorted(stdin_pipelines):
+        members = [group for group in groups if group.pipeline == pipeline]
+        code = [*(bodies[index] for group in members for index in group.bodies if index < len(bodies)),
+                *(text for group in members for text in group.here_strings),
+                *(word for group in members for word in group.words)]
+        commands.append(Simple((), (), (), tuple(code)))
     return commands
 
 
-def _cut_heredocs(text: str) -> tuple[str, list[str]]:
-    """Remove here-document bodies (returned separately). Quote-aware, so `echo "a <<b"` is no heredoc."""
-    if "<<" not in text:
+_WORD_START = " \t\r\n;&|()<>"
+_BODY_MARK = "\x00heredoc"  # stands for here-document body N in the text _cut_heredocs returns
+_CMD_COMMENT = re.compile(r"(?i)(?:rem|::)(?=\s|$)")
+
+
+def _cut_heredocs(text: str, escapes: bool = True, hash_comments: bool = True) -> tuple[str, list[str]]:
+    """Remove comments and here-document bodies (the bodies are returned separately). Quote-aware, so
+    `echo "a <<b # c"` has neither. A '#' that starts a word begins a comment to the end of the line,
+    as in bash; inside a word (a#b) it is a plain character. With escapes off (the PowerShell and cmd
+    reading) a backslash is a plain character, <# ... #> is a comment, and so is a line that starts a
+    command with REM or ::."""
+    if escapes and "<<" not in text and "#" not in text:
         return text, []
     out: list[str] = []
     bodies: list[str] = []
     pending: list[tuple[str, bool]] = []
     stack = ["u"]  # u: unquoted, s: single quotes, d: double quotes, a: arithmetic
+    escaped_at = -1  # len(out) right after an escaped character was appended
     i, size = 0, len(text)
     while i < size:
         char, top = text[i], stack[-1]
@@ -529,6 +559,19 @@ def _cut_heredocs(text: str) -> tuple[str, list[str]]:
                 bodies.append("\n".join(body))
             pending = []
             continue
+        # An escaped character (`a\ #`) is part of the word, so the '#' after it starts no comment.
+        last = "" if not out else ("x" if len(out) == escaped_at else out[-1][-1:])
+        if top == "u" and (hash_comments and char == "#" and last in ("", *_WORD_START)
+                           or not escapes and last.strip() in ("", ";", "&", "|", "(")
+                           and _cmd_comment_at(text, i, out)):
+            end = text.find("\n", i)
+            i = size if end < 0 else end  # the newline itself still ends the command
+            continue
+        if top == "u" and not escapes and text.startswith("<#", i):
+            end = text.find("#>", i + 2)
+            out.append(" ")
+            i = size if end < 0 else end + 2
+            continue
         if top == "s":
             if char == "'":
                 stack.pop()
@@ -538,8 +581,9 @@ def _cut_heredocs(text: str) -> tuple[str, list[str]]:
                 out.append("))")
                 i += 2
                 continue
-        elif char == "\\":
+        elif char == "\\" and escapes:
             out.append(text[i:i + 2])
+            escaped_at = len(out)
             i += 2
             continue
         elif top == "d" and char == '"':
@@ -568,8 +612,9 @@ def _cut_heredocs(text: str) -> tuple[str, list[str]]:
                 match = _HEREDOC.match(text, i)
                 if match:
                     delimiter = next(group for group in match.groups()[1:] if group is not None)
+                    # A marker in place of the operator, so the body stays with its command.
+                    out.append(f" << {_BODY_MARK}{len(bodies) + len(pending)} ")
                     pending.append((delimiter, match.group(1) == "-"))
-                    out.append(" ")
                     i = match.end()
                     continue
         out.append(char)
@@ -577,13 +622,39 @@ def _cut_heredocs(text: str) -> tuple[str, list[str]]:
     return "".join(out), bodies
 
 
-def _group(tokens: list[str]) -> tuple[list[tuple[list[str], list[str], list[str]]], list[str]]:
-    """Group tokens into simple commands, collecting redirection targets and here-strings."""
-    groups: list[tuple[list[str], list[str], list[str]]] = []
-    here_strings: list[str] = []
-    words: list[str] = []
-    writes: list[str] = []
-    reads: list[str] = []
+def _cmd_comment_at(text: str, index: int, out: list[str]) -> bool:
+    """Whether cmd's REM or :: starts a command at index: only blanks since the last separator."""
+    if not _CMD_COMMENT.match(text, index):
+        return False
+    before = "".join(out[-64:]).rstrip(" \t")
+    return not before or before[-1] in "\n;&|("
+
+
+class Group(NamedTuple):
+    """One simple command's tokens, before expansion, and the pipeline it belongs to."""
+    words: list[str]
+    writes: list[str]
+    reads: list[str]
+    bodies: list[int]  # here-document bodies (indexes) fed to it
+    here_strings: list[str]
+    pipeline: int
+
+
+def _group(tokens: list[str]) -> list[Group]:
+    """Group tokens into simple commands, collecting redirection targets, here-documents and
+    here-strings. Commands joined by | or |& share a pipeline number, and so does every command of a
+    ( ) or { } group whose output is piped on."""
+    groups: list[Group] = []
+    current = Group([], [], [], [], [], 0)
+    opened: list[int] = []  # the pipeline number at each open ( or {
+    closed: int | None = None  # the number at the open of a group that just closed
+
+    def merge(start: int) -> None:
+        nonlocal current
+        groups[:] = [group._replace(pipeline=min(group.pipeline, start)) if group.pipeline >= start else group
+                     for group in groups]
+        current = current._replace(pipeline=start)
+
     i = 0
     while i < len(tokens):
         token = tokens[i]
@@ -595,26 +666,43 @@ def _group(tokens: list[str]) -> tuple[list[tuple[list[str], list[str], list[str
                 else:
                     target = ""
                 if token == "<<<":
-                    here_strings.append(target)
+                    current.here_strings.append(target)
                 elif token.startswith("<<"):
-                    pass  # a here-document delimiter; _cut_heredocs took the body
+                    if target.startswith(_BODY_MARK) and target[len(_BODY_MARK):].isdigit():
+                        current.bodies.append(int(target[len(_BODY_MARK):]))
                 elif ">" in token:
                     if target and not (token.endswith("&") and re.fullmatch(r"\d+-?|-", target)):
-                        writes.append(target)
+                        current.writes.append(target)
                     if "<" in token and target:
-                        reads.append(target)
+                        current.reads.append(target)
                 elif token == "<" and target:
-                    reads.append(target)
+                    current.reads.append(target)
             else:
-                if words or writes or reads:
-                    groups.append((words, writes, reads))
-                words, writes, reads = [], [], []
+                if any(current[:5]):
+                    groups.append(current)
+                piped = "|" in token and "||" not in token  # |, |&, or | before a newline or after )
+                for char in token:
+                    if char == ")" and opened:
+                        closed = opened.pop()
+                pipeline = current.pipeline + (0 if piped else 1)
+                current = Group([], [], [], [], [], pipeline)
+                if piped and closed is not None:
+                    merge(closed)  # (a; b) | c: a and b feed c too
+                if piped or not any(char == ")" for char in token):
+                    closed = None
+                opened.extend(current.pipeline for char in token if char == "(")
         else:
-            words.append(token)
+            if not current.words and token == "{":
+                opened.append(current.pipeline)
+            elif not current.words and token == "}" and opened:
+                closed = opened.pop()
+            elif closed is not None and token != "}":
+                closed = None
+            current.words.append(token)
         i += 1
-    if words or writes or reads:
-        groups.append((words, writes, reads))
-    return groups, here_strings
+    if any(current[:5]):
+        groups.append(current)
+    return groups
 
 
 def _substitutions(word: str) -> list[str]:
@@ -669,7 +757,8 @@ def _expand(words: list[str], writes: tuple[str, ...], reads: tuple[str, ...], d
             # sh -c takes one word (later words are $0, $1, ...); cmd /c and PowerShell take the rest.
             whole_rest = name in ("powershell", "pwsh", "cmd")
             script = " ".join(argv[index + 1:]) if whole_rest else argv[index + 1]
-            return [*parse_shell(script, depth + 1, escapes), Simple((argv[0],), writes, reads)]
+            return [*parse_shell(script, depth + 1, escapes, hash_comments=name != "cmd"),
+                    Simple((argv[0],), writes, reads)]
         return [Simple(tuple(argv), writes, reads)]
     if name == "eval":
         return [*parse_shell(" ".join(argv[1:]), depth + 1, escapes), Simple(("eval",), writes, reads)]
@@ -690,7 +779,10 @@ def _expand(words: list[str], writes: tuple[str, ...], reads: tuple[str, ...], d
     if name in _WRAPPERS:
         for index in range(1, len(argv)):
             if _exe(argv[index]) in _INTERESTING or _interpreter_program(argv[index:]):
-                return _expand(argv[index:], writes, reads, depth, escapes)
+                inner = _expand(argv[index:], writes, reads, depth, escapes)
+                # find -exec rm changes what find found: its own roots count for outside-write; xargs
+                # hands its command paths from input the check cannot see.
+                return [Simple(tuple(argv), (), ()), *inner] if name in ("find", "xargs") else inner
     return [Simple(tuple(argv), writes, reads)]
 
 
@@ -956,15 +1048,34 @@ def _secret_shell(simple: Simple, cwd: str | None) -> list[str]:
 
 def _read_operands(name: str, args: tuple[str, ...]) -> list[str]:
     """The arguments a reader may read as files. A copy's destination is written, not read, and the
-    first operand of grep, awk, sed or jq is a pattern or program unless -e or -f supplied it."""
+    first operand of grep, awk, sed or jq is a pattern or program unless -e or -f supplied it. A file
+    named by -f is read. A search tool's --exclude glob names no file it reads; an --include, -g or
+    --glob value names the files it reads, unless '!' negates it."""
     operands, skip, pattern_given = [], False, False
+    selected: list[str] = []  # files a selecting glob names; never the pattern
+    glob_value = False
     for arg in args:
-        if skip:
+        if glob_value:
+            glob_value = False
+            if not arg.startswith("!"):
+                selected.append(arg)
+        elif skip:
             skip = False
         elif arg in _PATTERN_OPTIONS and name in _PATTERN_FIRST:
-            skip = pattern_given = True
+            skip = arg not in _PATTERN_FILE_OPTIONS  # a pattern file is read, so it stays an operand
+            pattern_given = True
         elif arg.startswith(("--regexp=", "--file=", "--expression=")):
             pattern_given = True
+            if arg.startswith("--file="):
+                operands.append(arg)
+        elif name in _SEARCHERS and arg in _EXCLUDE_GLOBS:
+            skip = True
+        elif name in _SEARCHERS and arg in _SELECT_GLOBS:
+            glob_value = True
+        elif name in _SEARCHERS and "=" in arg and arg.partition("=")[0] in _EXCLUDE_GLOBS | _SELECT_GLOBS:
+            option, _, value = arg.partition("=")
+            if option in _SELECT_GLOBS and not value.startswith("!"):
+                selected.append(value)
         else:
             operands.append(arg)
     if name in _COPIERS:
@@ -974,20 +1085,246 @@ def _read_operands(name: str, args: tuple[str, ...]) -> list[str]:
         first = next((index for index, arg in enumerate(operands) if not arg.startswith("-")), None)
         if first is not None:
             operands.pop(first)
+    return operands + selected
+
+
+# Commands whose path operands they change, for outside-write. Options listed take a value.
+_CHANGE_ALL = {"rm", "rmdir", "unlink", "shred", "touch", "mkdir", "truncate", "mv", "tee", "chmod", "chown", "chgrp"}
+_CHANGE_DESTINATION = {"cp", "install", "ln", "rsync"}
+_CHANGE_FIRST_IS_VALUE = {"chmod", "chown", "chgrp"}  # the mode or owner comes first
+_CHANGE_VALUE_OPTIONS = {
+    "truncate": {"-s", "--size", "-r", "--reference"}, "mkdir": {"-m", "--mode"}, "shred": {"-n", "--iterations",
+    "-s", "--size"}, "touch": {"-r", "--reference", "-d", "--date", "-t"}, "cp": {"-S", "--suffix"},
+    "mv": {"-S", "--suffix"}, "ln": {"-S", "--suffix"}, "install": {"-m", "--mode", "-o", "--owner", "-g", "--group",
+    "-S", "--suffix"}, "rsync": {"-e", "--rsh", "--exclude", "--include", "--exclude-from", "--include-from",
+    "--files-from", "--filter", "-f"}}
+_GLOB_CHARS = re.compile(r"[*?\[]")
+_VARIABLE = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
+_ASSIGNMENT = re.compile(r"(?:^|[\s;&|('\"])([A-Za-z_]\w*)=([\"']*\$\(\s*mktemp\b)?")
+_MKTEMP_CALL = re.compile(r"^\$\(\s*mktemp(?:\s+-[dtuq]+)*\s*\)$")
+_DECLARERS = {"export", "local", "readonly", "declare", "typeset"}
+_FOR_LITERAL = re.compile(r"\bfor\s+([A-Za-z_]\w*)\s+in\s+([^;\n]*?)\s*(?:;|\n)\s*do\b")
+_TEMP = "\x00temp"
+
+
+def _bindings(command: str, commands: list[Simple]) -> dict[str, list[str]]:
+    """Variables whose values the text fixes: NAME=$(mktemp ...) is a temporary path, and
+    for NAME in literal words takes each word. A name set any other way anywhere is left unknown,
+    and so is one whose NAME= only shows up as an argument (echo "t=$(mktemp)" sets nothing)."""
+    other, temp = set(), set()
+    for simple in commands:
+        if simple.argv and _exe(simple.argv[0]) not in _DECLARERS:
+            other.update(match.group(1) for arg in simple.argv[1:]
+                         for match in [re.match(r"([A-Za-z_]\w*)=", arg)] if match)
+    for match in _ASSIGNMENT.finditer(command):
+        (temp if match.group(2) else other).add(match.group(1))
+    loops: dict[str, list[str]] = {}
+    for match in _FOR_LITERAL.finditer(command):
+        try:
+            words = shlex.split(match.group(2))
+        except ValueError:
+            words = ["$"]
+        name = match.group(1)
+        if name in loops or any("$" in word or "`" in word or _GLOB_CHARS.search(word) for word in words):
+            other.add(name)
+        else:
+            loops[name] = words
+    bound = {name: [_TEMP] for name in temp - other - set(loops)}
+    bound.update({name: words for name, words in loops.items() if name not in other and name not in temp})
+    return bound
+
+
+_XARGS_VALUE_OPTIONS = {"-a", "--arg-file", "-d", "--delimiter", "-E", "-e", "-I", "-J", "-L", "-l", "-n",
+                        "--max-args", "-P", "--max-procs", "-R", "-s", "--max-chars"}
+_UNSEEN = "`input`"  # a path the command takes from its input; _resolvable reads it as unknown
+
+
+def _xargs_unseen(args: list[str]) -> list[str]:
+    """xargs adds the paths it reads to its command: a command that changes its path operands then
+    changes paths the check cannot see. A copy with a fixed destination (-t DIR, or -I with the
+    destination written out) changes only that destination, which the inner command shows."""
+    index, replace = 0, None
+    while index < len(args) and args[index].startswith("-") and args[index] != "--":
+        option = args[index]
+        if option in ("-I", "-J") and index + 1 < len(args):
+            replace = args[index + 1]
+        elif option.startswith("--replace") or option.startswith("-i"):
+            replace = option.split("=", 1)[1] if "=" in option else (option[2:] or "{}")
+        elif option.startswith(("-I", "-J")):
+            replace = option[2:]
+        index += 2 if option in _XARGS_VALUE_OPTIONS else 1
+    inner = args[index + 1 if index < len(args) and args[index] == "--" else index:]
+    if not inner:
+        return []
+    name = _exe(inner[0])
+    if name in _CHANGE_DESTINATION:
+        rest = inner[1:]
+        fixed = any(arg in ("-t", "--target-directory") or arg.startswith("--target-directory=") for arg in rest) \
+            or (replace is not None and rest and replace not in rest[-1])
+        return [] if fixed else [_UNSEEN]
+    if name in _CHANGE_ALL or (name in ("sed", "perl") and any(
+            re.match(r"-[A-Za-z]*i", arg) or arg.startswith("--in-place") for arg in inner[1:])):
+        return [_UNSEEN]
+    return []
+
+
+def _changed_paths(argv: tuple[str, ...]) -> list[str]:
+    """The paths a file-changing command writes, removes or changes, by its operands."""
+    if not argv:
+        return []
+    name, args = _exe(argv[0]), list(argv[1:])
+    if name == "xargs":
+        return _xargs_unseen(args)
+    if name == "dd":
+        return [arg[3:] for arg in args if arg.startswith("of=")]
+    if name == "find":
+        deletes = "-delete" in args or any(
+            option in ("-exec", "-execdir", "-ok", "-okdir") and index + 1 < len(args)
+            and _exe(args[index + 1]) in _WRITERS for index, option in enumerate(args))
+        roots = []
+        for arg in args:
+            if arg.startswith(("-", "(", "!")) or arg in ("(", "!"):
+                break
+            roots.append(arg)
+        return (roots or ["."]) if deletes else []
+    in_place = name in ("sed", "perl") and any(
+        re.match(r"-[A-Za-z]*i", arg) or arg.startswith("--in-place") for arg in args)
+    if name not in _CHANGE_ALL and name not in _CHANGE_DESTINATION and not in_place:
+        return []
+    operands, target, skip, script_given, ended, suffix_next = [], None, None, False, False, False
+    for arg in args:
+        if in_place and name == "sed" and arg == "-i" and not ended and skip is None:
+            suffix_next = True  # an empty word after a lone -i is a BSD backup suffix, never a script
+            continue
+        if arg != "":
+            suffix_next = False
+        if skip is not None:
+            if skip in ("-t", "--target-directory"):
+                target = arg
+            skip = None
+        elif suffix_next and arg == "":
+            suffix_next = False
+        elif ended or not arg.startswith("-") or arg == "-":
+            operands.append(arg)
+        elif arg == "--":
+            ended = True
+        elif arg in ("-t", "--target-directory") and name in _CHANGE_DESTINATION | {"mv"}:
+            skip = arg
+        elif arg.startswith("--target-directory="):
+            target = arg.split("=", 1)[1]
+        elif in_place and arg in ("-e", "--expression", "-f", "--file"):
+            skip, script_given = arg, True
+        elif in_place and name == "perl" and re.fullmatch(r"-[A-Za-z]*e", arg):
+            skip, script_given = arg, True  # -pie 'code': the next word is the program
+        elif arg in _CHANGE_VALUE_OPTIONS.get(name, ()) and not in_place:
+            skip = arg
+    if in_place:
+        return operands if script_given else operands[1:]
+    if name in _CHANGE_FIRST_IS_VALUE and not any(arg.startswith("--reference") for arg in args):
+        operands = operands[1:]
+    if name in _CHANGE_DESTINATION:
+        if target is not None:
+            return [target]
+        if name == "install" and ("-d" in args or "--directory" in args):
+            return operands
+        operands = [operand for operand in operands if not re.match(r"^[^/]*[^/\\]:", operand)] if name == "rsync" \
+            else operands  # host:path is a remote destination
+        return operands[-1:] if len(operands) > 1 else []
+    if name == "mv" and target is not None:
+        return [*operands, target]
     return operands
 
 
-def _outside_shell(policy: dict[str, Any], simple: Simple, cwd: str | None) -> list[str]:
-    targets = list(simple.writes)
-    if simple.argv and _exe(simple.argv[0]) == "tee":
-        targets.extend(arg for arg in simple.argv[1:] if not arg.startswith("-"))
-    for target in targets:
-        if not target or target.casefold() in _DEVICES or target.startswith("/dev/fd/") or "$" in target:
-            continue  # a device, or a variable this static check cannot resolve
-        if not (os.path.isabs(os.path.expanduser(target)) or cwd):
+def _resolvable(target: str, cwd: str | None, bound: dict[str, list[str]] | None = None) -> list[str] | None:
+    """The paths target can name, with ~, $HOME, $TMPDIR, $PWD and the variables the text fixes
+    (see _bindings) resolved and a glob cut to the folder it starts in; None when a variable stays unknown."""
+    temp = os.environ.get("TMPDIR") or tempfile.gettempdir()
+    fixed = {"HOME": [os.path.expanduser("~")], "TMPDIR": [temp], **({"PWD": [cwd]} if cwd else {})}
+    fixed.update({name: [temp if value == _TEMP else value for value in values]
+                  for name, values in (bound or {}).items() if name not in fixed})
+    expansions = [temp if _MKTEMP_CALL.match(target) else target]
+    while any(_VARIABLE.search(text) for text in expansions):
+        if len(expansions) > 64:
+            return None
+        grown = []
+        for text in expansions:
+            match = _VARIABLE.search(text)
+            if not match:
+                grown.append(text)
+                continue
+            values = fixed.get(match.group(1) or match.group(2))
+            if values is None:
+                return None
+            grown.extend(text[:match.start()] + value + text[match.end():] for value in values)
+        expansions = grown
+    resolved = []
+    for text in expansions:
+        if "$" in text or "`" in text:
+            return None
+        glob = _GLOB_CHARS.search(text)
+        if glob:
+            cut = text[:glob.start()]
+            text = (cut if cut.endswith(("/", "\\")) else os.path.dirname(cut)) or "."
+        resolved.append(text)
+    return resolved
+
+
+_UNKNOWN_DIR = "\x00unknown-folder"  # after a cd the check cannot follow
+
+
+def _after_cd(simple: Simple, here: str | None, bound: dict[str, list[str]] | None) -> str | None:
+    """The working folder after simple runs: cd and pushd move it, popd and cd - go somewhere this
+    check does not track. The move counts for the rest of the text, also past a subshell's end,
+    which only makes the check stricter."""
+    if not simple.argv or _exe(simple.argv[0]) not in ("cd", "pushd", "popd", "chdir"):
+        return here
+    if _exe(simple.argv[0]) == "popd":
+        return _UNKNOWN_DIR
+    args = [arg for arg in simple.argv[1:] if arg not in ("-L", "-P", "-e", "-@", "--")]
+    target = args[0] if args else "~"
+    if target == "-" or target.startswith(("+", "-")):
+        return _UNKNOWN_DIR
+    base = None if here == _UNKNOWN_DIR else here
+    resolved = _resolvable(target, base, bound)
+    if not resolved or len(resolved) != 1:
+        return _UNKNOWN_DIR
+    path = os.path.expanduser(resolved[0])
+    if not os.path.isabs(path):
+        if base is None:
+            return _UNKNOWN_DIR
+        path = os.path.join(base, path)
+    return os.path.normpath(path)
+
+
+def _outside_shell(policy: dict[str, Any], simple: Simple, cwd: str | None,
+                   bound: dict[str, list[str]] | None = None) -> list[str]:
+    if cwd == _UNKNOWN_DIR:
+        # After a cd this check cannot follow, a relative path could point anywhere.
+        relative = [target for target in (*simple.writes, *_changed_paths(simple.argv))
+                    if target and target.casefold() not in _DEVICES and not target.startswith("/dev/fd/")
+                    and not os.path.isabs(os.path.expanduser(target))]
+        if relative:
+            return [f"{_exe(simple.argv[0]) if simple.argv else 'a redirection'} changes a path this check "
+                    "cannot resolve"]
+        cwd = None
+    for target in simple.writes:
+        if not target or target.casefold() in _DEVICES or target.startswith("/dev/fd/"):
             continue
-        if _outside_roots(target, cwd, policy["allow_roots"]):
-            return ["it writes outside the allowed folders"]
+        # A redirection to a variable the check cannot resolve stays allowed, as before this rule
+        # covered file-changing commands.
+        for resolved in (_resolvable(target, cwd, bound) or []) if "$" in target else [target]:
+            if (os.path.isabs(os.path.expanduser(resolved)) or cwd) and \
+                    _outside_roots(resolved, cwd, policy["allow_roots"]):
+                return ["it writes outside the allowed folders"]
+    for target in _changed_paths(simple.argv):
+        if not target or target.casefold() in _DEVICES or target.startswith("/dev/fd/"):
+            continue
+        resolved = _resolvable(target, cwd, bound)
+        if resolved is None:
+            return [f"{_exe(simple.argv[0])} changes a path this check cannot resolve"]
+        for path in resolved:
+            if (os.path.isabs(os.path.expanduser(path)) or cwd) and _outside_roots(path, cwd, policy["allow_roots"]):
+                return [f"{_exe(simple.argv[0])} changes files outside the allowed folders"]
     return []
 
 
@@ -997,22 +1334,25 @@ def _shell_hits(policy: dict[str, Any], command: str, cwd: str | None) -> list[t
         commands = parse_shell(command)
     except (ShellParseError, RecursionError):
         return _fallback_hits(policy, command, cwd)
-    if "\\" in command:
-        # PowerShell and cmd read a backslash as a folder separator, not an escape. A text that only
-        # parses as POSIX shell keeps its POSIX reading.
+    if "\\" in command or "<#" in command or _CMD_COMMENT.search(command):
+        # PowerShell and cmd read a backslash as a folder separator, not an escape, and have comments
+        # of their own (<# #>, REM, ::). A text that only parses as POSIX shell keeps its POSIX reading.
         try:
             commands = [*commands, *parse_shell(command, escapes=False)]
         except (ShellParseError, RecursionError):
             pass
     hits: list[tuple[str, str, str]] = []
+    bound = _bindings(command, commands)
+    here = cwd  # where relative paths point; a cd moves it for the commands after it
     for simple in commands:
         hits.extend(_integrity_shell(policy, simple, cwd))
         checks = (("destructive-git", lambda: _git_labels(simple.argv)),
                   ("secret-exposure", lambda: _secret_shell(simple, cwd)),
-                  ("outside-write", lambda: _outside_shell(policy, simple, cwd)))
+                  ("outside-write", lambda: _outside_shell(policy, simple, here, bound)))
         for rule_id, labels in checks:
             if rules[rule_id] != "off":
                 hits.extend((rule_id, rules[rule_id], label) for label in labels())
+        here = _after_cd(simple, here, bound)
     return hits
 
 
