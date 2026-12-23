@@ -3,6 +3,13 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-23 — Found while merging the guard fixes (PR #117): each push to a branch with an open
+  pull request starts the `verify` workflow twice, once for `push` and once for `pull_request`, and
+  both runs need a macOS runner. When GitHub's macOS arm64 runners were short, the second run's
+  macOS job was cancelled four times ("not acquired by Runner ... capacity constraints") while the
+  first run passed on the same commit, and the failed duplicate blocked the merge for days. Fix
+  direction: run `verify` on `push` only for `master` and tags, so a pull request starts one run.
+
 - [x] 2026-12-17 — Found in a review of packs and reproduced by real install and remove runs:
   four ways a pack took or deleted what was the person's. Removing a pack installed for Codex
   alone deleted a server of the same name from the person's `.mcp.json`; two packs in one install
