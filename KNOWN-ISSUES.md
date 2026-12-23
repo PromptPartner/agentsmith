@@ -10,6 +10,35 @@ been authorized, so the entries are kept here.
   first run passed on the same commit, and the failed duplicate blocked the merge for days. Fix
   direction: run `verify` on `push` only for `master` and tags, so a pull request starts one run.
 
+- [x] 2026-12-17 — Found in a review of packs and reproduced by real install and remove runs:
+  four ways a pack took or deleted what was the person's. Removing a pack installed for Codex
+  alone deleted a server of the same name from the person's `.mcp.json`; two packs in one install
+  could declare the same connector, and the second replaced the first; installing again replaced
+  an edited `.claude/skills` copy; and removal deleted a `.git` folder made inside a pack folder,
+  because the snapshot skips `.git`. Fixed: each pack record lists the servers it wrote to
+  `.mcp.json` and only those are replaced or removed there; a name used by two packs of one install
+  is refused; the `.claude/skills` copy has the same recorded-hash check as `.agents/skills`; and a
+  pack folder holding `.git` is kept with a warning. Packs were not yet in a release.
+- [ ] 2026-12-17 — Found in a review of packs: two checks look at a path and then open it by name,
+  so a program that swaps the path in between wins. (1) Reading a pack source, `snapshot` refuses a
+  link after `lstat`, but `open` follows one, so a file swapped for a link at that moment is read
+  from wherever the link points. (2) On removal, `_backup_bytes` refuses a linked backup and then
+  reads it by name, so a backup swapped in that moment is restored. Both need a local program that
+  already writes in the project or pack folder. Fix direction: open with `O_NOFOLLOW` and check the
+  open file with `fstat`; record the backup's hash and compare the bytes read with it.
+- [ ] 2026-12-17 — Found while fixing pack removal for CRLF files, by reading `atomic_write` and
+  checking in Python: `atomic_write` decides whether a file uses CRLF with `Path.read_text`, which
+  turns every `\r\n` into `\n` while reading, so the check never sees CRLF. Every installer write
+  through it (instruction files, Claude settings, Codex TOML, verify.conf) turns a CRLF file into
+  LF, although its comment says it keeps CRLF files CRLF. Pack writes no longer go through it for
+  CRLF files. Fix direction: test the raw bytes (`b"\r\n" in path.read_bytes()`) and run the full
+  suite on Windows, where checkouts are often CRLF.
+- [ ] 2026-12-17 — Found in a review of packs: before the fix, `install --pack` audits its
+  connectors as an `.mcp.json` file, and those installs passed. The audit's `package-unpinned` check knows only `npx` and `uvx`. An MCP configuration that runs
+  `pnpm dlx`, `bunx`, `npm exec`, `yarn dlx` or `pipx run` without a version, or that runs
+  `python3 -c` code inline, passes `agentsmith audit`. `install --pack` now refuses all of these
+  in pack connectors itself (`packs.check_launch`). Fix direction: share that check with
+  `artifact_audit.check_command` and the config audit.
 - [x] 2026-12-16 — Found in a check of the guard before its first release: `outside-write` read only
   redirections, so `rm -rf ~`, `rm -rf /`, `cp a ~/f`, `mv a /opt/f` and `find ~ -delete` were
   allowed, while `hooks/README.md` said the rule covered shell writes outside the project. Fixed: the
@@ -104,6 +133,12 @@ been authorized, so the entries are kept here.
   guard` hook command all use it. Dry runs and `--compare` do not start Python. Workaround: run
   live evaluations from a checkout. Fix direction: find a Python on PATH for these calls, as
   `install --with-guard` does in the standalone build, or refuse `--live` there with that advice.
+- [ ] 2026-12-16 — Found while building pack removal, by reading `uninstall` and then reproduced
+  in a temporary project: after `install --with-mcp context7` and `install --uninstall`, a person's
+  own `.mcp.json` keeps its servers but comes back reformatted (indented, with a final line break),
+  because uninstall rewrites the file after taking the bundled servers out. Pack connectors already
+  restore the file byte for byte from the backup when nothing else changed it. Fix direction: record
+  before and after hashes for the bundled MCP write too, as the guard and packs do.
 - [x] 2026-12-13 — Found in a review of the guard installer, by reading `guard.py`: guard-integrity
   protected the hook files in a `CODEX_HOME` or `FREEHAND_HOME` with another folder name only when the
   hook's own environment held those variables. A client that started the hook without them left

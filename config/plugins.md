@@ -41,17 +41,17 @@ Install only on projects that need them — `/plugin install <name>@<marketplace
 | Profile | Useful add-ons |
 |---|---|
 | **software-dev** | Language LSP plugins (e.g. a TypeScript/Go/Python LSP), language dev plugins (e.g. `go-dev`), a CSS/UI plugin (e.g. `tailwind`) — match your stack only. |
-| **devops-setup** | An error-monitoring skill/CLI (e.g. `sentry-cli`); cloud-provider MCPs for your hosting. The `security` pack for `container-audit`/`cloud-audit`/`iam-audit`. |
-| **security-audit** | The `security` pack — it *is* this profile's toolset. |
+| **devops-setup** | An error-monitoring skill/CLI (e.g. `sentry-cli`); cloud-provider MCPs for your hosting. The `security` plugin bundle for `container-audit`/`cloud-audit`/`iam-audit`. |
+| **security-audit** | The `security` plugin bundle — it *is* this profile's toolset. |
 | **marketing-outreach** | Your ESP/CRM MCP (e.g. Kit.com). |
 | **general-admin** | Email/calendar + file-storage MCPs (e.g. Dropbox). |
 | **creative-design** | excalidraw MCP (for the diagram skill); an image/video-generation MCP; a slide skill. |
 | **data-crunching** | A code-execution/notebook tool; DB/SQL MCPs for your warehouse. |
 | **deep-research** | Context7 (docs), and your client's web search/fetch. |
 
-## Opt-in plugin packs (wired into `setup.sh`)
+## Opt-in plugin bundles (wired into `setup.sh`)
 
-For convenience, two curated packs can be auto-installed (always the **latest** version from the
+For convenience, curated plugin bundles can be auto-installed (always the **latest** version from the
 marketplace's GitHub repo). They're **off by default** — pass `--with-plugins`, or answer the
 interactive prompt:
 
@@ -60,13 +60,13 @@ interactive prompt:
 ./setup.sh --update-plugins        # later: pull the latest for everything installed
 ```
 
-| Pack | Marketplace(s) added | Plugins installed |
+| Bundle | Marketplace(s) added | Plugins installed |
 |---|---|---|
 | `dev-workflow` | `shinpr/claude-code-workflows` + official | dev-workflows, dev-workflows-frontend, feature-dev, frontend-design, qodo-skills |
 | `stack-lsp` *(example: Go + web)* | `gopherguides/gopher-ai`, `Piebald-AI/claude-code-lsps` + official | go-dev, tailwind, gopls, typescript-lsp, gopls-lsp |
 | `security` | `briiirussell/cybersecurity-skills` + official | claude-security, cybersecurity-skills |
 
-**The `security` pack**, in one line each:
+**The `security` bundle**, in one line each:
 
 - **`claude-security`** (Anthropic, first-party) — a panel of agents maps the architecture, threat-
   models it, hunts, and then *independently verifies every finding before it reaches the report*,
@@ -89,7 +89,10 @@ sensitive act, not a preliminary to one.
 
 `stack-lsp` is an **example** mirroring the original box — **swap the LSP/stack plugins for your
 own languages** (a Python LSP, a Rust plugin, etc.). Marketplaces are registered only when you
-actually select the pack, so unused ones never touch your config.
+actually select the bundle, so unused ones never touch your config.
+
+These Claude plugin bundles are not AgentSmith packs. An AgentSmith pack is a folder with
+`agentsmith-pack.toml`, installed with `agentsmith install --pack` (experimental).
 
 ## Command-output compression (rtk) — a binary, not a plugin
 
@@ -117,5 +120,5 @@ input. `setup.sh`/`setup.ps1` install it on its own track:
 ## A note on restraint (R10)
 
 Every plugin is surface area to maintain and another thing that can drift. Install the universal
-four, add a by-profile pack only when a project genuinely uses it, and remove what you stop
+four, add a by-profile plugin bundle only when a project genuinely uses it, and remove what you stop
 using. A prior setup had 500+ skills and followed none of them — more is not better.

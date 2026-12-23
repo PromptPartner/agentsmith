@@ -163,7 +163,7 @@ agentsmith compatibility --json
 agentsmith install --agent native --uninstall --target .
 ```
 
-`--agent` accepts an ID, repeated IDs, comma-separated IDs, or the groups `native`, `standard`, `local`, and `all`. The older `--platform` flag remains a compatibility alias. MCP is project-scoped. Organization policy, plugin packs, design-system generation, and direct ownership flags remain available in `agentsmith install --help` for specialized automation.
+`--agent` accepts an ID, repeated IDs, comma-separated IDs, or the groups `native`, `standard`, `local`, and `all`. The older `--platform` flag remains a compatibility alias. MCP is project-scoped. Organization policy, Claude plugin bundles, design-system generation, and direct ownership flags remain available in `agentsmith install --help` for specialized automation.
 
 ### Source installation for contributors
 

@@ -85,7 +85,7 @@ class UpdateCheckTests(unittest.TestCase):
         for helper in ("native_launcher.py", "evaluate.py", "work_graph.py",
                        "windows_verifier_sandbox.py", "project_memory.py", "config_audit.py", "ci_watch.py", "risk_map.py", "lenses.py", "inbox.py",
                        "factory.py", "guard.py", "guard_core.py", "guard_install.py",
-                       "artifact_audit.py", "office_checks.py"):
+                       "artifact_audit.py", "office_checks.py", "packs.py"):
             shutil.copy2(ROOT / helper, self.seed / helper)
         (self.seed / "VERSION").write_text(version + "\n", encoding="utf-8")
         runtime = CORE.read_text(encoding="utf-8")
@@ -1267,6 +1267,86 @@ class UpdateCheckTests(unittest.TestCase):
         self.assertIn("HOUSE_PROFILE_REVIEWED", agents)
         self.assertIn("Profiles: software-dev,project:house.", agents)
         self.assertEqual(profile.read_text(encoding="utf-8"), reviewed)
+
+    def test_update_keeps_pack_files_owned_and_byte_identical(self) -> None:
+        """An update rebuilds pack skills from the pack copy: nothing of the pack changes or is dropped."""
+        self.check_pack_update(customize=False)
+
+    def test_update_keeps_a_customized_pack_skill_and_its_baseline(self) -> None:
+        self.check_pack_update(customize=True)
+
+    def check_pack_update(self, *, customize: bool) -> None:
+        self.commit_and_tag(NEXT_VERSION)
+        self.publish_remote()
+        target = self.root / "pack project"
+        target.mkdir()
+        source = self.root / "pack source"
+        (source / "skills" / "reconcile").mkdir(parents=True)
+        (source / "agentsmith-pack.toml").write_text(
+            'schema_version = 0\n\n[pack]\nname = "data-checks"\nversion = "0.1.0"\n'
+            'description = "Checks for spreadsheet work."\nprofile = "profile.md"\n\n'
+            '[connectors.ledger]\ncommand = "npx"\nargs = ["-y", "ledger-mcp@1.2.3"]\n\n'
+            '[[verify]]\nlabel = "reconcile"\ncommand = "python3 .agentsmith/packs/data-checks/checks/reconcile.py"\n',
+            encoding="utf-8",
+        )
+        (source / "skills" / "reconcile" / "SKILL.md").write_text(
+            "---\nname: reconcile\ndescription: Reconcile two tables. Use when totals must match a source.\n---\n\n"
+            "# Reconcile\n\n1. Compare the totals.\n", encoding="utf-8")
+        (source / "profile.md").write_text("## Data work\n\nPACK_PROFILE_PROBE\n", encoding="utf-8")
+        environment = self.isolated_environment(self.root / "pack-home", self.root / "pack-codex")
+        installed = self.run_core(
+            "install", "--agent", "claude,codex", "--profile", "software-dev,pack:data-checks",
+            "--target", str(target), "--pack", str(source), env=environment,
+        )
+        self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)
+        pack_paths = (".agentsmith/packs/", ".agents/skills/reconcile/", ".claude/skills/reconcile/",
+                      ".mcp.json", ".codex/config.toml")
+        def pack_files() -> dict[str, bytes]:
+            return {path.relative_to(target).as_posix(): path.read_bytes() for path in target.rglob("*")
+                    if path.is_file() and path.relative_to(target).as_posix().startswith(pack_paths)
+                    and ".bak." not in path.name}
+        if customize:
+            edited = target / ".agents/skills/reconcile/SKILL.md"
+            edited.write_text(edited.read_text(encoding="utf-8") + "\nMY_OWN_STEP\n", encoding="utf-8")
+        before = pack_files()
+        self.assertIn(".claude/skills/reconcile/SKILL.md", before)
+        state_before = json.loads((target / ".agentsmith/state.json").read_text(encoding="utf-8"))
+        plan_path = self.root / "pack-plan.json"
+        planned = self.run_core(
+            "update", "plan", "--target", str(target), "--version", NEXT_TAG,
+            "--from", str(self.remote), "--save", str(plan_path), env=environment,
+        )
+        self.assertEqual(planned.returncode, 0, planned.stdout + planned.stderr)
+        plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        fingerprinted = {item["path"] for item in plan["fingerprints"]}
+        self.assertIn(".agentsmith/packs/data-checks/agentsmith-pack.toml", fingerprinted)
+        self.assertIn(".agents/skills/reconcile/SKILL.md", fingerprinted)
+        proposed = [item["path"] for item in plan["proposed_changes"] if item["path"].startswith(pack_paths)]
+        # A customized canonical skill stays as it is; the derived Claude adapter follows it, as for
+        # bundled skills. Nothing else of the pack changes.
+        expected = {**before, ".claude/skills/reconcile/SKILL.md": before[".agents/skills/reconcile/SKILL.md"]}
+        self.assertEqual(proposed, [".claude/skills/reconcile/SKILL.md"] if customize else [], plan["proposed_changes"])
+
+        applied = self.run_core("update", "apply", "--plan", str(plan_path), env=environment)
+
+        self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+        self.assertEqual(pack_files(), expected)
+        state = json.loads((target / ".agentsmith/state.json").read_text(encoding="utf-8"))
+        self.assertEqual(state["installation"]["packs"], state_before["installation"]["packs"])
+        owned = {item["path"] for item in state["installation"]["managed_files"]}
+        self.assertTrue({".agents/skills/reconcile/SKILL.md", ".claude/skills/reconcile/SKILL.md"} <= owned)
+        recorded = {item["path"]: item["sha256"] for item in state["installation"]["managed_files"]}
+        canonical_hash = hashlib.sha256(before[".agents/skills/reconcile/SKILL.md"]).hexdigest()
+        # Still recorded with the pack's bytes, so the edit keeps counting as the person's own.
+        self.assertEqual(recorded[".agents/skills/reconcile/SKILL.md"] != canonical_hash, customize)
+        agents = (target / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn(NEXT_RELEASE_PROBE, agents)
+        self.assertIn("PACK_PROFILE_PROBE", agents)
+        removed = self.run_core("install", "--uninstall", "--agent", "claude,codex", "--target", str(target),
+                                env=environment)
+        self.assertEqual(removed.returncode, 0, removed.stdout + removed.stderr)
+        self.assertEqual((target / ".agents/skills/reconcile").exists(), customize)
+        self.assertFalse((target / ".mcp.json").exists())
 
     def test_assemble_only_migration_requires_unambiguous_native_ownership(self) -> None:
         self.commit_and_tag(NEXT_VERSION)

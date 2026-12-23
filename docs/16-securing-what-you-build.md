@@ -111,11 +111,11 @@ guided tier, but the agent then carries two rule sets it won't use at once. Re-a
 switch back after; it's one command, and it matches the mode you're actually in.
 `devops-setup,security-audit` is over the token budget (~8,000), so `profiles switch` refuses it.
 
-## Depth on demand: the `security` pack
+## Depth on demand: the `security` plugin bundle
 
 The rules above are deliberately thin, because [static context is paid every
 turn](01-harness-philosophy.md). Actual security expertise belongs in **dynamic context** — skills
-loaded only when a task calls for them. That's the opt-in pack:
+loaded only when a task calls for them. That's the opt-in Claude plugin bundle:
 
 ```bash
 ./setup.sh --with-plugins security

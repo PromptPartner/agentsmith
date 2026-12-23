@@ -1,6 +1,6 @@
 # Recommended skills (by profile)
 
-Two sources of skills: the **bundled harness pack** (ships in this repo, installed with
+Two sources of skills: the **bundled harness skills** (ship in this repo, installed with
 `--with-skills`) and platform-specific **plugins**. Claude plugins may be installed with
 `./setup.sh --with-plugins ...` or `/plugin install`; Codex-only setup does not invoke that
 marketplace. Keep the set tight (R10) — add per need. Skill names below omit invocation syntax:
@@ -25,7 +25,7 @@ workflow/reference:
 - **writing-rules** — the reference for anything an agent reads: a `core/` rule, a profile gate, a
   skill description, a subagent prompt. Its default move is deletion, so it earns
   most on a draft you already have. Adapted from Matt Pocock's
-  [`writing-for-agents`](https://github.com/mattpocock/skills) (MIT) — install his upstream pack for
+  [`writing-for-agents`](https://github.com/mattpocock/skills) (MIT) — install his upstream skill set for
   the original plus its skill-frontmatter companion.
 - **grill-with-docs** — stress-test a fuzzy, single-session repository change while keeping settled
   language, architectural decisions, and the implementation plan durable. Adapted from Matt
@@ -50,7 +50,7 @@ Project mode installs these into `<project>/.claude/skills/` (Claude),
 - **deep-research** — built in. The engine for the deep-research profile.
 
 ## Security skills — where they come from
-Every security skill named below ships in the opt-in **`security` pack**
+Every security skill named below ships in the opt-in **`security` plugin bundle**
 (`./setup.sh --with-plugins security`), which installs two things: Anthropic's first-party
 **`claude-security`** and **`cybersecurity-skills`** ([briiirussell](https://github.com/briiirussell/cybersecurity-skills),
 MIT — 29 specialist workflows). The catalog is **registered, not vendored**: upstream maintains it,
@@ -63,7 +63,7 @@ updates arrive free, and the harness owns none of it (R10). It installs as one p
   **wayfinder** when the decision work spans sessions.
 - **test-driven-development**, **using-git-worktrees** — `superpowers`.
 - the `code-review` skill + the **codex** two-AI gate (plugins) for review.
-- language LSP / dev plugins (stack-lsp pack) for navigation + fixes.
+- language LSP / dev plugins (the stack-lsp plugin bundle) for navigation + fixes.
 - **Design system (any front end):** a UI project's look is defined in a root `DESIGN.md` the agent
   reads before every UI change — set it up with `./setup.sh --design-system stub|catalog:<brand>|generate`
   (and `--with-ui-design-hook` for a nudge on UI edits). Two ways to fill it:
@@ -75,7 +75,7 @@ updates arrive free, and the harness owns none of it (R10). It installs as one p
 - **rtk** — token-compressing CLI proxy (Apache-2.0), **auto-installed for this profile** (pass
   `--no-rtk` to skip). Cuts `git`/test/build output 60–90% before it hits the context window. It's
   a binary + hook, not a plugin — details in `../config/plugins.md`.
-- **Security (the `security` pack — `./setup.sh --with-plugins security`):** the profile's quality
+- **Security (the `security` plugin bundle — `./setup.sh --with-plugins security`):** the profile's quality
   gates now ask for a security pass and a CVE check on every change. These are what you reach for
   when the answer isn't obvious:
   - **`threat-modeling`** — *before* you build anything auth-, money-, or PII-adjacent. The
@@ -116,14 +116,14 @@ updates arrive free, and the harness owns none of it (R10). It installs as one p
 - **rtk** — token-compressing CLI proxy (Apache-2.0), **auto-installed for this profile** (pass
   `--no-rtk` to skip): compresses noisy `kubectl`/`terraform`/`docker`/test output before the agent
   reads it. Binary + hook, not a plugin — see `../config/plugins.md`.
-- **Security (the `security` pack):** **`container-audit`** (Docker/K8s), **`cloud-audit`**
+- **Security (the `security` plugin bundle):** **`container-audit`** (Docker/K8s), **`cloud-audit`**
   (AWS/GCP/Azure misconfiguration), **`iam-audit`** (least-privilege roles). These cover the two
   quality gates this profile added — exposed surface and workload identity — where the answer needs
   more than a checklist. The permissive default is the usual finding, not a bug in your code.
 
 ## security-audit
 <!-- MAP security-audit | packs: security | skills: owasp-audit,threat-modeling,finding-triage,security-comms -->
-The `security` pack **is** this profile's toolset — install it (`--with-plugins security`) rather
+The `security` plugin bundle **is** this profile's toolset — install it (`--with-plugins security`) rather
 than working from memory. Match the skill to the engagement:
 - **Design/pre-code:** `threat-modeling` (STRIDE, abuse cases).
 - **Source & API:** `owasp-audit`, `api-audit`, `crypto-audit`, `secrets-audit`,

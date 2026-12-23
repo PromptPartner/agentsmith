@@ -131,6 +131,7 @@ RUNTIME_FILES = (
     ".agentsmith/artifact_audit.py",
     ".agentsmith/eval_stats.py",
     ".agentsmith/eval_scenarios.py",
+    ".agentsmith/packs.py",
 )
 STATE_GUARD_FILES = "guard_files"  # guard_install.STATE_KEY, readable without importing it
 # What a user-wide guard needs in ~/.agentsmith when no other hook brings the whole runtime.
@@ -746,12 +747,12 @@ def project_profile_paths(installation: dict[str, Any]) -> set[str]:
 
 
 def parse_profile_selector(selector: str) -> tuple[str | None, str]:
-    """Split a --profile value into (kind, name); kind is builtin, project, or None for a bare name."""
+    """Split a --profile value into (kind, name); kind is builtin, project, pack, or None for a bare name."""
     kind, separator, name = selector.partition(":")
     if not separator:
         kind, name = None, selector
-    elif kind not in {"builtin", "project"}:
-        raise CliError(f"Profile selector {selector!r} is not valid; use NAME, builtin:NAME, or project:NAME")
+    elif kind not in {"builtin", "project", "pack"}:
+        raise CliError(f"Profile selector {selector!r} is not valid; use NAME, builtin:NAME, project:NAME or pack:NAME")
     if not PROFILE_NAME.fullmatch(name):
         raise CliError(
             f"Profile name {name!r} in {selector!r} is not a plain identifier "
@@ -830,7 +831,15 @@ def resolve_profiles(selectors: list[str], target: Path | None) -> list[tuple[st
     for selector in selectors:
         kind, name = parse_profile_selector(selector)
         builtin = ROOT / "profiles" / f"{name}.md"
-        if kind == "project" or (kind is None and not builtin.is_file() and target is not None
+        if kind == "pack":
+            try:
+                recorded, text = f"pack:{name}", packs_module().profile_text(target, name)
+            except packs_module().PackError as exc:
+                raise CliError(f"Profile {selector!r}: {exc}") from exc
+            if any(marker in text for marker in (BEGIN, END, LEGACY_BEGIN, OLDER_BEGIN, OLDER_END,
+                                                 "<!-- BEGIN AGENTSMITH", "<!-- END AGENTSMITH")):
+                raise CliError(f"Profile {selector!r} contains an AgentSmith managed-block marker; remove it")
+        elif kind == "project" or (kind is None and not builtin.is_file() and target is not None
                                  and os.path.lexists(target.joinpath(*PROJECT_PROFILE_DIRECTORY, f"{name}.md"))):
             if target is None:
                 raise CliError(f"Profile {selector!r} is project-owned; --global installs accept built-in profiles only")
@@ -1426,6 +1435,12 @@ def record_installation_manifest(
             (getattr(args, "with_guard", False) or prior_capabilities.get("guard")) and not getattr(args, "without_guard", False)
         )
     state["installation"]["effects"] = capability_effects(state["installation"]["capabilities"])
+    # Present only while a pack is installed, so a release without pack support refuses to update it.
+    pack_records = getattr(args, "pack_records", None)
+    if pack_records is None and isinstance(prior_installation, dict):
+        pack_records = prior_installation.get("packs")
+    if pack_records:
+        state["installation"]["packs"] = pack_records
     path = state_path(manifest_root)
     rendered = json.dumps(state, indent=2, ensure_ascii=False) + "\n"
     if not path.exists() or path.read_text(encoding="utf-8") != rendered:
@@ -2077,7 +2092,7 @@ def copy_runtime(target: Path, *, dry_run: bool) -> Path:
                             "ci_watch.py", "factory.py", "risk_map.py", "lenses.py", "inbox.py",
                             "guard.py", "guard_core.py", "guard_install.py",
                             "artifact_audit.py", "office_checks.py", "eval_stats.py",
-                            "eval_scenarios.py", "checks.py"):
+                            "eval_scenarios.py", "checks.py", "packs.py"):
             helper_source = ROOT / helper_name
             if helper_source.exists():
                 contained_copy(helper_source, destination.parent / helper_name)
@@ -2277,9 +2292,10 @@ def install_native_config(target: Path, agents: list[str], args: argparse.Namesp
             reconcile_codex_toml(target / ".codex" / "config.toml", None, selected_mcp, dry_run=args.dry_run, state_root=target)
 
 
-def install_claude_plugin_packs(agents: list[str], requested: str | None, *, dry_run: bool) -> None:
-    packs = csv([requested] if requested else [])
-    if not packs:
+def install_claude_plugin_bundles(agents: list[str], requested: str | None, *, dry_run: bool) -> None:
+    """--with-plugins: Claude marketplace plugin bundles. Not AgentSmith packs (install --pack)."""
+    bundles = csv([requested] if requested else [])
+    if not bundles:
         return
     if "claude" not in agents:
         warn("--with-plugins is Claude-only and was ignored because Claude is not selected")
@@ -2298,17 +2314,17 @@ def install_claude_plugin_packs(agents: list[str], requested: str | None, *, dry
             ["claude-security@claude-plugins-official", "cybersecurity-skills@cybersecurity-skills"],
         ),
     }
-    unknown = sorted(set(packs) - set(known))
+    unknown = sorted(set(bundles) - set(known))
     if unknown:
-        raise CliError(f"Unknown Claude plugin pack(s): {', '.join(unknown)}")
+        raise CliError(f"Unknown Claude plugin bundle(s): {', '.join(unknown)}")
     if dry_run:
-        say(f"DRY RUN — would install Claude plugin pack(s): {', '.join(packs)}")
+        say(f"DRY RUN — would install Claude plugin bundle(s): {', '.join(bundles)}")
         return
     if not shutil.which("claude"):
-        warn("Claude CLI is not on PATH; plugin packs were not installed")
+        warn("Claude CLI is not on PATH; plugin bundles were not installed")
         return
-    for pack in packs:
-        marketplaces, plugins = known[pack]
+    for bundle in bundles:
+        marketplaces, plugins = known[bundle]
         for _, repository in marketplaces:
             result = subprocess.run(["claude", "plugin", "marketplace", "add", repository])
             if result.returncode:
@@ -2544,7 +2560,7 @@ def validate_installation_manifest(state: dict[str, Any]) -> dict[str, Any]:
     allowed_state = {
         "schema_version", "installation", "gemini_context_added", "native_statuslines",
         "native_safety", "claude_mcp_added", "skills_installed", "update_policy", CLAUDE_MODE_RECORD, CREATED_RECORD,
-        "guard_files",
+        "guard_files", "pack_files",
     }
     unknown_state = sorted(set(state) - allowed_state)
     if unknown_state:
@@ -2557,7 +2573,7 @@ def validate_installation_manifest(state: dict[str, Any]) -> dict[str, Any]:
     allowed_installation = {
         "installed_version", "source", "scope", "agents", "profiles", "include_core",
         "assemble_only", "tier", "runtime", "safety", "operator", "tracker", "capabilities", "managed_files", "effects",
-        "runtime_files", "core_sections",
+        "runtime_files", "core_sections", "packs",
     }
     unknown_installation = sorted(set(installation) - allowed_installation)
     if unknown_installation:
@@ -2569,7 +2585,7 @@ def validate_installation_manifest(state: dict[str, Any]) -> dict[str, Any]:
         )
     if not isinstance(installation["assemble_only"], bool):
         raise CliError("Installation manifest assemble_only field must be true or false; rerun install explicitly")
-    required = allowed_installation - {"runtime", "effects", "runtime_files", "core_sections", "tier"}
+    required = allowed_installation - {"runtime", "effects", "runtime_files", "core_sections", "tier", "packs"}
     if "tier" in installation and installation["tier"] not in RULE_TIERS:
         raise CliError(f"Installation manifest tier must be one of: {', '.join(RULE_TIERS)}")
     missing = sorted(required - set(installation))
@@ -2596,7 +2612,7 @@ def validate_installation_manifest(state: dict[str, Any]) -> dict[str, Any]:
         raise CliError("Installation manifest profiles field must contain unique profile names")
     for profile in profiles:
         kind, name = parse_profile_selector(profile)
-        if kind == "builtin" or (kind == "project" and installation["scope"] != "project"):
+        if kind == "builtin" or (kind in {"project", "pack"} and installation["scope"] != "project"):
             raise CliError(f"Installation manifest profile {profile!r} is not a recorded selector for this scope")
     for name in ("source", "safety", "operator", "tracker", "capabilities"):
         if not isinstance(installation[name], dict):
@@ -2625,6 +2641,19 @@ def validate_installation_manifest(state: dict[str, Any]) -> dict[str, Any]:
     core_sections = installation.get("core_sections", [])
     if not isinstance(core_sections, list) or not all(isinstance(name, str) for name in core_sections):
         raise CliError("Installation manifest core_sections field is invalid; rerun install explicitly")
+    if "packs" in installation or "pack_files" in state:
+        packs = packs_module()
+        try:
+            records = packs.validate_records(installation.get("packs", []))
+            packs.validate_file_records(state.get("pack_files", {}))
+        except packs.PackError as exc:
+            raise CliError(f"Installation manifest: {exc}; rerun install explicitly") from exc
+        if records and installation["scope"] != "project":
+            raise CliError("Installation manifest records packs for a global install; packs are project-scoped")
+        with_profile = {record["name"] for record in records if record["profile"]}
+        for profile in profiles:
+            if profile.startswith("pack:") and profile.removeprefix("pack:") not in with_profile:
+                raise CliError(f"Installation manifest profile {profile!r} names no recorded pack profile")
     return installation
 
 
@@ -2928,6 +2957,18 @@ def installation_fingerprints(
             add_owned_skills("target", target / ".agents" / "skills", classification)
             if skill_agent == "claude":
                 add_owned_skills("target", target / ".claude" / "skills", classification)
+        # A pack's copy is the staged install's input; its skills and shared files are its outputs.
+        for record in installation.get("packs", []):
+            add("target", f".agentsmith/packs/{record['name']}")
+            for skill in record["skills"]:
+                add("target", f".agents/skills/{skill}")
+                if "claude" in installation["agents"]:
+                    add("target", f".claude/skills/{skill}")
+            if record["connectors"]:
+                add("target", ".mcp.json")
+                add("target", ".codex/config.toml")
+        if installation.get("packs"):
+            add("target", ".agentsmith/packs.lock.json")
     else:
         for agent_id in global_instruction_destinations(installation["agents"]):
             add(*GLOBAL_INSTRUCTION_TARGETS[agent_id])
@@ -3330,6 +3371,8 @@ def prepare_owned_skills(plan: dict[str, Any], shadow_roots: dict[str, Path]) ->
             if shadow_skill.exists():
                 shutil.rmtree(shadow_skill)
         elif current == recorded:
+            # Unchanged: the staged install writes it again, a bundled skill from the release and a
+            # pack skill from its copy (install_arguments_from_manifest passes --pack NAME).
             if shadow_skill.exists():
                 shutil.rmtree(shadow_skill)
         else:
@@ -3446,6 +3489,10 @@ def install_arguments_from_manifest(plan: dict[str, Any], shadow_target: Path) -
         arguments.append("--without-memory-startup")
     if capabilities.get("hooks"):
         arguments.append("--with-hooks")
+    # The staged install rebuilds each pack from its copy in the shadow target, which brings back
+    # the unchanged pack skills that prepare_owned_skills took out of the shadow.
+    for record in installation.get("packs", []):
+        arguments += ["--pack", record["name"]]
     # No --with-guard: the staged install would pin a policy written with shadow paths, whose hash no
     # longer matches once the paths are translated back. The guard's policy and hooks carry over as
     # they are; a selected guard only gets the release's guard.py and guard_core.py.
@@ -3595,6 +3642,10 @@ def allowed_update_path(root_name: str, relative: str, installation: dict[str, A
                 exact.add(".codex/hooks.json")
         if installation:
             exact |= project_profile_paths(installation)
+            if installation.get("packs"):
+                exact.add(".agentsmith/packs.lock.json")
+                if any(relative.startswith(f".agentsmith/packs/{record['name']}/") for record in installation["packs"]):
+                    return True
         elif re.fullmatch(r"\.agentsmith/profiles/[a-z0-9][a-z0-9_-]{0,63}\.md", relative):
             return True
         prefixes = (".harness/templates/", ".agents/skills/", ".claude/skills/")
@@ -3798,7 +3849,7 @@ def validate_post_update_health(plan: dict[str, Any]) -> None:
     installed = validate_installation_manifest(load_update_state(state_root))
     for field in (
         "scope", "agents", "profiles", "include_core", "assemble_only", "safety", "operator", "tracker",
-        "capabilities",
+        "capabilities", "packs",
     ):
         if installed.get(field) != installation.get(field):
             raise CliError(f"Post-update health check failed: installation manifest changed {field}")
@@ -4383,6 +4434,48 @@ def guard_module() -> Any:
     return guard_install
 
 
+def packs_module() -> Any:
+    """packs, found like guard_install: beside this file, in the installed runtime, or in the build."""
+    try:
+        import packs
+    except ImportError:
+        here = str(Path(__file__).resolve().parent)
+        if here in sys.path:
+            raise
+        sys.path.append(here)
+        import packs
+    return packs
+
+
+def pack_host() -> Any:
+    def remove_tree(path: Path) -> None:
+        guard_write(path)
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        elif path.is_dir():
+            shutil.rmtree(path)
+
+    def remove_file(path: Path) -> None:
+        guard_write(path)
+        path.unlink()
+
+    def store(root: Path, key: str, value: Any) -> None:
+        if value is None:
+            state = load_state(root)
+            if key in state:
+                state.pop(key)
+                atomic_write(state_path(root), json.dumps(state, indent=2, ensure_ascii=False) + "\n")
+            return
+        record_state(root, key, value, dry_run=False)
+
+    return packs_module().Host(
+        write_bytes=atomic_write_bytes, write_text=atomic_write, backup=backup,
+        note_created=lambda path, root: note_created(path, root, dry_run=False),
+        remove_emptied=remove_emptied_file, remove_file=remove_file, remove_tree=remove_tree,
+        load_state=load_state, record_state=store, say=say, ok=ok, warn=warn,
+    )
+
+
 def managed_hook_name(command: str) -> str | None:
     try:
         guard_install = guard_module()
@@ -4912,6 +5005,8 @@ def uninstall(args: argparse.Namespace, agents: list[str], target: Path) -> int:
     # The guard comes out first: its files still hold the bytes it recorded, so they go back exactly.
     without_guard = argparse.Namespace(**{**vars(args), "without_guard": True, "with_guard": False})
     guard_in_place = bool(install_guard(target, guard_agents, without_guard))
+    if not args.global_mode:
+        remove_installed_packs(target, agents, dry_run=args.dry_run)
     remove_default_statuslines(agents, target, args.global_mode, dry_run=args.dry_run)
     canonical, generated = instruction_paths(target, agents, args.global_mode)
     for path in [*canonical, *generated]:
@@ -5000,6 +5095,63 @@ def uninstall(args: argparse.Namespace, agents: list[str], target: Path) -> int:
             record_state(manifest_root, "installation", prior, dry_run=args.dry_run)
     ok("uninstall removed only Agentsmith-owned instruction/config blocks; scaffolding was retained")
     return 0
+
+
+def prepare_packs(args: argparse.Namespace, target: Path, agents: list[str], profiles: list[str]) -> Any:
+    """Read, check and audit every pack of this install before the first write, or return None."""
+    # Not split at commas: a --pack value may be a folder path.
+    requested = [value for value in getattr(args, "pack", None) or [] if value.strip()]
+    without = csv(getattr(args, "without_pack", None))
+    installation = load_state(home_dir() if args.global_mode else target).get("installation", {})
+    installation = installation if isinstance(installation, dict) else {}
+    if not (requested or without or installation.get("packs") or any(p.startswith("pack:") for p in profiles)):
+        return None
+    packs = packs_module()
+    import artifact_audit
+    reserved_skills = [path.name for path in sorted((ROOT / "skills").iterdir()) if (path / "SKILL.md").is_file()]
+    reserved_connectors = json.loads((ROOT / "config" / "mcp.example.json").read_text(encoding="utf-8"))["mcpServers"]
+    try:
+        return packs.prepare(
+            target, agents, requested=requested, without=without, installation=installation, profiles=profiles,
+            global_mode=args.global_mode, force=args.force, audit_module=artifact_audit,
+            reserved_skills=reserved_skills, reserved_connectors=list(reserved_connectors),
+            user_servers=packs.user_scope_servers(target, home_dir(), codex_home()),
+        )
+    except (packs.PackError, OSError) as exc:
+        raise CliError(f"Pack refused before any write: {exc}") from exc
+
+
+def apply_packs(plan: Any, target: Path, agents: list[str], args: argparse.Namespace) -> list[Path]:
+    packs = packs_module()
+    installation = load_state(target).get("installation", {})
+    try:
+        records, directories = packs.apply(pack_host(), plan, target, agents,
+                                           installation if isinstance(installation, dict) else {}, dry_run=args.dry_run)
+    except packs.PackError as exc:
+        raise CliError(str(exc)) from exc
+    args.pack_records = records
+    return directories
+
+
+def remove_installed_packs(target: Path, agents: list[str], *, dry_run: bool) -> None:
+    """Uninstall takes every pack out first; its shared files then still hold the bytes it recorded."""
+    installation = load_state(target).get("installation")
+    records = installation.get("packs") if isinstance(installation, dict) else None
+    if not records:
+        return
+    packs = packs_module()
+    try:
+        packs.validate_records(records)
+    except packs.PackError as exc:
+        raise CliError(f"Installation manifest: {exc}") from exc
+    if dry_run:
+        say(f"DRY RUN — would remove pack(s) {', '.join(record['name'] for record in records)}")
+        return
+    inventory = installation.get("managed_files", [])
+    installation["managed_files"] = packs.remove(pack_host(), target, agents, records, remaining=[],
+                                                 inventory=inventory if isinstance(inventory, list) else [])
+    installation.pop("packs")
+    record_state(target, "installation", installation, dry_run=False)
 
 
 def install_destinations(target: Path, agents: list[str], profiles: list[str], args: argparse.Namespace) -> list[tuple[Path, Path]]:
@@ -5127,6 +5279,7 @@ def cmd_install(args: argparse.Namespace) -> int:
         return change_guard_only(args, target)
     if not profiles and not args.global_mode:
         raise CliError("Pick a profile with --profile <name[,name]> or use --global")
+    pack_plan = prepare_packs(args, target, agents, profiles)
     # Resolve and record each selector once, before any write: built-ins by bare name, project
     # profiles as project:NAME. A global install has no project, so it accepts built-ins only.
     profile_target = None if args.global_mode else target
@@ -5215,6 +5368,8 @@ def cmd_install(args: argparse.Namespace) -> int:
         return 0
     # One containment check before the first write: a half install is worse than a refusal.
     destinations = install_destinations(target, agents, profiles, args)
+    if pack_plan is not None:
+        destinations += [(target, path) for path in packs_module().destinations(pack_plan, target, agents)]
     containment_preflight(destinations)
     if "software-dev" in profiles and not args.global_mode:
         # The autonomous payloads refuse even a link that stays inside the project.
@@ -5232,7 +5387,7 @@ def cmd_install(args: argparse.Namespace) -> int:
             scaffold_project(target, profiles, agents, args)
             scaffold_design_system(target, args.design_system, dry_run=args.dry_run)
         install_native_config(target, agents, args)
-        install_claude_plugin_packs(agents, args.with_plugins, dry_run=args.dry_run)
+        install_claude_plugin_bundles(agents, args.with_plugins, dry_run=args.dry_run)
         installed_skill_directories: list[Path] = []
         if args.with_skills:
             skill_root = home_dir() if args.global_mode else target
@@ -5241,6 +5396,8 @@ def cmd_install(args: argparse.Namespace) -> int:
             )
             record_state(skill_root, "skills_installed", True, dry_run=args.dry_run)
         install_hooks(target, agents, args)
+        if pack_plan is not None:
+            installed_skill_directories += apply_packs(pack_plan, target, agents, args)
         # Last write to the hook files, so uninstall can put back the bytes from before the guard.
         install_guard(target, agents, args)
         record_installation_manifest(target, agents, profiles, args, recovery, installed_skill_directories)
@@ -9871,6 +10028,36 @@ def cmd_audit(args: argparse.Namespace) -> int:
     return artifact_audit.exit_code(report)
 
 
+def cmd_pack_lock(args: argparse.Namespace) -> int:
+    """`pack lock`: pin each installed pack copy by version and content digest."""
+    packs = packs_module()
+    target = Path(args.target or os.getcwd()).expanduser().resolve()
+    installation = load_state(target).get("installation")
+    try:
+        records = packs.validate_records(installation.get("packs", []) if isinstance(installation, dict) else [])
+        wanted = packs.lock_entries(target, records)
+        current = packs.read_lock(target)
+    except packs.PackError as exc:
+        raise CliError(f"pack lock: {exc}") from exc
+    if args.check:
+        if current == wanted:
+            ok(f"{packs.LOCK} matches the installed packs")
+            return 0
+        names = sorted(name for name in set(wanted) | set(current or {}) if (current or {}).get(name) != wanted.get(name))
+        warn(f"{packs.LOCK} differs from the installed packs: {', '.join(names) or 'the lock is missing'}")
+        return 1
+    if not records and current is None:
+        say("no pack is installed, so no lock was written")
+        return 0
+    path = safe_update_path(target, packs.LOCK)
+    with contained_writes([target]):
+        rendered = packs.render_lock(wanted)
+        if not path.is_file() or path.read_text(encoding="utf-8") != rendered:
+            atomic_write(path, rendered)
+    ok(f"locked {len(wanted)} pack(s) in {path}")
+    return 0
+
+
 def cmd_risk(args: argparse.Namespace) -> int:
     sys.dont_write_bytecode = True
     import risk_map
@@ -10351,12 +10538,21 @@ def add_common_install_flags(parser: argparse.ArgumentParser) -> None:
     guard_selection.add_argument("--without-guard", action="store_true",
                                  help="remove the guard's hooks (from every client unless --agent names some) "
                                       "and its unchanged policy")
+    parser.add_argument("--pack", action="append", metavar="PATH|NAME",
+                        help="experimental: audit an AgentSmith pack (a folder with agentsmith-pack.toml) and install "
+                             "its skills, profile, MCP connectors and verify phases into the project; repeatable. A "
+                             "value with a slash or a leading . is a folder; a bare NAME reinstalls the copy in "
+                             ".agentsmith/packs/NAME. Any gating audit finding stops the install")
+    parser.add_argument("--without-pack", action="append", metavar="NAME",
+                        help="experimental: remove an installed pack and what it wrote")
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--uninstall", action="store_true")
     parser.add_argument("--export-instructions", action="store_true")
     # Kept as accepted migration flags. Their integrations remain explicitly target-specific.
-    parser.add_argument("--with-plugins")
+    parser.add_argument("--with-plugins", metavar="BUNDLE[,BUNDLE]",
+                        help="Claude only: add marketplace plugin bundles (dev-workflow, stack-lsp, security) "
+                             "through the Claude CLI; not related to --pack")
     parser.add_argument("--with-rtk", action="store_true")
     parser.add_argument("--no-rtk", action="store_true")
     parser.add_argument("--design-system")
@@ -10395,7 +10591,7 @@ def parser() -> argparse.ArgumentParser:
     )
     root.add_argument("--version", action="version", version=f"agentsmith {VERSION}")
     # Internal commands (hook, secret-scan, graph, wizard, evaluate, compatibility, agents,
-    # validate-integration, audit-config, audit, risk, lens, ci, factory, check) serve programs and CI: they keep working but stay out of
+    # validate-integration, audit-config, audit, risk, lens, ci, factory, check, pack) serve programs and CI: they keep working but stay out of
     # the root help, so the public surface stays small. docs/12-whats-built-in.md lists them.
     sub = root.add_subparsers(dest="command", metavar="{" + ",".join(PUBLIC_COMMANDS) + "}")
     install = sub.add_parser("install", help="install or update managed rules and adapters")
@@ -10538,6 +10734,15 @@ def parser() -> argparse.ArgumentParser:
     artifact.add_argument("audit_kind", choices=("skill", "plugin", "mcp", "pack"), metavar="{skill,plugin,mcp,pack}")
     artifact.add_argument("path", metavar="PATH", help="the artifact folder (or its manifest); for mcp, a config file")
     artifact.add_argument("--json", action="store_true", help="schema-versioned report")
+    pack_parser = sub.add_parser("pack", description="Experimental AgentSmith packs (schema 0). Install them with "
+                                                     "install --pack.")
+    pack_sub = pack_parser.add_subparsers(dest="pack_command", required=True)
+    pack_lock = pack_sub.add_parser(
+        "lock", description="Write .agentsmith/packs.lock.json with the version and content digest of each installed "
+                            "pack. While the lock exists, install refuses a listed pack whose files differ from it. "
+                            "Exit 0: written or current; 1: --check found a difference; 2: error.")
+    pack_lock.add_argument("--target", help="project root (default: current directory)")
+    pack_lock.add_argument("--check", action="store_true", help="compare only, write nothing")
     risk = sub.add_parser("risk", description="classify changes by the committed risk policy")
     risk_sub = risk.add_subparsers(dest="risk_command", required=True)
     classify = risk_sub.add_parser(
@@ -10747,7 +10952,7 @@ def parser() -> argparse.ArgumentParser:
 def normalize_legacy_argv(argv: list[str]) -> list[str]:
     if not argv:
         return ["install", "--wizard"]
-    commands = {"install", "update", "agents", "doctor", "status", "profiles", "wizard", "compatibility", "verify", "validate-integration", "graph", "demo", "resume", "handoff", "new-feedback", "new-research", "secret-scan", "hook", "memory", "audit-config", "ci", "factory", "risk", "lens", "inbox", "evaluate", "audit", "check"}
+    commands = {"install", "update", "agents", "doctor", "status", "profiles", "wizard", "compatibility", "verify", "validate-integration", "graph", "demo", "resume", "handoff", "new-feedback", "new-research", "secret-scan", "hook", "memory", "audit-config", "ci", "factory", "risk", "lens", "inbox", "evaluate", "audit", "check", "pack"}
     if argv[0] in commands or argv[0] in {"-h", "--help", "--version"}:
         return argv
     if "--doctor" in argv:
@@ -11291,6 +11496,8 @@ def run(argv: list[str] | None = None) -> int:
         return cmd_evaluate(args)
     if args.command == "check":
         return cmd_check(args)
+    if args.command == "pack":
+        return cmd_pack_lock(args)
     parser().print_help()
     return 0
 
