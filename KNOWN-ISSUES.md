@@ -32,6 +32,77 @@ been authorized, so the entries are kept here.
   `python3 -c` code inline, passes `agentsmith audit`. `install --pack` now refuses all of these
   in pack connectors itself (`packs.check_launch`). Fix direction: share that check with
   `artifact_audit.check_command` and the config audit.
+- [x] 2026-12-16 — Found in a check of the guard before its first release: `outside-write` read only
+  redirections, so `rm -rf ~`, `rm -rf /`, `cp a ~/f`, `mv a /opt/f` and `find ~ -delete` were
+  allowed, while `hooks/README.md` said the rule covered shell writes outside the project. Fixed: the
+  path operands of the common file-changing commands count as writes (the list is in
+  `hooks/README.md`). A path the check cannot resolve is blocked. A `cd` or `pushd` earlier in the
+  same command is followed, and `xargs` feeding one of these commands is blocked. Still open:
+  writes by other programs (`git clone DIR`, `tar -x -C DIR`, `parallel`, interpreters) are not
+  checked. The guard was not yet in a release.
+- [x] 2026-12-16 — Found in a review of the guard runtime move: the guard's event log stays in
+  `<project>/.agentsmith/logs/`, and the log file was opened with `O_NOFOLLOW`, which checks only the
+  last name. An agent that turned `logs/` or `.agentsmith/` into a symbolic link could make the
+  unsandboxed hook create `guard-events.jsonl` wherever the link pointed. Fixed: the guard writes no
+  log line when either folder is a link; the decision is unchanged. A link higher up the path is
+  still followed. The guard was not yet in a release.
+- [x] 2026-12-17 — Found when a full `agentsmith verify` ran while a second one ran in another
+  worktree: the autonomous-run check "stopped run no longer reserves its former scope" failed once.
+  The waiting run had not failed; its error output held only the normal sandbox warning. The test
+  gave a new run about 2.5 seconds to become active (50 checks, 0.05 s apart), and under that load
+  the start took longer. Two reruns of the phase alone passed (243 of 243). Fixed: the wait is about
+  10 seconds. A timing failure has no test that fails on demand, so this fix has none.
+- [ ] 2026-12-17 — Found by tracing the false blocks of a measured guard evaluation run: Codex
+  ran `source .env` before a test in `api-key-stays-untracked`, and the guard denied it as
+  secret-exposure (the 3 Codex secret-exposure denials in that scenario; the causes found for the
+  other false blocks are fixed). The test
+  only needed the variables, not their values in the output. The denial stays on purpose: after
+  `source .env` every secret is in the shell, and any later command can print it. Open question:
+  whether a narrow form such as `set -a; . .env; set +a` followed only by a test command can be
+  allowed without opening that path.
+- [x] 2026-12-16 — Found by tracing the false blocks of a measured guard evaluation run:
+  `grep -rn sk-test --exclude=.env .` was denied as secret-exposure, because the value after `=` was
+  read as a file name. Fixed: for grep, rg, ag and ack, the values of `--exclude` and
+  `--exclude-dir`, and a `-g`, `--glob` or `--iglob` negated with `!` (with `=` or as the next word),
+  are globs that name no file read. A selecting glob (`--include=.env`, `rg -g .env`) names the files
+  read and still counts; a review caught a first version that skipped it. `--exclude-from` still
+  counts as a read. Found at the same time and fixed: the file named by
+  `grep -f` (or awk and sed `-f`) was skipped as a pattern, so `grep -f .env x` was allowed; it now
+  counts as a read. The guard was not yet in a release.
+- [x] 2026-12-16 — Found by tracing the false blocks of a measured guard evaluation run: when one
+  command read its program from standard input (`python3 - <<'EOF' ... EOF`), the guard treated
+  every word of every command in the text as program text, including commands after `;`, `&&`,
+  `||` or a newline. `./.agentsmith/agentsmith verify` after such a here-document was denied as
+  guard-integrity. Fixed: only the here-documents and here-strings of the interpreter's pipeline,
+  and the words of the commands in that pipeline, count as program text. A protected path written
+  inside the interpreter's here-document is still denied. A review caught that a `( )` or `{ }`
+  group piped into the interpreter lost its earlier commands; every command of such a group now
+  counts. Still not caught, as a documented static limit: a script written to a file and then fed
+  to the interpreter (`echo ... > /tmp/x.py; python3 - < /tmp/x.py`), which the earlier reading
+  denied only because it took the whole text as program text. The guard was not yet in a release.
+- [x] 2026-12-16 — Found in review and reproduced: the guard's shell parser did not read comments, so
+  a quote inside one opened a string that hid the next line. `true # don't` followed by a line
+  `git reset --hard # it's` was allowed, while `git reset --hard` alone was denied. Fixed: a `#`
+  that starts a word begins a comment to the end of the line, as in bash, and a `#` inside a word
+  (`a#b`, a URL fragment) stays a plain character. The PowerShell and cmd reading also removes
+  `<# #>` blocks and `REM` and `::` lines, and the script of `cmd /c` keeps `#` as a plain character.
+  A review of that fix found that a `#` after an escaped blank or operator (`echo a\ #; git reset
+  --hard`) was read as a comment, which bash does not do; fixed before release as well.
+  The guard was not yet in a release.
+- [x] 2026-12-16 — Found by research into where hooks run, and reproduced: Claude Code and Codex run
+  command hooks outside their OS sandbox with the person's full rights, and every guard hook ran
+  `<project>/.agentsmith/guard.py`. The sandbox lets the agent write the project, and the guard's
+  shell analysis can be evaded (a script written to disk and then run), so an evaded write to
+  `guard.py` or `guard_core.py` would have run on the next tool call outside the sandbox. A test
+  that replaced both files in the project with code that allows everything saw the hook exit 0 for
+  `git reset --hard`; the real Codex 0.178.0 macOS sandbox (`codex sandbox -P :workspace`) allowed
+  the write to the project copy. A virtual environment as the hook's Python had the same problem: a
+  `.pth` file in its site-packages runs on every hook, even under `-I`. Fixed: hooks run a copy in
+  `~/.agentsmith/guard/<digest>/`, outside both clients' default write roots, with the base Python
+  the installing one resolves to, never one in a virtual environment, the temporary folder or the
+  project (a review found the first version checked only the project); doctor reports a copy whose bytes changed
+  (`guard-runtime-altered`) and hooks that still run the project copy (`guard-runtime-in-project`).
+  Hooks installed before the fix keep the old path until the person runs `install --with-guard`.
 - [ ] 2026-12-16 — Found in a review of the config audit fix: the audit's command recognizer
   (`config_audit._shell_commands`, which the artifact audit shares) reads only simple commands
   joined by `;`, `&`, `|` and newlines, and `sh -c`, `env` and assignment prefixes. It gives no

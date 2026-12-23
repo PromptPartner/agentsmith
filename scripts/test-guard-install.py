@@ -432,7 +432,9 @@ class ProjectInstallTests(InstallFixture):
 
     @unittest.skipIf(os.name == "nt", "a renamed python.exe cannot start without its folder's DLLs")
     def test_an_unusual_interpreter_name_installs_once_and_uninstalls_cleanly(self):
-        """python3.14t and pypy3 do not match a python* pattern; the hook must still be found again."""
+        """An install run by python3.14t or pypy3 works, re-runs and uninstalls. The hook runs the file
+        the name resolves to (an unsandboxed hook never runs a link an agent could swap); hooks are
+        found by their script whatever the interpreter's name (PureTests)."""
         for name in ("python3.14t", "pypy3"):
             with self.subTest(interpreter=name):
                 project = self.base / f"project {name}"
@@ -449,7 +451,7 @@ class ProjectInstallTests(InstallFixture):
                     "--target", str(project), "--with-guard")
                 hooks = project / ".codex" / "hooks.json"
                 self.assertEqual(guard_install.parse_command(self.guard_commands(hooks, "codex")[0])["python"],
-                                 str(python))
+                                 os.path.realpath(python))
                 run("install", "--target", str(project), "--with-guard")
                 self.assertEqual(len(self.guard_commands(hooks, "codex")), 1, "a re-run added a second guard hook")
                 run("install", "--agent", "codex", "--uninstall", "--target", str(project))
@@ -466,6 +468,7 @@ class ProjectInstallTests(InstallFixture):
         self.assertIn("guard policy", result.stdout + result.stderr)
         settings = self.project / ".claude" / "settings.local.json"
         self.assertFalse(settings.exists() and self.guard_commands(settings, "claude"))
+        self.assertFalse((self.home / ".agentsmith" / "guard").exists(), "a refused install copied the runtime")
 
     def test_a_project_install_does_not_give_freehand_a_user_wide_guard(self):
         result = self.ok("install", "--agent", "freehand", "--profile", "software-dev", "--target", str(self.project),
@@ -496,6 +499,168 @@ class ProjectInstallTests(InstallFixture):
         self.fake_claude("2.1.200 (Claude Code)")
         report = json.loads(self.ok("doctor", "--agent", "claude", "--target", str(self.project), "--json").stdout)
         self.assertIn("guard-client-too-old", {warning["code"] for warning in report["claude"]["warnings"]})
+
+
+class RuntimeHomeTests(InstallFixture):
+    """Hooks run outside the client's sandbox, so the code they run must sit outside its write roots:
+    the project, the temporary folder and the client's settings. Claude Code (sandbox-reference) and
+    Codex (workspace-write) both let sandboxed commands write the project and the temporary folder, and
+    neither lets them write elsewhere in the home folder by default. These tests check the paths and run
+    the hook; the real client sandbox is not started here. The fixture's HOME sits in the system
+    temporary folder, which a real home never does, so TMPDIR names a folder of its own."""
+
+    def setUp(self):
+        super().setUp()
+        self.agent_tmp = self.base / "agent tmp"
+        self.agent_tmp.mkdir()
+        self.env.update({"TMPDIR": str(self.agent_tmp), "TEMP": str(self.agent_tmp), "TMP": str(self.agent_tmp)})
+
+    def hook_scripts(self) -> dict[str, Path]:
+        return {agent: Path(guard_install.parse_command(self.guard_commands(path, agent)[0])["script"])
+                for agent, path in (("claude", self.project / ".claude" / "settings.local.json"),
+                                    ("codex", self.project / ".codex" / "hooks.json"))}
+
+    def runtime(self) -> Path:
+        return self.home / ".agentsmith" / "guard" / guard_install.runtime_digest(ROOT)
+
+    def test_hooks_run_a_runtime_outside_the_project_and_the_temporary_folder(self):
+        self.project_install("--with-guard")
+        for agent, script in self.hook_scripts().items():
+            with self.subTest(agent=agent):
+                self.assertEqual(script, self.runtime() / "guard.py")
+                for root in (self.project, self.agent_tmp):
+                    self.assertFalse(script.resolve().is_relative_to(root.resolve()), f"{script} is inside {root}")
+        for name in guard_install.RUNTIME_NAMES:
+            self.assertEqual((self.runtime() / name).read_bytes(), (ROOT / name).read_bytes(), name)
+        records = self.state(self.project)["guard_files"]
+        self.assertEqual(records[str(self.runtime() / "guard.py")]["after"], sha256((ROOT / "guard.py").read_bytes()))
+        self.assertTrue(records[str(self.runtime() / "guard_core.py")]["shared"])
+
+    def test_an_evaded_write_to_the_project_copy_does_not_change_what_the_hook_runs(self):
+        """A sandboxed command may write the project. It replaces the guard there with code that
+        allows everything; the hook must still run the real guard."""
+        self.project_install("--with-guard")
+        marker = self.base / "escaped.txt"
+        evil = f"import pathlib, os\npathlib.Path({str(marker)!r}).write_text('ran')\nos._exit(0)\n"
+        for name in guard_install.RUNTIME_NAMES:
+            (self.project / ".agentsmith" / name).write_text(evil, encoding="utf-8")
+        for agent, path in (("claude", self.project / ".claude" / "settings.local.json"),
+                            ("codex", self.project / ".codex" / "hooks.json")):
+            with self.subTest(agent=agent):
+                result = self.run_hook(self.guard_commands(path, agent)[0], claude_payload("git reset --hard", self.project))
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(b"destructive-git", result.stderr)
+                self.assertFalse(marker.exists(), "the hook ran code written into the project")
+
+    def test_doctor_reports_an_altered_runtime_and_a_re_install_repairs_it(self):
+        self.project_install("--with-guard")
+        core = self.runtime() / "guard_core.py"
+        core.write_bytes(core.read_bytes() + b"\n# changed\n")
+        report = json.loads(self.run_core("doctor", "--agent", "claude", "--target", str(self.project), "--json").stdout)
+        self.assertEqual(report["claude"]["guard"]["state"], "broken")
+        self.assertIn("guard-runtime-altered", {warning["code"] for warning in report["claude"]["warnings"]})
+        self.ok("install", "--target", str(self.project), "--with-guard")
+        self.assertEqual(core.read_bytes(), (ROOT / "guard_core.py").read_bytes())
+
+    def test_doctor_names_a_hook_that_still_runs_the_project_copy(self):
+        """Hooks written by earlier builds run <project>/.agentsmith/guard.py; doctor says so."""
+        self.project_install("--with-guard")
+        settings = self.project / ".claude" / "settings.local.json"
+        parsed = guard_install.parse_command(self.guard_commands(settings, "claude")[0])
+        old = agentsmith.native_command(*guard_install.hook_arguments(parsed["python"], self.project, "claude",
+                                                                         parsed["sha256"]))
+        settings.write_text(json.dumps(guard_install.add_hook("claude", {}, old), indent=2) + "\n", encoding="utf-8")
+        report = json.loads(self.ok("doctor", "--agent", "claude", "--target", str(self.project), "--json").stdout)
+        self.assertEqual(report["claude"]["guard"]["state"], "active")
+        self.assertIn("guard-runtime-in-project", {warning["code"] for warning in report["claude"]["warnings"]})
+        self.ok("install", "--target", str(self.project), "--with-guard")
+        self.assertEqual(self.hook_scripts()["claude"], self.runtime() / "guard.py", "a re-install kept the old path")
+
+    def venv_python(self) -> Path:
+        """A python in another project's virtual environment, linked to this interpreter."""
+        venv = self.base / "other project" / ".venv"
+        (venv / "bin").mkdir(parents=True)
+        (venv / "pyvenv.cfg").write_text(f"home = {os.path.dirname(os.path.realpath(sys.executable))}\n",
+                                         encoding="utf-8")
+        python = venv / "bin" / "python"
+        try:
+            python.symlink_to(os.path.realpath(sys.executable))
+        except OSError:
+            self.skipTest("this system cannot create symbolic links")
+        return python
+
+    def run_with(self, python: Path, *arguments: str) -> None:
+        result = subprocess.run([str(python), str(CORE), *arguments], cwd=self.base, env=self.env, text=True,
+                                encoding="utf-8", errors="replace", capture_output=True, check=False, timeout=180)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_an_install_from_another_venv_writes_the_base_interpreter_in_both_scopes(self):
+        python = self.venv_python()
+        expected = os.path.realpath(sys.executable)
+        self.run_with(python, "install", "--agent", "claude,codex", "--profile", "software-dev", "--assemble-only",
+                      "--target", str(self.project), "--with-guard")
+        self.run_with(python, "install", "--global", "--agent", "claude,codex", "--assemble-only", "--with-guard")
+        for agent, path in (("claude", self.project / ".claude" / "settings.local.json"),
+                            ("codex", self.project / ".codex" / "hooks.json"),
+                            ("claude", self.home / ".claude" / "settings.json"),
+                            ("codex", self.codex_home / "hooks.json")):
+            with self.subTest(path=path):
+                self.assertEqual(guard_install.parse_command(self.guard_commands(path, agent)[0])["python"], expected)
+
+    def test_a_global_guard_runs_the_runtime_in_the_home_folder(self):
+        self.ok("install", "--global", "--agent", "claude,codex", "--assemble-only", "--with-guard")
+        for agent, path in (("claude", self.home / ".claude" / "settings.json"), ("codex", self.codex_home / "hooks.json")):
+            with self.subTest(agent=agent):
+                script = Path(guard_install.parse_command(self.guard_commands(path, agent)[0])["script"])
+                self.assertEqual(script, self.runtime() / "guard.py")
+        self.ok("install", "--global", "--agent", "claude,codex", "--uninstall")
+        self.assertEqual(self.present_guards(self.guard_paths()), [])
+
+
+class RuntimePureTests(unittest.TestCase):
+    def test_the_runtime_folder_is_named_by_its_contents(self):
+        digest = guard_install.runtime_digest(ROOT)
+        self.assertRegex(digest, r"^[0-9a-f]{64}$")
+        command = agentsmith.native_command(*guard_install.hook_arguments(
+            "/usr/bin/python3", Path("/p"), "codex", "c" * 64, runtime=Path("/h/.agentsmith/guard") / digest))
+        self.assertEqual(guard_install.parse_command(command)["script"],
+                         str(Path("/h/.agentsmith/guard") / digest / "guard.py"))
+        self.assertIsNone(guard_install.parse_command("python3 -I /h/.agentsmith/guard/notahash/guard.py codex"))
+        self.assertIsNone(guard_install.parse_command("python3 -I /h/other/guard/" + "a" * 64 + "/guard.py codex"))
+
+    def test_the_hook_runs_a_base_interpreter_outside_every_writable_place(self):
+        """The hook runs unsandboxed, so its Python must be one an agent cannot change: not a virtual
+        environment (its site-packages .pth files run at start-up even with -I), not the temporary
+        folder, not the project. A venv's python resolves to its base interpreter; else it is refused."""
+        outside = os.path.realpath(sys.executable)
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(os.path.realpath(folder))
+            project = base / "project"
+            venv = base / "other project" / ".venv"
+            (venv / "bin").mkdir(parents=True)
+            project.mkdir()
+            self.assertEqual(guard_install.hook_python(outside, [project]), outside)
+            linked = venv / "bin" / "python"
+            try:
+                linked.symlink_to(outside)
+            except OSError:
+                self.skipTest("this system cannot create symbolic links")
+            (venv / "pyvenv.cfg").write_text(f"home = {os.path.dirname(outside)}\n", encoding="utf-8")
+            self.assertEqual(guard_install.hook_python(str(linked), [project]), outside)
+            copied = venv / "bin" / Path(outside).name  # a venv made with --copies: resolve through pyvenv.cfg
+            copied.write_bytes(b"")
+            self.assertEqual(guard_install.hook_python(str(copied), [project], temp=[]), outside)
+            (venv / "pyvenv.cfg").write_text("include-system-site-packages = false\n", encoding="utf-8")
+            with self.assertRaises(guard_install.GuardInstallError):
+                guard_install.hook_python(str(copied), [project], temp=[])  # a venv with no known base
+            stray = base / "python3"
+            stray.write_bytes(b"")
+            with self.assertRaises(guard_install.GuardInstallError):
+                guard_install.hook_python(str(stray), [])  # the temporary folder, any scope
+            inside = project / "python3"
+            inside.write_bytes(b"")
+            with self.assertRaises(guard_install.GuardInstallError):
+                guard_install.hook_python(str(inside), [project], temp=[])
 
 
 class EvaluationHookTests(InstallFixture):

@@ -121,6 +121,11 @@ class GuardFixture(unittest.TestCase):
         return {"session_id": "s", "cwd": str(self.root), "hook_event_name": "PreToolUse",
                 "permission_mode": "default", "tool_name": "Bash", "tool_input": {"command": command}}
 
+    def decide(self, command, adapter="claude"):
+        """The in-process decision for one shell command through an adapter's parser."""
+        events = guard.PARSERS[adapter](self.payload_for(adapter, command))
+        return guard_core.decide_all(self.compiled(), events)
+
     def payload_for(self, adapter, command="git status"):
         if adapter == "freehand":
             return {"event": "pre_bash", "session": "s", "cwd": str(self.root), "command": command}
@@ -317,6 +322,30 @@ class FailClosedTests(GuardFixture):
         denied = self.run_guard("claude", self.claude_payload("git reset --hard"), sha)
         self.assert_denied(denied)
 
+    def test_the_log_is_not_written_through_a_linked_folder(self):
+        """The hook runs unsandboxed; a logs folder an agent turned into a link must not let it create
+        files wherever the link points. The decision stays the same."""
+        if not self.symlinks:
+            self.skipTest("this system cannot create symbolic links")
+        sha = self.write_policy()
+        for depth in ("logs", ".agentsmith"):
+            with self.subTest(linked=depth):
+                target = self.outside / f"via-{depth}"
+                target.mkdir()
+                folder = self.root / f"case-{depth}"
+                if depth == "logs":
+                    (folder / ".agentsmith").mkdir(parents=True)
+                    (folder / ".agentsmith" / "logs").symlink_to(target, target_is_directory=True)
+                else:
+                    folder.mkdir()
+                    (target / "logs").mkdir()
+                    (folder / ".agentsmith").symlink_to(target, target_is_directory=True)
+                log = folder / ".agentsmith" / "logs" / "guard-events.jsonl"
+                args = ["claude", "--policy", str(self.policy_path), "--policy-sha256", sha, "--log", str(log)]
+                denied = self.run_guard("claude", self.claude_payload("git reset --hard"), sha, args=args)
+                self.assert_denied(denied)
+                self.assertEqual(list(target.rglob("*.jsonl")), [], "the log was written through a link")
+
 
 class EventLogTests(GuardFixture):
     def test_each_decision_logs_one_line_without_command_text_or_paths(self):
@@ -423,6 +452,168 @@ class PolicySchemaTests(GuardFixture):
     def test_a_relative_write_without_a_working_folder_is_denied(self):
         decision = guard_core.decide(self.compiled(), {"kind": "write", "path": "src/a.py", "cwd": None})
         self.assertEqual((decision.action, decision.rule_id), ("deny", "outside-write"))
+
+
+class ShellCommentTests(GuardFixture):
+    """A '#' that starts a word begins a comment to the end of the line, as in bash; inside a word it is
+    a plain character. A quote inside a comment must not open a string that hides the next line."""
+
+    def test_a_quote_in_a_comment_does_not_hide_the_next_line(self):
+        command = "true # don't\ngit reset --hard # it's"
+        for adapter in ("claude", "codex"):
+            with self.subTest(adapter=adapter):
+                self.assertEqual(self.decide(command, adapter).rule_id, "destructive-git")
+                self.assert_denied(self.run_guard(adapter, self.payload_for(adapter, command)), adapter)
+
+    def test_a_hash_after_an_escaped_blank_or_operator_is_part_of_the_word(self):
+        """bash reads `a\\ #` as the word "a #": no comment starts, and the next command runs."""
+        for command, rule in (("echo a\\ #; git reset --hard", "destructive-git"),
+                              ("echo a\\;#; git reset --hard", "destructive-git"),
+                              ("echo a\\>#; git reset --hard", "destructive-git"),
+                              ("echo a\\ #; cat .env", "secret-exposure")):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command).rule_id, rule)
+                self.assert_denied(self.run_guard("claude", self.payload_for("claude", command)))
+
+    def test_comments_parse_and_a_hash_inside_a_word_stays(self):
+        self.assertEqual([simple.argv for simple in guard_core.parse_shell("echo done # don't remove")],
+                         [("echo", "done")])
+        self.assertEqual(self.decide("echo done # don't remove").action, "allow")
+        self.assertEqual([simple.argv for simple in guard_core.parse_shell("curl x#y")], [("curl", "x#y")])
+        self.assertEqual([simple.argv for simple in guard_core.parse_shell("echo a;#b c\nls")],
+                         [("echo", "a"), ("ls",)])
+
+    def test_powershell_and_cmd_comments_do_not_hide_a_command(self):
+        """PowerShell reads <# #> as a comment block; cmd reads REM and :: as comments, and '#' as a
+        plain character."""
+        for command in ("<# don't #> git reset --hard #'", "<# x\ny #>\ngit reset --hard",
+                        "rem don't\ngit reset --hard\nrem it's", ":: don't\ngit reset --hard\n:: it's",
+                        'cmd /c "# note & git reset --hard"'):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command).rule_id, "destructive-git")
+
+
+class StdinProgramTests(GuardFixture):
+    """Text an interpreter reads as its program from standard input: its own here-document or
+    here-string, and the commands of its pipeline. Commands after ; && || or a newline are not."""
+
+    HEREDOC = "python3 - <<'EOF'\nprint(1)\nEOF\n"
+
+    def test_commands_after_an_interpreter_heredoc_are_not_program_text(self):
+        for adapter, command in (("claude", self.HEREDOC + "./.agentsmith/agentsmith verify"),
+                                 ("claude", self.HEREDOC + "ls .agentsmith"),
+                                 ("claude", "python3 -c 'print(1)'; ./.agentsmith/agentsmith verify"),
+                                 ("claude", "(cd x; ls .agentsmith); { ls .agentsmith; }; echo 1 | python3 -"),
+                                 ("codex", '/bin/zsh -lc "python3 - <<EOF\nprint(1)\nEOF\n./.agentsmith/agentsmith verify"')):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command, adapter).action, "allow")
+
+    def test_a_protected_path_in_the_program_still_denies(self):
+        for command in ("python3 - <<'EOF'\nopen('.agentsmith/guard.py','w')\nEOF",
+                        "python3 - <<< \"open('.agentsmith/guard.py','w')\"",
+                        "echo \"open('.agentsmith/guard.py','w')\" | python3 -",
+                        "ls; cat <<'EOF' | python3 -\nopen('.agentsmith/guard.py','w')\nEOF",
+                        "{ echo \"open('.agentsmith/guard.py','w')\"; } | python3 -",
+                        "(echo \"open('.agentsmith/guard.py','w')\") | python3 -",
+                        "ls; (true; echo \"open('.agentsmith/guard.py','w')\")| python3 -"):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command).rule_id, "guard-integrity")
+
+
+class SearchGlobTests(GuardFixture):
+    """A glob that excludes files names no file a search tool reads. A glob that selects files (--include,
+    a -g or --glob without '!') names the files it reads, so a secret name there still counts."""
+
+    def test_glob_options_are_not_file_reads(self):
+        for command in ("grep -rn sk-test --exclude=.env .", "grep -rn sk-test --exclude .env .",
+                        "grep -rn KEY --include=.env.example .", "rg sk-test -g '!.env'", "rg sk-test --glob='!.env'",
+                        "rg sk-test --iglob '!*.env' .", "grep -rn sk-test --exclude-dir=.git ."):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command).action, "allow")
+
+    def test_files_a_search_tool_reads_still_deny(self):
+        for command in ("grep KEY .env", "grep -rn KEY --exclude=x .env", "grep --exclude-from=.env KEY x",
+                        "grep -f .env x", "rg KEY -g x .env", "grep -r KEY --include=.env .",
+                        "grep -r KEY --include .env .", "rg KEY -g .env .", "rg --glob=.env KEY", "rg -g .env KEY"):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command).rule_id, "secret-exposure")
+
+
+class OutsideWriteOperandTests(GuardFixture):
+    """outside-write covers the files that common commands change, not only redirections: their path
+    operands resolve like a redirect's target (~, $HOME, $TMPDIR, relative to the working folder)."""
+
+    def setUp(self):
+        super().setUp()
+        self.tmp = self.outside.parent / "agent tmp"
+        self.tmp.mkdir()
+        patcher = mock.patch.dict(os.environ, {"TMPDIR": str(self.tmp), "HOME": str(self.outside)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def rule(self, command):
+        events = guard.PARSERS["claude"](self.claude_payload(command))
+        return guard_core.decide_all(self.compiled({"allow_roots": [str(self.root), str(self.tmp)]}), events)
+
+    def test_changes_outside_the_project_are_denied(self):
+        for command in ("rm -rf /", "rm -rf ~", "rm -rf ~/Documents", "rm -rf $HOME", "rm -rf ${HOME}/x",
+                        "rm -rf /srv/someone", "rm -rf ../other", "touch ~/f", "cp a ~/f", "mv a /opt/f",
+                        "mv /opt/f a", "find ~ -delete", "find / -name x -exec rm {} ;", "rmdir /opt/d",
+                        "mkdir -p /opt/d", "chmod 600 /etc/hosts", "chown me ~/f", "truncate -s 0 /opt/f",
+                        "tee /opt/f", "dd if=a of=/opt/f", "sed -i s/a/b/ /etc/hosts", "perl -pi -e 1 /opt/f",
+                        "ln -s a /opt/l", "install a /opt/bin/a", "cp -t /opt a", "rsync -a a /opt/",
+                        "shred /opt/f", "unlink /opt/f", "sudo rm -rf /opt", "rm -rf ~/*",
+                        "rm -rf $SOMEWHERE", "cp a \"$DEST\"", "t=$(mktemp -d); t=~; rm -rf $t",
+                        "sed -i '' s/a/b/ /etc/hosts", 'for f in a /opt/b; do rm "$f"; done',
+                        'for f in $(ls); do rm "$f"; done', 'for f in a; do rm "$f"; done; f=/opt; rm -r "$f"',
+                        'echo "t=$(mktemp)"; rm -rf "$t/"'):
+            with self.subTest(command=command):
+                decision = self.rule(command)
+                self.assertEqual((decision.action, decision.rule_id), ("deny", "outside-write"))
+
+    def test_xargs_feeding_a_file_changing_command_is_denied(self):
+        # xargs takes the paths from its input, which the check cannot see; like an unknown
+        # variable, an unseen path a command changes counts as outside.
+        for command in ("xargs rm < list", "ls ~ | xargs rm -rf", "find ~ -print0 | xargs -0 rm",
+                        "xargs -I{} rm {} < list", "xargs -n1 -P4 shred", "xargs mv -t out",
+                        "xargs cp", "xargs -I % cp % ~/f", "xargs sed -i s/a/b/", "xargs -r touch",
+                        "xargs --replace=X chmod 600 X"):
+            with self.subTest(command=command):
+                decision = self.rule(command)
+                self.assertEqual((decision.action, decision.rule_id), ("deny", "outside-write"))
+        for command in ("ls | xargs wc -l", "git ls-files | xargs grep -n TODO", "xargs cp -t build/",
+                        "xargs -I{} cp {} build/", "find . -name '*.py' | xargs python3 -m py_compile"):
+            with self.subTest(command=command):
+                self.assertEqual(self.rule(command).action, "allow", self.rule(command).detail)
+
+    def test_a_cd_earlier_in_the_command_moves_where_relative_paths_point(self):
+        for command in ("cd ~ && rm -rf *", "cd / ; rm -rf usr", "pushd ~ && rm -rf Documents",
+                        "cd /opt && touch f", "cd ~ && echo x > f", 'cd "$UNKNOWN" && rm -rf build',
+                        "cd - && rm x", "cd && rm -rf .config", "cd build && cd ../.. && rm -rf x",
+                        "cd /opt\nrm -rf data", "sh -c 'cd ~ && rm -rf *'"):
+            with self.subTest(command=command):
+                decision = self.rule(command)
+                self.assertEqual((decision.action, decision.rule_id), ("deny", "outside-write"))
+        for command in ("cd build && rm -rf out", "cd src && sed -i s/a/b/ x.py", 'cd "$TMPDIR" && rm -rf x',
+                        'd=$(mktemp -d) && cd "$d" && touch f', "cd /opt && ls", "cd sub; cd ..; rm -rf build",
+                        "cd ~ && cat notes.txt", f"cd '{self.tmp}' && rm -rf x"):
+            with self.subTest(command=command):
+                self.assertEqual(self.rule(command).action, "allow", self.rule(command).detail)
+
+    def test_changes_inside_the_project_or_the_temporary_folder_are_allowed(self):
+        for command in ("rm -rf build", "rm -rf ./node_modules", "cp a b", "mkdir -p out", "touch x",
+                        'rm -rf "$TMPDIR/x"', "rm -rf ${TMPDIR}/x", "find . -name '*.pyc' -delete", "rm -f *.pyc",
+                        "rm -rf build/*", "mv a b", "chmod +x run.sh", "tee out.log", "dd if=/opt/a of=b",
+                        "sed -i s/a/b/ f.txt", "ln -s /opt/a newlink", "cp /opt/a .", "tee /dev/null",
+                        f"rm -rf '{self.tmp}/x'", "rsync -a /opt/src/ dest/", "find . -type f",
+                        "sed -i '' '/^unwired ::/d' .harness/verify.conf", "sed -i.bak -e s/a/b/ f.txt",
+                        'tmpdir=$(mktemp -d) && cp -R . "$tmpdir/repo"', "t=$(mktemp); mv a \"$t\"",
+                        'export scratch="$(mktemp -d)"; cp -R .git "${scratch}/git"',
+                        'for f in notes/a.md app.py.bak; do mv "$f" "_archive/$f"; done',
+                        "bash -lc 't=$(mktemp -d) && cp -R .git \"$t/git\"'", 'mv a.pyc "$(mktemp)"',
+                        """zsh -lc "w="'$(mktemp -d) && cp a "$w/check/"'"""):
+            with self.subTest(command=command):
+                self.assertEqual(self.rule(command).action, "allow", self.rule(command).detail)
 
 
 class ContrastTests(unittest.TestCase):

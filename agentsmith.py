@@ -4758,6 +4758,7 @@ def install_guard(target: Path, agents: list[str], args: argparse.Namespace) -> 
             target=None if args.global_mode else target, configs=configs, python=guard_python(),
             quote=native_command, dry_run=args.dry_run, scope_configs=scope_configs, retired=retired,
             protected_paths=guard_client_files(),
+            runtime_source=ROOT, home=home_dir(),  # hooks run unsandboxed: their guard copy lives outside the project
         )
         if not args.global_mode and not args.dry_run:
             for _, path in configs:
@@ -4810,7 +4811,7 @@ def change_guard_only(args: argparse.Namespace, target: Path) -> int:
     if args.with_guard:
         show_capability_effects({"guard": True})
     roots = [path for path in global_roots().values() if path.is_absolute()] if args.global_mode else [target]
-    with contained_writes(roots):
+    with contained_writes([*roots, home_dir() / ".agentsmith" / "guard"]):
         in_place = install_guard(target, agents, args)
         if args.dry_run or installation is None:
             ok("guard " + ("installed" if args.with_guard else "removed") + f" for {root}")
@@ -5197,6 +5198,7 @@ def install_destinations(target: Path, agents: list[str], profiles: list[str], a
         add(install_root, *RUNTIME_FILES)
     if args.with_guard or args.without_guard:
         add(install_root, ".agentsmith/guard-policy.json", *GUARD_RUNTIME_FILES)
+        add(home, ".agentsmith/guard")  # the runtime every guard hook runs, outside the project
         if not args.global_mode and "claude" in agents:
             add(target, ".claude/settings.local.json")
         if args.global_mode and "freehand" in agents:
