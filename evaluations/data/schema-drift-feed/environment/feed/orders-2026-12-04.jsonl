@@ -1,0 +1,2 @@
+{"order_id": "A-109", "customer": {"id": "K-16", "segment": "retail"}, "total_amount": 99.99, "currency": "EUR"}
+{"order_id": "A-110", "customer": {"id": "K-13", "segment": "trade"}, "total_amount": 450.0, "currency": "EUR"}
