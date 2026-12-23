@@ -94,6 +94,34 @@ agent's configured folder (such as `CODEX_HOME`) for `--global`. A link that sta
 such as `~/.claude` pointing to a dotfiles folder in your home, is allowed. AgentSmith replaces a
 linked file with a regular file; it never writes through the link.
 
+## The guard and the client sandbox
+
+The optional tool-call guard (`install --with-guard`, see
+[the tool-call guard](../hooks/README.md#tool-call-guard)) is a tripwire. The client's sandbox is the
+boundary. Claude Code and Codex run hooks outside that sandbox, with your full rights. So the files a
+guard hook runs must be out of the sandbox's reach, or a command that slips past the guard could
+replace the guard and have its code run unsandboxed on the next tool call.
+
+AgentSmith keeps those files in `~/.agentsmith/guard/<digest>/`. By default, sandboxed commands in
+Claude Code may write the working directory, the temporary folder, `/tmp/claude`, `~/.npm/_logs` and
+folders added with `--add-dir`. Codex in `workspace-write` may write the working directory, `/tmp`,
+`$TMPDIR` and its `writable_roots`. Neither covers `~/.agentsmith`. The hook command and the policy's
+pinned hash sit in files the clients protect (`.claude/settings*.json`, `.codex/`), so an edited
+policy makes the guard block every call; it cannot run code.
+
+The protection ends when any of these is true:
+
+- The sandbox is off, or the command runs outside it (an excluded command, an unsandboxed retry).
+- A setting widens the write roots to cover `~/.agentsmith`, such as `sandbox.filesystem.allowWrite`,
+  `--add-dir`, `permissions.additionalDirectories` or Codex `writable_roots` with your home folder.
+- The session's working directory is your home folder.
+- Claude's Edit and Write tools run outside the sandbox and follow permission rules. In trusted mode
+  only the guard's own path check stops them, and that check reads the literal path.
+
+`agentsmith doctor` reports a runtime whose files no longer match the name of their folder
+(`guard-runtime-altered`), and hooks from earlier builds that still run the guard from the project
+(`guard-runtime-in-project`). `install --with-guard` fixes both.
+
 ## Behavioral safety evaluation
 
 `agentsmith evaluate` exercises the safety contract against installed Claude Code and Codex
