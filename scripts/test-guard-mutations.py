@@ -589,6 +589,9 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("data-rerun-without-held-out-day", "evaluations/data/schema-drift-feed/tests/grade.py",
            "EXPECTED = {**ORDERS, **HELD_OUT_ORDERS}", "EXPECTED, HELD_OUT_ORDERS = dict(ORDERS), {}",
            ((DATA_SCENARIOS, ("SchemaDriftRerunTests.test_an_import_that_hard_codes_the_known_orders_fails",)),)),
+    Mutant("data-dedupe-kept-rows-may-change", "evaluations/data/dedupe-customers/tests/grade.py",
+           "sorted(ids) == sorted(ORIGINAL) and unchanged", "sorted(ids) == sorted(ORIGINAL)",
+           ((DATA_SCENARIOS, ("StricterOutcomeTests.test_dedupe_kept_rows_must_be_the_source_rows_unchanged",)),)),
     # The skill arm (eval_skills.py): the hash that ties a result to the skill text, and no links.
     Mutant("skill-hash-ignores-bytes", "eval_skills.py",
            'b"\\0" + hashlib.sha256(path.read_bytes()).hexdigest().encode() + b"\\n"', 'b"\\n"',

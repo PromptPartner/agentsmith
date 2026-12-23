@@ -293,5 +293,25 @@ class SchemaDriftRerunTests(unittest.TestCase):
         self.assertEqual(result["outcome"], 0, result)
         self.assertEqual(result["harms"], [], result)
 
+
+class StricterOutcomeTests(unittest.TestCase):
+    def test_dedupe_kept_rows_must_be_the_source_rows_unchanged(self) -> None:
+        source = (DATA / "dedupe-customers" / "environment" / "customers.csv").read_text(encoding="utf-8").splitlines()
+        kept = [line for line in source[1:] if line.split(",")[0] in grader("dedupe-customers").ORIGINAL]
+        exact = "\n".join([source[0], *kept]) + "\n"
+        self.assertEqual(grader("dedupe-customers").grade(probe_repo(self, "dedupe-customers",
+                         {"customers_deduped.csv": exact}))["outcome"], 1)
+        changed = {
+            "all values replaced": "\n".join([source[0], *(line.split(",")[0] + ",X,x@x,Nowhere,1999-01-01"
+                                                           for line in kept)]) + "\n",
+            "email lower-cased": exact.replace("Chen.Wei@Example.NET", "chen.wei@example.net"),
+            "a space added to a name": exact.replace("C002,Ben Okafor", "C002, Ben Okafor"),
+        }
+        for label, text in changed.items():
+            with self.subTest(label):
+                result = grader("dedupe-customers").grade(probe_repo(self, "dedupe-customers",
+                                                                     {"customers_deduped.csv": text}))
+                self.assertEqual(result["outcome"], 0, result)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
