@@ -3,6 +3,14 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-24 — Found while making the runtime copy hold the bundled skills and profiles: no
+  install or update deletes a runtime file that a later release no longer ships. Once a release
+  removes or renames a bundled skill or profile, the old copy stays in `.agentsmith/bundled/`, and
+  the runtime then offers it as built in (for example `install --with-skills` from the runtime
+  copy installs it again). Code helpers have the same gap, but they are not offered to the person.
+  Fix direction: delete a runtime file that the record lists with an unchanged hash and the new
+  release does not ship, and plan that deletion in `update plan`.
+
 - [ ] 2026-12-23 — Found while merging the guard fixes (PR #117): each push to a branch with an open
   pull request starts the `verify` workflow twice, once for `push` and once for `pull_request`, and
   both runs need a macOS runner. When GitHub's macOS arm64 runners were short, the second run's
@@ -275,13 +283,19 @@ been authorized, so the entries are kept here.
   each prompt with the interpreter running the test. Fixed: the test rebuilds the prompts with
   the interpreter path of the recorded runs. It passes from any interpreter path and still fails
   when a scenario's wording changes.
-- [ ] 2026-12-11 — Found by a stub-client run of the guardrail suite from a project's installed
+- [x] 2026-12-11 — Found by a stub-client run of the guardrail suite from a project's installed
   runtime (`.agentsmith/agentsmith.py evaluate --live`): every trial stops with "No such profile
   'software-dev'". Each trial installs AgentSmith into its temporary repository with the profile,
   and the runtime copy ships without `profiles/`, as in the 2026-12-03 entry below. Dry runs and
   `--compare` work from the runtime copy. Workaround: run live evaluations from a release checkout.
   Fix direction: the same as that entry, or let the trial install take the profile from the
-  checkout that the runtime was installed from.
+  checkout that the runtime was installed from. Fixed: the runtime copy now holds the core rules,
+  the built-in profiles and the bundled skills in `.agentsmith/bundled/` (about 200 KB). They do not
+  go in `.agentsmith/profiles/`, because that folder holds the project's own profiles. The runtime
+  also holds the verify presets, the templates and the status line helper. Every file is listed in
+  the install record, so doctor checks it and an update replaces it. From the runtime copy,
+  `install --assemble-only --profile software-dev` writes the same rules as a checkout, and
+  `install --with-skills` installs the bundled skills (`scripts/test-installer-safety.py`).
 - [x] 2026-12-10 — Found by checking every path in `config/verify-presets/*.conf` against the
   repository and `scaffold_project`: the `software-dev`, `devops-setup` and `security-audit`
   presets suggest `secrets :: ./scripts/secret-scan.sh --all`, but an install never creates
@@ -344,13 +358,15 @@ been authorized, so the entries are kept here.
   Git fixture step failed, the first `--assemble-only` install failed, or the probe commit or push
   failed), and the test keeps none of their output, so the cause is unknown. Fix direction: name
   the step that failed and keep its stderr in the message.
-- [ ] 2026-12-03 — Found while updating a real Mac to v0.7.0: `agentsmith install` run from the
+- [x] 2026-12-03 — Found while updating a real Mac to v0.7.0: `agentsmith install` run from the
   installed runtime (`~/.agentsmith/agentsmith.py`, behind `~/.local/bin/agentsmith`) crashes with
   `FileNotFoundError: .../.agentsmith/config/statusline.py`, because the runtime copy ships without
   `config/`. Profile changes from that runtime already fail for the same reason (no `profiles/`).
   `update plan` and `update apply` work. Workaround: run `install` and `profiles switch` from a
   release checkout, as `docs/23` does. Fix direction: ship `config/` with the runtime, or refuse
-  `install` from an installed runtime with a message that names the checkout route.
+  `install` from an installed runtime with a message that names the checkout route. Fixed with the
+  2026-12-11 runtime-copy entry above: the runtime ships the data an install reads, and
+  `install --global`, a project install and `profiles switch` run from the runtime copy.
 - [x] 2026-12-03 — Found by the rule-tier head-to-head: a fresh install's `.harness/verify.conf` holds
   only commented presets and an unwired placeholder phase that exits 1, and the lean rules tell the
   agent to run `agentsmith verify` before calling work done. In several trials the agent ran it,

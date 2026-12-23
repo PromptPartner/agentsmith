@@ -741,5 +741,53 @@ class UserWideHookTests(InstallerFixture):
         self.assertEqual(after, before)
 
 
+class RuntimeCopyTests(InstallerFixture):
+    """A project's .agentsmith/ runtime can install the bundled rules and skills on its own."""
+
+    def run_runtime(self, runtime: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(runtime), *arguments], cwd=self.root, env=self.env,
+            text=True, encoding="utf-8", errors="replace", capture_output=True, check=False,
+        )
+
+    def test_the_runtime_copy_installs_bundled_profiles_core_and_skills(self) -> None:
+        project = self.root / "project"
+        project.mkdir()
+        self.assert_ok(self.run_core("install", "--agent", "claude", "--profile", "software-dev",
+                                     "--target", str(project)))
+        runtime = project / ".agentsmith" / "agentsmith.py"
+        recorded = {item["path"] for item in json.loads(
+            (project / ".agentsmith" / "state.json").read_text(encoding="utf-8"))["installation"]["runtime_files"]}
+        for relative in (".agentsmith/bundled/core/00-identity.md", ".agentsmith/bundled/profiles/software-dev.md",
+                         ".agentsmith/bundled/skills/verify/SKILL.md"):
+            self.assertIn(relative, recorded)
+            self.assertEqual((project / relative).read_bytes(),
+                             (ROOT / relative.removeprefix(".agentsmith/bundled/")).read_bytes())
+        # The project-profile folder stays the person's: no built-in profile is copied there.
+        self.assertFalse((project / ".agentsmith" / "profiles").exists())
+        from_checkout, from_runtime = self.root / "from-checkout", self.root / "from-runtime"
+        for folder in (from_checkout, from_runtime):
+            folder.mkdir()
+        arguments = ("install", "--agent", "claude", "--profile", "software-dev", "--assemble-only")
+        self.assert_ok(self.run_core(*arguments, "--target", str(from_checkout)))
+        self.assert_ok(self.run_runtime(runtime, *arguments, "--target", str(from_runtime)))
+        self.assertEqual((from_runtime / "AGENTS.md").read_text(encoding="utf-8"),
+                         (from_checkout / "AGENTS.md").read_text(encoding="utf-8"))
+
+    def test_the_runtime_copy_runs_a_full_install_with_bundled_skills(self) -> None:
+        project = self.root / "project"
+        project.mkdir()
+        self.assert_ok(self.run_core("install", "--agent", "claude", "--profile", "software-dev",
+                                     "--target", str(project)))
+        runtime = project / ".agentsmith" / "agentsmith.py"
+        with_skills = self.root / "with-skills"
+        with_skills.mkdir()
+        self.assert_ok(self.run_runtime(runtime, "install", "--agent", "claude", "--profile", "software-dev",
+                                        "--with-skills", "--target", str(with_skills)))
+        for root in (".agents/skills", ".claude/skills"):
+            self.assertEqual((with_skills / root / "verify" / "SKILL.md").read_bytes(),
+                             (ROOT / "skills" / "verify" / "SKILL.md").read_bytes())
+
+
 if __name__ == "__main__":
     unittest.main()

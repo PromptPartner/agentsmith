@@ -39,6 +39,10 @@ import urllib.request
 VERSION = "0.8.0"
 OFFICIAL_REMOTE = "https://github.com/PromptPartner/agentsmith.git"
 ROOT = Path(__file__).resolve().parent
+# core/, profiles/ and skills/ sit at the top of a checkout or a standalone build. A project's runtime
+# copy keeps them in .agentsmith/bundled/, because .agentsmith/profiles/ holds the project's own profiles.
+BUNDLED_FOLDER = "bundled"
+BUNDLED_ROOT = ROOT / BUNDLED_FOLDER if (ROOT / BUNDLED_FOLDER).is_dir() else ROOT
 REGISTRY_PATH = ROOT / "config" / "agents.json"
 PROFILE_CATALOG_PATH = ROOT / "config" / "profiles.json"
 WIZARD_LOCALES_PATH = ROOT / "config" / "wizard-locales.json"
@@ -133,6 +137,30 @@ RUNTIME_FILES = (
     ".agentsmith/eval_scenarios.py",
     ".agentsmith/packs.py",
 )
+
+
+def runtime_data_sources() -> dict[str, Path]:
+    """What an install reads besides code, by its path in the runtime copy: the core rules, built-in
+    profiles and bundled skills, the verify presets, the templates and the status line helper. With
+    them a runtime copy can install a project on its own (live evaluations, profile changes)."""
+    sources = [*sorted((BUNDLED_ROOT / "core").glob("*.md")), *sorted((BUNDLED_ROOT / "profiles").glob("*.md"))]
+    skills = BUNDLED_ROOT / "skills"
+    if skills.is_dir():
+        sources += sorted(path for folder in skills.iterdir() if (folder / "SKILL.md").is_file()
+                          for path in folder.rglob("*") if path.is_file()
+                          and not any(part.startswith(".") for part in path.relative_to(skills).parts))
+    mapped = {f".agentsmith/{BUNDLED_FOLDER}/{path.relative_to(BUNDLED_ROOT).as_posix()}": path for path in sources}
+    for path in (ROOT / "config" / "statusline.py", ROOT / "config" / "mcp.example.json",
+                 *sorted((ROOT / "config" / "verify-presets").glob("*.conf")),
+                 *sorted((ROOT / "templates").glob("*.md")), ROOT / "templates" / "autonomous-run.json"):
+        if path.is_file():
+            mapped[f".agentsmith/{path.relative_to(ROOT).as_posix()}"] = path
+    return mapped
+
+
+def all_runtime_files() -> tuple[str, ...]:
+    """Every file of the runtime copy this version writes: code (RUNTIME_FILES) and runtime data."""
+    return (*RUNTIME_FILES, *runtime_data_sources())
 STATE_GUARD_FILES = "guard_files"  # guard_install.STATE_KEY, readable without importing it
 # What a user-wide guard needs in ~/.agentsmith when no other hook brings the whole runtime.
 GUARD_RUNTIME_FILES = (".agentsmith/guard.py", ".agentsmith/guard_core.py", ".agentsmith/guard_install.py")
@@ -830,7 +858,7 @@ def resolve_profiles(selectors: list[str], target: Path | None) -> list[tuple[st
     seen: set[str] = set()
     for selector in selectors:
         kind, name = parse_profile_selector(selector)
-        builtin = ROOT / "profiles" / f"{name}.md"
+        builtin = BUNDLED_ROOT / "profiles" / f"{name}.md"
         if kind == "pack":
             try:
                 recorded, text = f"pack:{name}", packs_module().profile_text(target, name)
@@ -846,7 +874,7 @@ def resolve_profiles(selectors: list[str], target: Path | None) -> list[tuple[st
             recorded, text = f"project:{name}", read_project_profile(target, name)
         else:
             if not builtin.is_file():
-                available = ", ".join(path.stem for path in sorted((ROOT / "profiles").glob("*.md")))
+                available = ", ".join(path.stem for path in sorted((BUNDLED_ROOT / "profiles").glob("*.md")))
                 raise CliError(f"No such profile '{selector}'. Available: {available}; or add .agentsmith/profiles/{name}.md and use project:{name}")
             recorded, text = name, builtin.read_text(encoding="utf-8")
         if recorded in seen:
@@ -889,7 +917,7 @@ def build_instructions(
     profiles = [selector for selector, _ in resolved]
     parts = [BEGIN, f"<!-- Generated. Profiles: {','.join(profiles) or 'none'}. core={str(include_core).lower()}. tier={tier}. Edit core/ or profiles/, then re-run setup. -->", ""]
     if include_core:
-        for source in sorted((ROOT / "core").glob("*.md")):
+        for source in sorted((BUNDLED_ROOT / "core").glob("*.md")):
             parts.extend((render_tier(source.read_text(encoding="utf-8"), tier).rstrip(), "", ""))
     if profiles:
         parts.extend(("---", "", f"# Work-Type Profile(s): {','.join(profiles)}", ""))
@@ -1385,7 +1413,7 @@ def record_installation_manifest(
     # Doctor hash-checks these, so an edited or replaced runtime is reported, not just a missing one.
     runtime_files = [
         {"path": relative, "sha256": file_sha256(managed_root / relative)}
-        for relative in (*RUNTIME_FILES, AUTONOMOUS_PAYLOADS[0])
+        for relative in (*all_runtime_files(), AUTONOMOUS_PAYLOADS[0])
         if (managed_root / relative).is_file() and not (managed_root / relative).is_symlink()
     ]
     state["installation"] = {
@@ -1968,7 +1996,7 @@ def install_skills(target: Path, agents: list[str], *, force: bool, dry_run: boo
         shutil.copytree(source, destination)
 
     sources = [
-        source for source in sorted((ROOT / "skills").iterdir())
+        source for source in sorted((BUNDLED_ROOT / "skills").iterdir())
         if source.is_dir() and (source / "SKILL.md").exists()
     ]
     owned_names: set[str] = set()
@@ -2096,6 +2124,9 @@ def copy_runtime(target: Path, *, dry_run: bool) -> Path:
             helper_source = ROOT / helper_name
             if helper_source.exists():
                 contained_copy(helper_source, destination.parent / helper_name)
+        for relative, source in runtime_data_sources().items():
+            if not same_path(source, target / relative):  # a runtime copy reinstalling its own project
+                contained_copy(source, target / relative)
         demo_destination = destination.parent / "templates" / "first-loop"
         for relative in DEMO_TEMPLATE_FILES:
             source = demo_source / relative
@@ -2922,7 +2953,7 @@ def installation_fingerprints(
 
     if installation["scope"] == "project":
         for relative in (
-            "AGENTS.md", "CLAUDE.md", *RUNTIME_FILES, ".agentsmith/autonomous-run.py", ".agentsmith/state.json",
+            "AGENTS.md", "CLAUDE.md", *all_runtime_files(), ".agentsmith/autonomous-run.py", ".agentsmith/state.json",
             ".harness/templates", ".harness/verify.conf",
             # A project profile is an input to the staged install, so the plan authenticates it.
             *sorted(project_profile_paths(installation)),
@@ -2983,7 +3014,7 @@ def installation_fingerprints(
                 add_owned_skills("home", skill_target / ".claude" / "skills", classification)
         if (installation["capabilities"].get("handoff_hooks") or installation["capabilities"].get("ui_design_hook")
                 or installation["capabilities"].get("memory_startup")):
-            for relative in RUNTIME_FILES:
+            for relative in all_runtime_files():
                 add("home", relative)
         elif installation["capabilities"].get("guard"):
             for relative in GUARD_RUNTIME_FILES:
@@ -3649,10 +3680,11 @@ def allowed_update_path(root_name: str, relative: str, installation: dict[str, A
         elif re.fullmatch(r"\.agentsmith/profiles/[a-z0-9][a-z0-9_-]{0,63}\.md", relative):
             return True
         prefixes = (".harness/templates/", ".agents/skills/", ".claude/skills/")
-        return relative in exact or relative.startswith(prefixes)
+        return relative in exact or relative.startswith(prefixes) or runtime_data_path(relative)
     if root_name == "home":
         return (
             relative in {".agentsmith/state.json", *RUNTIME_FILES}
+            or runtime_data_path(relative)
             or relative in {".claude/CLAUDE.md", ".claude/settings.json"}
             or (relative == ".config/opencode/AGENTS.md" and selected_global_agent("opencode", installation))
             or bool(re.fullmatch(r"\.claude/agentsmith-statusline(?:-\d+)?\.(?:py|ps1)", relative))
@@ -3668,6 +3700,15 @@ def allowed_update_path(root_name: str, relative: str, installation: dict[str, A
     return False
 
 
+def runtime_data_path(relative: str) -> bool:
+    """A path where a release may put runtime data (runtime_data_sources), even one this version lacks."""
+    return bool(re.fullmatch(
+        rf"\.agentsmith/(?:{BUNDLED_FOLDER}/(?:core|profiles|skills)/.+|config/verify-presets/[^/]+\.conf"
+        r"|templates/[^/]+\.(?:md|json)|config/(?:statusline\.py|mcp\.example\.json))",
+        relative,
+    ))
+
+
 def trusted_stage_install(
     checkout: Path,
     release_version: str,
@@ -3675,12 +3716,13 @@ def trusted_stage_install(
     shadow_env: dict[str, str],
 ) -> None:
     """Run today's trusted installer logic against data files from a candidate release."""
-    global ROOT, REGISTRY_PATH, VERSION
-    prior_root, prior_registry, prior_version = ROOT, REGISTRY_PATH, VERSION
+    global ROOT, BUNDLED_ROOT, REGISTRY_PATH, VERSION
+    prior_root, prior_bundled, prior_registry, prior_version = ROOT, BUNDLED_ROOT, REGISTRY_PATH, VERSION
     prior_environment = {name: os.environ.get(name) for name in shadow_env}
     output, errors = io.StringIO(), io.StringIO()
     try:
         ROOT = checkout
+        BUNDLED_ROOT = checkout / BUNDLED_FOLDER if (checkout / BUNDLED_FOLDER).is_dir() else checkout
         REGISTRY_PATH = checkout / "config" / "agents.json"
         VERSION = release_version
         os.environ.update(shadow_env)
@@ -3694,7 +3736,7 @@ def trusted_stage_install(
         suffix = f"\n{detail}" if detail else ""
         raise CliError(f"Trusted planning install failed before real files changed: {exc}{suffix}") from exc
     finally:
-        ROOT, REGISTRY_PATH, VERSION = prior_root, prior_registry, prior_version
+        ROOT, BUNDLED_ROOT, REGISTRY_PATH, VERSION = prior_root, prior_bundled, prior_registry, prior_version
         for name, value in prior_environment.items():
             if value is None:
                 os.environ.pop(name, None)
@@ -4873,11 +4915,18 @@ def scaffold_project(target: Path, profiles: list[str], agents: list[str], args:
         template_destination = templates / template.name
         if not os.path.lexists(template_destination):
             contained_copy(template, template_destination)
-        source = ROOT / "scripts" / "autonomous-run.py"
+        source = autonomous_source()
         destination = target / ".agentsmith" / "autonomous-run.py"
         if not source.is_file() or source.is_symlink():
             raise CliError(f"Bundled autonomous controller is missing or unsafe: {source}")
-        contained_copy(source, destination)
+        if not same_path(source, destination):
+            contained_copy(source, destination)
+
+
+def autonomous_source() -> Path:
+    """The autonomous controller an install copies: scripts/ in a checkout, the copy beside a runtime."""
+    checkout = ROOT / "scripts" / "autonomous-run.py"
+    return checkout if checkout.is_file() or ROOT.name != ".agentsmith" else ROOT / "autonomous-run.py"
 
 
 def instruction_paths(target: Path, agents: list[str], global_mode: bool) -> tuple[list[Path], list[Path]]:
@@ -4989,7 +5038,7 @@ def remove_owned_skills(
     inventory = inventory if isinstance(inventory, list) else []
     expected_root = "home" if isinstance(installation, dict) and installation.get("scope") == "global" else "target"
     for destination in destinations:
-        for source in sorted((ROOT / "skills").iterdir()):
+        for source in sorted((BUNDLED_ROOT / "skills").iterdir()):
             installed = destination / source.name
             if not source.is_dir() or not installed.is_dir():
                 continue
@@ -5143,7 +5192,7 @@ def prepare_packs(args: argparse.Namespace, target: Path, agents: list[str], pro
         return None
     packs = packs_module()
     import artifact_audit
-    reserved_skills = [path.name for path in sorted((ROOT / "skills").iterdir()) if (path / "SKILL.md").is_file()]
+    reserved_skills = [path.name for path in sorted((BUNDLED_ROOT / "skills").iterdir()) if (path / "SKILL.md").is_file()]
     reserved_connectors = json.loads((ROOT / "config" / "mcp.example.json").read_text(encoding="utf-8"))["mcpServers"]
     try:
         return packs.prepare(
@@ -5230,7 +5279,7 @@ def install_destinations(target: Path, agents: list[str], profiles: list[str], a
             paths.append((hooks_root, hooks / "pre-commit"))
         install_root = target
     if not getattr(sys, "frozen", False) and (not args.global_mode or hooks):
-        add(install_root, *RUNTIME_FILES)
+        add(install_root, *all_runtime_files())
     if args.with_guard or args.without_guard:
         add(install_root, ".agentsmith/guard-policy.json", *GUARD_RUNTIME_FILES)
         add(home, ".agentsmith/guard")  # the runtime every guard hook runs, outside the project
@@ -5239,7 +5288,7 @@ def install_destinations(target: Path, agents: list[str], profiles: list[str], a
         if args.global_mode and "freehand" in agents:
             add(absolute_freehand_home(), "config.json")
     if args.with_skills:
-        names = [source.name for source in sorted((ROOT / "skills").iterdir()) if (source / "SKILL.md").is_file()]
+        names = [source.name for source in sorted((BUNDLED_ROOT / "skills").iterdir()) if (source / "SKILL.md").is_file()]
         add(install_root, *(f".agents/skills/{name}" for name in names))
         if "claude" in agents:
             add(install_root, *(f".claude/skills/{name}" for name in names))
@@ -5531,7 +5580,7 @@ INSTRUCTION_TOKENS_FALLBACK = 1252
 def estimate_instruction_tokens() -> int:
     # The published baseline is one self-contained coding project (core + software-dev),
     # not the core in isolation. Keep the same chars/4 calibration as lint-leanness.sh.
-    sources = [*sorted((ROOT / "core").glob("*.md")), ROOT / "profiles" / "software-dev.md"]
+    sources = [*sorted((BUNDLED_ROOT / "core").glob("*.md")), BUNDLED_ROOT / "profiles" / "software-dev.md"]
     if all(path.exists() for path in sources):
         return sum(len(render_tier(path.read_text(encoding="utf-8"), DEFAULT_RULE_TIER)) for path in sources) // 4
     return INSTRUCTION_TOKENS_FALLBACK
@@ -5805,7 +5854,7 @@ CORE_SECTION_MARKER = re.compile(r"<!-- CORE · ([^·]+?) ·")
 def core_section_names() -> list[str]:
     """The core sections this release ships, from each core file's marker; empty in an installed runtime."""
     names = []
-    for source in sorted((ROOT / "core").glob("*.md")):
+    for source in sorted((BUNDLED_ROOT / "core").glob("*.md")):
         match = CORE_SECTION_MARKER.search(source.read_text(encoding="utf-8", errors="replace"))
         if match:
             names.append(match.group(1).strip())
@@ -5984,7 +6033,7 @@ def classify_skill_directories(
     adapter_root = target / ".claude" / "skills"
     if agent_id == "claude":
         roots.append(adapter_root)
-    bundled_root = ROOT / "skills"
+    bundled_root = BUNDLED_ROOT / "skills"
     bundled = (
         {path.name: directory_snapshot(path, bundled_root) for path in bundled_root.iterdir() if path.is_dir()}
         if bundled_root.is_dir()
@@ -6402,7 +6451,7 @@ def inspect_runtime(agent: dict[str, Any], target: Path) -> dict[str, Any]:
     else:
         state = "stale"
     autonomous = target / ".agentsmith" / "autonomous-run.py"
-    expected_autonomous = ROOT / "scripts" / "autonomous-run.py"
+    expected_autonomous = autonomous_source()
     autonomous_state = "missing"
     if autonomous.exists():
         autonomous_state = "current" if expected_autonomous.exists() and autonomous.read_bytes() == expected_autonomous.read_bytes() else "stale"
@@ -6412,7 +6461,7 @@ def inspect_runtime(agent: dict[str, Any], target: Path) -> dict[str, Any]:
         installation = {}
     required_payloads = []
     if installation.get("scope") == "project" and not installation.get("assemble_only"):
-        required_payloads = list(RUNTIME_FILES)
+        required_payloads = list(all_runtime_files())
         if "software-dev" in installation.get("profiles", []):
             required_payloads.extend(AUTONOMOUS_PAYLOADS)
     missing_payloads = [relative for relative in required_payloads
@@ -6924,7 +6973,7 @@ def profile_catalog() -> list[dict[str, Any]]:
     profiles = payload.get("profiles", [])
     if not isinstance(profiles, list):
         raise CliError("Profile catalog must contain a profiles list")
-    source_names = {path.stem for path in (ROOT / "profiles").glob("*.md")}
+    source_names = {path.stem for path in (BUNDLED_ROOT / "profiles").glob("*.md")}
     catalog_names = {item.get("name") for item in profiles if isinstance(item, dict)}
     if source_names and source_names != catalog_names:
         raise CliError("Profile catalog and profile source files do not match")
