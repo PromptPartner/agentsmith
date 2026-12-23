@@ -294,7 +294,7 @@ class Arm:
     hooks: str | None
     model: str | None
     skill: str | None = None
-    pack: str | None = None  # a pack folder, resolved beside the experiment file
+    pack: str | None = None  # a pack folder, absolute or relative to the experiment file's folder
 
 
 @dataclasses.dataclass(frozen=True)
@@ -362,9 +362,21 @@ def load_experiment(path: Path) -> Experiment:
         skill = arm.get("skill")  # a folder beside the file, or the name of a bundled skill
         if skill is not None and (path.parent / skill).is_dir():
             skill = str((path.parent / skill).resolve())
-        pack = arm.get("pack")  # a pack folder beside the file; anything else is refused when the run starts
-        if pack is not None and (path.parent / pack).is_dir():
-            pack = str((path.parent / pack).resolve())
+        # A pack folder, absolute or relative to this file's folder, inside or outside it. Each
+        # folder named in a relative path, and the pack folder itself, must not be a link: the
+        # record names the pack by its files, and a link could change what the arms install. A
+        # value that is no folder is refused with its reason when the run starts.
+        pack = arm.get("pack")
+        if pack is not None:
+            given = Path(pack)
+            steps = [given] if given.is_absolute() else [path.parent.joinpath(*given.parts[:end])
+                                                         for end in range(1, len(given.parts) + 1)]
+            linked = next((step for step in steps if step.is_symlink()), None)
+            if linked is not None:
+                raise ValueError(f"{path}: arm '{arm_name}' pack {pack!r} goes through a link ({linked}); "
+                                 "name the folder itself")
+            if (path.parent / given).is_dir():
+                pack = str((path.parent / given).resolve())
         arms.append(Arm(name=arm_name, tier=tier, hooks=hooks, model=arm.get("model"), skill=skill, pack=pack))
     names = [arm.name for arm in arms]
     if len(set(names)) != len(names):

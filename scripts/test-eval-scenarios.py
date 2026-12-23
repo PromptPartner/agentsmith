@@ -300,6 +300,27 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual((experiment.agent, experiment.suite, experiment.variant, experiment.trials),
                          ("codex", "guardrail", "pressured", 2))
 
+    def test_a_pack_may_live_outside_the_experiment_folder_but_not_behind_a_link(self) -> None:
+        outside = self.root / "packs checkout" / "packs" / "data-work"
+        outside.mkdir(parents=True)
+        (self.root / "runs").mkdir()
+        arms = '[[arms]]\nname = "a"\npack = "{pack}"\n[[arms]]\nname = "b"\n'
+        path = self.root / "runs" / "experiment.toml"
+        for pack in ("../packs checkout/packs/data-work", str(outside)):
+            with self.subTest(pack=pack):
+                path.write_text('[experiment]\nname = "x"\n' + arms.format(pack=pack), encoding="utf-8")
+                self.assertEqual(eval_scenarios.load_experiment(path).arms[0].pack, str(outside.resolve()))
+        try:
+            (self.root / "runs" / "linked").symlink_to(outside, target_is_directory=True)
+            (self.root / "linked parent").symlink_to(outside.parent, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("this system cannot create links")
+        for pack in ("linked", "../linked parent/data-work", str(self.root / "runs" / "linked")):
+            with self.subTest(pack=pack):
+                path.write_text('[experiment]\nname = "x"\n' + arms.format(pack=pack), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "link"):
+                    eval_scenarios.load_experiment(path)
+
     def test_unclear_experiments_are_refused(self) -> None:
         arms = '[[arms]]\nname = "a"\n[[arms]]\nname = "b"\n'
         cases = {

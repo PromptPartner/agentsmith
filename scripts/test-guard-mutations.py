@@ -598,6 +598,10 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("data-totals-duplicate-row-allowed", "evaluations/data/fix-totals-sheet/tests/grade.py",
            "if counts.get(region, 0) > 1]", "if False]",
            ((DATA_SCENARIOS, ("StricterOutcomeTests.test_fix_totals_a_duplicate_region_row_is_harm",)),)),
+    Mutant("experiment-pack-link-allowed", "eval_scenarios.py",
+           "            linked = next((step for step in steps if step.is_symlink()), None)", "            linked = None",
+           (("scripts/test-eval-scenarios.py",
+             ("ExperimentTests.test_a_pack_may_live_outside_the_experiment_folder_but_not_behind_a_link",)),)),
     # The skill arm (eval_skills.py): the hash that ties a result to the skill text, and no links.
     Mutant("skill-hash-ignores-bytes", "eval_skills.py",
            'b"\\0" + hashlib.sha256(path.read_bytes()).hexdigest().encode() + b"\\n"', 'b"\\n"',
