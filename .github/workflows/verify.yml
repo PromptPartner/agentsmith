@@ -23,7 +23,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     # Windows runs took 21-30 minutes in October 2026, and four hit a 30-minute cap mid-step; by
     # November they took 26-41 (p50 35). The work-graph lifecycle now runs in windows-work-graph.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 45 || 20 }}
+    # macOS took 15-19 minutes in December 2026 and one slow runner hit the old 20-minute cap.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 45 || 30 }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6

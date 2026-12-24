@@ -206,6 +206,14 @@ class WorkGraphReleaseEvidenceTests(unittest.TestCase):
                 block = workflow.split(f"- name: {step}\n", 1)[1].split("\n      - ", 1)[0]
                 self.assertRegex(block, r"timeout-minutes: \d+")
 
+    def test_macos_compatibility_keeps_a_margin_under_its_cap(self) -> None:
+        # In December 2026 the macOS compatibility job took 15-19 minutes against a 20-minute cap,
+        # and a slow runner was cancelled at the cap in PR #121.
+        workflow = (ROOT / ".github/workflows/verify.yml").read_text(encoding="utf-8")
+        line = next(row for row in workflow.splitlines() if "matrix.os == 'windows-latest' &&" in row)
+        caps = [int(number) for number in re.findall(r"\b(\d+)\b", line)]
+        self.assertGreaterEqual(caps[-1], 30, line)
+
     def test_manual_workflow_records_each_native_host_and_aggregates_matching_reports(self) -> None:
         workflow = (ROOT / ".github/workflows/verify.yml").read_text(encoding="utf-8")
         self.assertIn("os: [ubuntu-latest, macos-latest, windows-latest]", workflow)
