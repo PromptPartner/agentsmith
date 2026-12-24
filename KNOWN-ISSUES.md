@@ -20,12 +20,15 @@ been authorized, so the entries are kept here.
   A full `uninstall` restores the project. Fix direction: record these folders as created by the
   pack install and remove them when they are empty after the removal.
 
-- [ ] 2026-12-23 — Found while merging the guard fixes (PR #117): each push to a branch with an open
+- [x] 2026-12-23 — Found while merging the guard fixes (PR #117): each push to a branch with an open
   pull request starts the `verify` workflow twice, once for `push` and once for `pull_request`, and
   both runs need a macOS runner. When GitHub's macOS arm64 runners were short, the second run's
   macOS job was cancelled four times ("not acquired by Runner ... capacity constraints") while the
   first run passed on the same commit, and the failed duplicate blocked the merge for days. Fix
   direction: run `verify` on `push` only for `master` and tags, so a pull request starts one run.
+  Fixed: `verify` runs on `push` only for `master`; a pull request gets its one run from
+  `pull_request`. A branch without a pull request no longer gets a CI run. Tags never ran `verify`
+  (`standalone builds` checks them).
 
 - [x] 2026-12-17 — Found in a review of packs and reproduced by real install and remove runs:
   four ways a pack took or deleted what was the person's. Removing a pack installed for Codex
