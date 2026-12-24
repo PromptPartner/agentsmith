@@ -5,6 +5,10 @@ control, keys join, and one real record can be followed from the raw source to t
 `agentsmith check` turns each of these gates into a command that a verify phase can run. A wrong
 number then fails `agentsmith verify` the same way a failing unit test does.
 
+`agentsmith check` is experimental. The five kinds, their options and the `--json` report may
+still change between releases, for example new options or new fields in a report. `check xlsx` exists but is not public
+yet; this page does not cover it.
+
 The command uses the Python standard library only. It reads `.csv`, `.tsv` and `.tab` files,
 `.json` files that hold an array of objects, and `.jsonl` or `.ndjson` files with one object per
 line. It does not read Parquet or spreadsheets.
