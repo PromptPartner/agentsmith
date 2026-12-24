@@ -214,6 +214,16 @@ class WorkGraphReleaseEvidenceTests(unittest.TestCase):
         caps = [int(number) for number in re.findall(r"\b(\d+)\b", line)]
         self.assertGreaterEqual(caps[-1], 30, line)
 
+    def test_a_pull_request_push_starts_one_verify_run(self) -> None:
+        # Each push to a pull request branch started verify twice (push and pull_request), and the
+        # duplicate macOS job waited for a scarce runner and blocked PR #117 for days.
+        workflow = (ROOT / ".github/workflows/verify.yml").read_text(encoding="utf-8")
+        trigger = workflow.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertIn("pull_request:", trigger)
+        push = trigger.split("push:", 1)[1].split("pull_request:", 1)[0]
+        self.assertIn("branches: [master]", push)
+        self.assertNotIn("'**'", push)
+
     def test_manual_workflow_records_each_native_host_and_aggregates_matching_reports(self) -> None:
         workflow = (ROOT / ".github/workflows/verify.yml").read_text(encoding="utf-8")
         self.assertIn("os: [ubuntu-latest, macos-latest, windows-latest]", workflow)

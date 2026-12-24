@@ -1,8 +1,10 @@
 name: verify
 
 on:
+  # A pull request runs verify through pull_request. Pushes run it only on master, so one push
+  # to a pull request branch starts one run, not two that compete for the same macOS runners.
   push:
-    branches: ['**']
+    branches: [master]
   pull_request:
   workflow_dispatch:
 
