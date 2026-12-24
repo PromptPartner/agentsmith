@@ -8645,6 +8645,8 @@ def register_check_kinds(check: argparse.ArgumentParser) -> None:
     redact = lambda text: redact_secret_text(text)[0]  # noqa: E731
     for module in modules:
         module.register(kinds, redact=redact)
+    # A kind in INTERNAL_CHECK_KINDS keeps working, but the listing leaves it out.
+    kinds._choices_actions = [action for action in kinds._choices_actions if action.dest not in INTERNAL_CHECK_KINDS]
 
 
 def cmd_check(args: argparse.Namespace) -> int:
@@ -10576,8 +10578,10 @@ def add_common_install_flags(parser: argparse.ArgumentParser) -> None:
 
 PUBLIC_COMMANDS = (
     "install", "update", "doctor", "status", "profiles", "verify", "demo", "resume",
-    "handoff", "new-feedback", "new-research", "memory", "inbox",
+    "handoff", "new-feedback", "new-research", "memory", "inbox", "audit", "check", "pack",
 )
+# Check kinds that run but are not public yet, so `agentsmith check --help` does not list them.
+INTERNAL_CHECK_KINDS = frozenset({"xlsx"})
 
 
 def parser() -> argparse.ArgumentParser:
@@ -10592,8 +10596,9 @@ def parser() -> argparse.ArgumentParser:
     )
     root.add_argument("--version", action="version", version=f"agentsmith {VERSION}")
     # Internal commands (hook, secret-scan, graph, wizard, evaluate, compatibility, agents,
-    # validate-integration, audit-config, audit, risk, lens, ci, factory, check, pack) serve programs and CI: they keep working but stay out of
+    # validate-integration, audit-config, risk, lens, ci, factory) serve programs and CI: they keep working but stay out of
     # the root help, so the public surface stays small. docs/12-whats-built-in.md lists them.
+    # audit, check and pack are public and experimental.
     sub = root.add_subparsers(dest="command", metavar="{" + ",".join(PUBLIC_COMMANDS) + "}")
     install = sub.add_parser("install", help="install or update managed rules and adapters")
     add_common_install_flags(install)
@@ -10678,9 +10683,9 @@ def parser() -> argparse.ArgumentParser:
     verify_apply.add_argument("--target", default=argparse.SUPPRESS)
     verify_apply.add_argument("--dry-run", action="store_true", help="show the verification-config diff without writing")
     check = sub.add_parser(
-        "check", description="Run one check on data files or spreadsheets, for a verify phase. "
-                             "Exit 0 passed, 1 failed, 2 could not run; xlsx also exits 3 when it could not "
-                             "recalculate. Each kind has its own --help.")
+        "check", help="experimental: run one data check (counts, sums, schema, keys, one traced record) for a verify phase",
+        description="Experimental. Run one check on data files, for a verify phase. "
+                    "Exit 0 passed, 1 failed, 2 could not run. Each kind has its own --help.")
     register_check_kinds(check)
     integration = sub.add_parser(
         "validate-integration",
@@ -10729,14 +10734,16 @@ def parser() -> argparse.ArgumentParser:
     audit.add_argument("--fail-on", choices=("low", "medium", "high", "critical"), help="explicit CI severity gate; incomplete inspection always errors")
     artifact = sub.add_parser(
         "audit",
-        description="Read-only check of a skill, plugin, MCP configuration or pack before you install it. "
-                    "Exit 0: no gating finding; 1: a gating finding; 2: usage error or incomplete inspection.",
+        help="experimental: read-only check of a skill, plugin, MCP configuration or pack before you install it",
+        description="Experimental. Read-only check of a skill, plugin, MCP configuration or pack before you "
+                    "install it. Exit 0: no gating finding; 1: a gating finding; 2: usage error or incomplete inspection.",
     )
     artifact.add_argument("audit_kind", choices=("skill", "plugin", "mcp", "pack"), metavar="{skill,plugin,mcp,pack}")
     artifact.add_argument("path", metavar="PATH", help="the artifact folder (or its manifest); for mcp, a config file")
     artifact.add_argument("--json", action="store_true", help="schema-versioned report")
-    pack_parser = sub.add_parser("pack", description="Experimental AgentSmith packs (schema 0). Install them with "
-                                                     "install --pack.")
+    pack_parser = sub.add_parser("pack", help="experimental: pin the installed AgentSmith packs by content digest",
+                                 description="Experimental AgentSmith packs (schema 0). Install them with "
+                                             "install --pack.")
     pack_sub = pack_parser.add_subparsers(dest="pack_command", required=True)
     pack_lock = pack_sub.add_parser(
         "lock", description="Write .agentsmith/packs.lock.json with the version and content digest of each installed "
