@@ -61,7 +61,7 @@ for index in "$CATALOG" "$RECOMMENDED" "$BUILT_IN"; do
     || bad "$(basename "$index"): skill missing"
 done
 
-has "$RECOMMENDED" '<!-- MAP software-dev | packs: dev-workflow,stack-lsp,security | skills: grill-with-docs,' \
+has "$RECOMMENDED" '<!-- MAP software-dev | bundles: dev-workflow,stack-lsp,security | skills: grill-with-docs,' \
   && ok 'recommendations: software-dev workflow maps repository grilling' \
   || bad 'recommendations: software-dev map omits repository grilling'
 has "$WAYFINDER" '`grill-with-docs`' \
