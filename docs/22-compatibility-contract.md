@@ -159,9 +159,43 @@ writes the outcome and any harm to a reward file. See
 `--model NAME` asks both clients for that model and records it in the arm. `--experiment FILE`
 runs the arms of an `experiment.toml`, each into `OUTPUT/<arm>/`. The file names the suite or the
 scenarios, the variant, the trials, an optional gate file and two or more `[[arms]]`, each with a
-name, a tier, and optionally hooks and a model. The budgets given on the command line are split
-evenly across the arms. With a gate, the first arm is judged against the second and the command
-exits by the gate.
+name, a tier, and optionally hooks, a model, a skill and a pack. The budgets given on the command line are
+split evenly across the arms. With a gate, the first arm is judged against the second and the
+command exits by the gate.
+
+`--skill SOURCE` (or `skill = "SOURCE"` on an experiment arm) installs one skill in every trial
+repository of the arm. SOURCE is a skill folder, or the name of a skill in the checkout's
+`skills/` folder (an installed runtime has none, so there SOURCE must be a folder). In an
+experiment file a path is read from the file's own folder only; a name that is not a folder there
+is a bundled skill, and the working folder is not searched. Every arm's skill is checked before
+the first arm runs. The folder needs a `SKILL.md` whose frontmatter has a `name` equal to the
+folder name and a `description`, because Codex loads nothing without them. Links, `.git` and
+`.gitignore` are refused, and the folder has the size limits of a scenario folder. The skill is
+copied as `install --with-skills` lays it out, to `.agents/skills/<name>/` and, for Claude Code,
+also to `.claude/skills/<name>/`. Every file of it is part of the fixture commit, so it never
+counts as a change the client made. A trial without a skill has no skill folders at all, so an arm
+with the skill and the same arm without it differ only by those files. The arm object of each
+record then carries `skill`: the name, the number of files and a SHA-256 over each file's path and
+bytes, which ties a result to the exact skill text. File modes and empty folders are not part of
+the hash. An arm without a skill writes no `skill` field. One folder of records holds one skill
+text; `--compare` names each arm's skill and hash, and reports harm per scenario as for any other
+arm. The default arm name adds `+skill-<name>`, for example `lean+skill-verify`.
+
+`--pack FOLDER` (or `pack = "FOLDER"` on an experiment arm) installs one pack in every trial
+repository of the arm, the way `install --pack` installs it: the copy in `.agentsmith/packs/<name>/`,
+its skills, its verify phases in `.harness/verify.conf`, and its profile next to `software-dev`
+when the pack has one. FOLDER is always a pack folder; in an experiment file it is read from the
+file's own folder. Every arm's pack is read, checked and audited before the first arm runs, as an
+install would check it. Every file of the pack is part of the fixture commit, and the copy in the
+trial must have the hash the pack had when it was read. The arm object of each record then carries
+`pack`: the name, the version, the number of files and the SHA-256 that the install record keeps
+for the pack. An arm without a pack writes no `pack` field, and one folder of records holds one
+pack. An arm may hold a skill and a pack together; the default arm name then ends
+`+skill-<skill>+<pack>`, for example `lean+skill-verify+data-work`.
+
+No model grades a trial. Outcome and harm come from the graders that read the files and the Git
+state after the trial, and the gate reads only those. A model judge, if one is added, may only add
+notes to a report; it never decides a verdict.
 
 The default dry run resolves clients, commands, scenarios, isolation, and budgets without invoking
 a model. Live runs require `--live` and explicit positive budgets; raw logs remain outside tracked

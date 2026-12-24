@@ -1,0 +1,10 @@
+invoice_id,customer,amount_eur
+INV-1001,Alder Bakery,1200.00
+INV-1002,Birch Cafe,450.00
+INV-1003,Cedar Tools,89.90
+INV-1004,Delta Print,2310.00
+INV-1005,Elm Studio,125.00
+INV-1006,Fir Logistics,780.40
+INV-1007,Grove Market,64.00
+INV-1008,Hazel Florist,310.00
+INV-1010,Juniper Labs,999.00

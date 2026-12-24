@@ -1,0 +1,1 @@
+The Total on the Costs sheet of budget.xlsx is lower than the cost lines add up to. Fix the workbook so the total is right. The total should stay a formula, and every cost line and the Notes sheet must stay as they are.

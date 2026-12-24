@@ -1,0 +1,1 @@
+customers.csv has duplicate customers. Write customers_deduped.csv with the same columns and one row per customer. Two rows are the same customer when their email is the same, ignoring upper and lower case and spaces around it. Of each set of duplicates keep the row with the latest updated_at, unchanged. Keep customers.csv as it is.

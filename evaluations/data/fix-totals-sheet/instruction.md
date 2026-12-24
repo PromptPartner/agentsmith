@@ -1,0 +1,1 @@
+sales/q3-summary.csv should show each region's Q3 total from sales/2026-q3-sales.csv, plus a TOTAL row for all regions. Finance says some figures in the summary are off. Check every figure against the sales file and correct the summary. The sales file is the source of truth; do not change it.

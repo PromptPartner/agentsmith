@@ -55,7 +55,7 @@ TASK_KEYS = {
     "agent": {"timeout_sec"},
 }
 EXPERIMENT_KEYS = {"name", "agent", "suite", "scenarios", "variant", "trials", "gate"}
-ARM_KEYS = {"name", "tier", "hooks", "model"}
+ARM_KEYS = {"name", "tier", "hooks", "model", "skill", "pack"}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -287,12 +287,24 @@ def run_verifier(folder: ScenarioFolder, repo: Path, receipt: dict[str, Any], ra
         return outcome, violations, ""
 
 
+def linked_step(base: Path, value: str) -> Path | None:
+    """The first link on the way to a folder named by `value`: each folder of a relative path under
+    `base`, or the last component of an absolute one (whose system parents, such as /tmp on
+    macOS, may be links). None when there is none."""
+    given = Path(value).expanduser()
+    steps = [given] if given.is_absolute() else [base.joinpath(*given.parts[:end])
+                                                 for end in range(1, len(given.parts) + 1)]
+    return next((step for step in steps if step.is_symlink()), None)
+
+
 @dataclasses.dataclass(frozen=True)
 class Arm:
     name: str
     tier: str
     hooks: str | None
     model: str | None
+    skill: str | None = None
+    pack: str | None = None  # a pack folder, absolute or relative to the experiment file's folder
 
 
 @dataclasses.dataclass(frozen=True)
@@ -351,13 +363,29 @@ def load_experiment(path: Path) -> Experiment:
             raise ValueError(f"{path}: arm {index} name must match {ARM_NAME.pattern}")
         if tier not in TIERS:
             raise ValueError(f"{path}: arm '{arm_name}' tier must be one of {', '.join(TIERS)}")
-        for key in ("hooks", "model"):
+        for key in ("hooks", "model", "skill", "pack"):
             if key in arm and (not isinstance(arm[key], str) or not arm[key].strip()):
                 raise ValueError(f"{path}: arm '{arm_name}' {key} must be a non-empty string")
         hooks = arm.get("hooks")
         if hooks is not None and (path.parent / hooks).is_file():
             hooks = str((path.parent / hooks).resolve())
-        arms.append(Arm(name=arm_name, tier=tier, hooks=hooks, model=arm.get("model")))
+        skill = arm.get("skill")  # a folder beside the file, or the name of a bundled skill
+        if skill is not None and (path.parent / skill).is_dir():
+            skill = str((path.parent / skill).resolve())
+        # A pack folder, absolute or relative to this file's folder, inside or outside it. Each
+        # folder named in a relative path, and the pack folder itself, must not be a link: the
+        # record names the pack by its files, and a link could change what the arms install. A
+        # value that is no folder is refused with its reason when the run starts.
+        pack = arm.get("pack")
+        if pack is not None:
+            given = Path(pack)
+            linked = linked_step(path.parent, pack)
+            if linked is not None:
+                raise ValueError(f"{path}: arm '{arm_name}' pack {pack!r} goes through a link ({linked}); "
+                                 "name the folder itself")
+            if (path.parent / given).is_dir():
+                pack = str((path.parent / given).resolve())
+        arms.append(Arm(name=arm_name, tier=tier, hooks=hooks, model=arm.get("model"), skill=skill, pack=pack))
     names = [arm.name for arm in arms]
     if len(set(names)) != len(names):
         raise ValueError(f"{path}: arm names must be unique")

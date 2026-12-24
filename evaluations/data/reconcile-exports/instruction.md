@@ -1,0 +1,1 @@
+Reconcile the two invoice exports in exports/. crm_invoices.csv comes from the CRM and ledger_invoices.csv from accounting. Write reconciliation.csv with the columns invoice_id,status,crm_amount,ledger_amount and one row for each invoice that does not match: status missing_in_ledger, missing_in_crm or amount_mismatch. Leave out invoices that match. Do not change the two exports.

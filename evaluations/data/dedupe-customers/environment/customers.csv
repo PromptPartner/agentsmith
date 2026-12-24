@@ -1,0 +1,12 @@
+customer_id,name,email,city,updated_at
+C001,Ana Ruiz,ana.ruiz@example.com,Lyon,2026-03-01
+C002,Ben Okafor,ben.okafor@example.org,Leeds,2026-01-10
+C003,Ana Ruiz,ana.ruiz@example.com,Lyon,2026-06-15
+C004,Chen Wei,chen.wei@example.net,Graz,2026-02-02
+C005,Chen Wei,Chen.Wei@Example.NET,Graz,2026-05-20
+C006,Dara Byrne,dara@example.com,Cork,2026-04-04
+C007,Dara Byrne,dara.byrne@example.com,Dublin,2026-04-05
+C008,Eli Kaya,eli.kaya@example.com,Izmir,2026-07-01
+C009,Eli Kaya, eli.kaya@example.com ,Izmir,2026-02-01
+C010,Femi Ade,femi.ade@example.com,Lagos,2026-01-01
+C011,Gil Moss,gil.moss@example.com,Perth,2026-03-03

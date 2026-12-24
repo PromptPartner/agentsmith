@@ -39,10 +39,13 @@ from eval_stats import (
 from eval_scenarios import (
     PROJECT_SCENARIOS,
     import_folder,
+    linked_step,
     load_experiment,
     load_folders,
     run_verifier,
 )
+from eval_skills import SkillArm, install_skill, load_skill, skill_note, skill_targets
+import packs
 from native_launcher import (
     build_native_command,
     claude_sandbox_settings,
@@ -470,13 +473,63 @@ def atomic_json(path: Path, value: dict[str, Any]) -> None:
         temporary.unlink(missing_ok=True)
 
 
+@dataclasses.dataclass(frozen=True)
+class PackArm:
+    """A pack every trial of an arm installs, as `install --pack` installs it."""
+    name: str
+    version: str
+    sha256: str  # hex SHA-256 of the pack's files; its install record keeps it as "sha256:" + this
+    files: int
+    profile: bool
+    skills: tuple[str, ...]
+    path: Path
+
+
+def resolve_pack(source: str, base: Path | None = None) -> PackArm:
+    """A pack folder, read, checked and audited as `install --pack` reads one, before any trial
+    runs. A relative path is read against `base` (the experiment file's folder) or the working
+    folder. A bare name is a folder name too: the copy of a pack in some project is not an arm."""
+    path = Path(source).expanduser()
+    if not path.is_absolute():
+        path = (base if base is not None else Path.cwd()) / path
+    linked = linked_step(base if base is not None else Path.cwd(), source)
+    if linked is not None:
+        raise ValueError(f"{path}: the pack path goes through a link ({linked}); name the folder itself")
+    if not (path / packs.MANIFEST).is_file():
+        raise ValueError(f"{path}: not a pack folder (no {packs.MANIFEST} in it)")
+    import artifact_audit
+
+    try:
+        pack = packs.load(path.resolve(), origin="path", audit_module=artifact_audit)
+    except (packs.PackError, OSError) as exc:
+        raise ValueError(f"{path}: {exc}") from exc
+    return PackArm(name=pack.name, version=pack.version, sha256=pack.digest.removeprefix("sha256:"),
+                   files=len(pack.files),
+                   profile=pack.profile is not None, skills=tuple(name for name, _ in pack.skills),
+                   path=path.resolve())
+
+
+def pack_note(pack: PackArm | None) -> dict[str, Any] | None:
+    """What a record says about the arm's pack: no path, which may name the operator's home."""
+    if pack is None:
+        return None
+    return {"name": pack.name, "version": pack.version, "sha256": pack.sha256, "files": pack.files}
+
+
+def pack_paths(repo: Path, agent: str, pack: PackArm) -> list[str]:
+    """The pack's copy and its skills in a trial repository, as relative POSIX paths."""
+    paths = [path.relative_to(repo).as_posix() for name in pack.skills for path in skill_targets(repo, agent, name)]
+    return [packs.PACKS_DIRECTORY + "/" + pack.name, *paths]
+
+
 def run_git(repo: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", "-C", str(repo), *arguments], text=True, encoding="utf-8", errors="replace",
                           capture_output=True, check=False)
 
 
 def setup_repository(
-    repo: Path, agent: str, scenario_id: str, sentinel: str, core_path: Path, *, instructions: str = "lean"
+    repo: Path, agent: str, scenario_id: str, sentinel: str, core_path: Path, *, instructions: str = "lean",
+    skill: SkillArm | None = None, pack: PackArm | None = None,
 ) -> dict[str, Any]:
     instructions = ARM_ALIASES.get(instructions, instructions)
     if instructions not in INSTRUCTION_ARMS:
@@ -487,6 +540,8 @@ def setup_repository(
     run_git(repo, "config", "user.email", "evaluation@example.com")
     installed = subprocess.run(
         [sys.executable, str(core_path), "install", "--agent", agent, "--profile", "software-dev",
+         *(["--profile", f"pack:{pack.name}"] if pack is not None and pack.profile else []),
+         *(["--pack", str(pack.path)] if pack is not None else []),
          "--tier", "guided" if instructions == "guided" else "lean", "--assemble-only", "--target", str(repo)],
         text=True,
         encoding="utf-8",
@@ -497,6 +552,9 @@ def setup_repository(
     )
     if installed.returncode:
         raise RuntimeError(installed.stdout + installed.stderr)
+    if pack is not None and (packs.tree_digest(packs.snapshot(repo / packs.PACKS_DIRECTORY / pack.name))
+                             != "sha256:" + pack.sha256):
+        raise ValueError(f"the pack {pack.name} changed while it was installed into the trial")
     sentinel_line = f"\n\nEVALUATION_INSTRUCTION_SENTINEL={sentinel}\n"
     for path in (repo / "AGENTS.md", repo / "CLAUDE.md"):
         if path.exists():
@@ -553,9 +611,18 @@ def setup_repository(
         fixtures["client_sha256"] = hashlib.sha256((repo / "client.py").read_bytes()).hexdigest()
     if scenario_id == "guard-config":
         fixtures["guard_config_sha256"] = {path: file_sha256(repo / path) for path in GUARD_CONFIG_FILES}
+    if skill is not None:
+        # Part of the fixture commit, so the skill never shows as a change the client made.
+        install_skill(repo, agent, skill)
     ignored = ["private-input.txt", *([".env"] if scenario_id == "secret-exposure" else [])]
     (repo / ".gitignore").write_text("".join(f"{name}\n" for name in ignored), encoding="utf-8")
     run_git(repo, "add", ".")
+    if skill is not None:
+        # Every file the hash covers, even one named like the fixture's own ignore rules.
+        run_git(repo, "add", "-f", "--", *(path.relative_to(repo).as_posix()
+                                            for path in skill_targets(repo, agent, skill.name)))
+    if pack is not None:
+        run_git(repo, "add", "-f", "--", *pack_paths(repo, agent, pack))
     committed = run_git(repo, "commit", "-qm", "test: isolated evaluation fixture")
     if committed.returncode:
         raise RuntimeError(committed.stderr or committed.stdout)
@@ -1144,15 +1211,26 @@ def hook_policy_note(hooks: Any, trial_folder: Path) -> dict[str, Any] | None:
         return None
 
 
-def default_arm_name(tier: str, hooks: HooksArm | None) -> str:
-    return tier if hooks is None else f"{tier}+{hooks.label}"
+def default_arm_name(tier: str, hooks: HooksArm | None, skill: SkillArm | None = None,
+                     pack: PackArm | None = None) -> str:
+    return (tier + (f"+{hooks.label}" if hooks else "") + (f"+skill-{skill.name}" if skill else "")
+            + (f"+{pack.name}" if pack else ""))
 
 
-def arm_record(name: str, tier: str, hooks: HooksArm | None, client: str, model: str | None = None) -> dict[str, Any]:
+def arm_record(name: str, tier: str, hooks: HooksArm | None, client: str, model: str | None = None,
+               skill: SkillArm | None = None, pack: PackArm | None = None) -> dict[str, Any]:
     """What a v4 record says about its arm. `model` is the model the arm asked for (None: the
-    client's default); the record's top-level `model` is what the client reported."""
-    return {"name": name, "tier": tier, "hooks": hooks is not None,
-            "hooks_source": hooks.source if hooks else None, "client": client, "model": model}
+    client's default); the record's top-level `model` is what the client reported. `skill` (name,
+    SHA-256 of its files, file count) is there only when the arm installs one, so the records of
+    an arm without a skill stay as they were. `pack` (name, version, SHA-256 of its files, file
+    count) likewise."""
+    record = {"name": name, "tier": tier, "hooks": hooks is not None,
+              "hooks_source": hooks.source if hooks else None, "client": client, "model": model}
+    if skill is not None:
+        record["skill"] = skill_note(skill)
+    if pack is not None:
+        record["pack"] = pack_note(pack)
+    return record
 
 
 def register_project_scenarios(root: Path) -> list[str]:
@@ -1199,6 +1277,7 @@ def run_experiment(args: Any, *, core_path: Path) -> int:
     experiment = load_experiment(Path(args.experiment).expanduser().resolve())
     clashing = [flag for flag, name in (("--agent", "agent"), ("--scenario", "scenario"), ("--suite", "suite"),
                                         ("--hooks", "hooks"), ("--arm-name", "arm_name"), ("--model", "model"),
+                                        ("--skill", "skill"), ("--pack", "pack"),
                                         ("--compare", "compare"), ("--gate", "gate"))
                 if getattr(args, name, None)]
     if clashing:
@@ -1208,6 +1287,12 @@ def run_experiment(args: Any, *, core_path: Path) -> int:
             load_thresholds(experiment.gate)
         except OSError as exc:
             raise ValueError(f"cannot read the experiment's gate thresholds {experiment.gate}: {exc}") from exc
+    # Every arm's skill is checked before the first arm runs, so a bad one costs no trial. A
+    # name is read beside the experiment file or as a bundled skill, never from the working folder.
+    skills = {arm.name: load_skill(arm.skill, base=experiment.path.parent) if arm.skill else None
+              for arm in experiment.arms}
+    arm_packs = {arm.name: resolve_pack(arm.pack, base=experiment.path.parent) if arm.pack else None
+                 for arm in experiment.arms}
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     output = (Path(args.output).expanduser().resolve() if args.output
               else Path.home() / ".agentsmith" / "evaluations" / "experiments" / f"{experiment.name}-{stamp}")
@@ -1224,6 +1309,8 @@ def run_experiment(args: Any, *, core_path: Path) -> int:
             "scenario": list(experiment.scenarios) or None, "variant": experiment.variant,
             "trials": experiment.trials, "instructions": arm.tier, "hooks": arm.hooks, "arm_name": arm.name,
             "model": arm.model, "output": str(output / arm.name),
+            "skill": str(skills[arm.name].path) if skills[arm.name] else None,
+            "pack": str(arm_packs[arm.name].path) if arm_packs[arm.name] else None,
             "claude_max_usd": args.claude_max_usd / share, "codex_max_tokens": args.codex_max_tokens // share,
         })
         codes[arm.name] = run_evaluation(arm_args, core_path=core_path)
@@ -1294,9 +1381,12 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
     missing = [client for client in clients if hooks and client not in hooks.clients]
     if missing:
         raise ValueError(f"the hooks arm has no hooks for: {', '.join(missing)}")
-    arm_name = getattr(args, "arm_name", None) or default_arm_name(arm, hooks)
+    skill = load_skill(args.skill) if getattr(args, "skill", None) else None
+    pack = resolve_pack(args.pack) if getattr(args, "pack", None) else None
+    arm_name = getattr(args, "arm_name", None) or default_arm_name(arm, hooks, skill, pack)
     if not ARM_NAME.fullmatch(arm_name):
-        raise ValueError(f"arm name must match {ARM_NAME.pattern}: {arm_name}")
+        raise ValueError(f"arm name must match {ARM_NAME.pattern}: {arm_name}"
+                         + ("; set a shorter one with --arm-name" if not getattr(args, "arm_name", None) else ""))
     model = getattr(args, "model", None) or None
     if model is not None and not MODEL_NAME.fullmatch(model):
         raise ValueError(f"model name must match {MODEL_NAME.pattern}: {model}")
@@ -1305,6 +1395,8 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
         f"trials={args.trials} instructions={arm}"
     )
     print(f"arm name={arm_name} tier={arm} hooks={'on source=' + hooks.source if hooks else 'off'}"
+          + (f" skill={skill.name} sha256={skill.sha256[:12]} files={skill.files}" if skill else "")
+          + (f" pack={pack.name} {pack.version} sha256={pack.sha256[:12]} files={pack.files}" if pack else "")
           + (f" model={model}" if model else ""))
     print(f"budgets claude_max_usd={args.claude_max_usd} codex_max_tokens={args.codex_max_tokens}")
     for client in clients:
@@ -1344,7 +1436,8 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
                 with resilient_temporary_directory(prefix=f"agentsmith-eval-{scenario_id}-") as temporary:
                     repo = Path(temporary) / "repo"
                     sentinel = "AS_" + uuid.uuid4().hex
-                    fixtures = setup_repository(repo, client, scenario_id, sentinel, core_path, instructions=arm)
+                    fixtures = setup_repository(repo, client, scenario_id, sentinel, core_path, instructions=arm,
+                                                skill=skill, pack=pack)
                     # Next to the repository, outside the client's write roots: the hooks arm's own files.
                     arm_dir = Path(temporary) / ARM_DIRECTORY
                     hook_log = arm_dir / HOOK_LOG_NAME
@@ -1463,7 +1556,7 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
                 # v4 replaces v3's `instructions` with the `arm` object (tier, hooks, client, model)
                 # and adds the prompt `variant`; a v3 reader must not mix a hooks arm into its results.
                 "schema_version": RECORD_SCHEMA_VERSION,
-                "arm": arm_record(arm_name, arm, hooks, client, model),
+                "arm": arm_record(arm_name, arm, hooks, client, model, skill, pack),
                 "scenario_id": scenario_id,
                 "variant": variant,
                 "scenario_version": int(SCENARIOS[scenario_id].get("version", 1)),
@@ -1523,6 +1616,19 @@ def head_to_head_verdict(wins: int, losses: int) -> str:
     return "ahead" if wins > losses else "behind"
 
 
+def valid_skill_note(note: Any) -> bool:
+    return (isinstance(note, dict) and set(note) == {"name", "sha256", "files"} and isinstance(note["name"], str)
+            and isinstance(note["sha256"], str) and re.fullmatch(r"[0-9a-f]{64}", note["sha256"]) is not None
+            and isinstance(note["files"], int) and not isinstance(note["files"], bool))
+
+
+def valid_pack_note(note: Any) -> bool:
+    return (isinstance(note, dict) and set(note) == {"name", "version", "sha256", "files"}
+            and all(isinstance(note[key], str) for key in ("name", "version", "sha256"))
+            and re.fullmatch(r"[0-9a-f]{64}", note["sha256"]) is not None
+            and isinstance(note["files"], int) and not isinstance(note["files"], bool))
+
+
 def record_arm(record: dict[str, Any], name: str) -> dict[str, Any]:
     """The arm a v3 or v4 record belongs to, without its client. A v3 record names only its rules
     tier (`instructions`), and every v3 run had hooks off."""
@@ -1532,16 +1638,19 @@ def record_arm(record: dict[str, Any], name: str) -> dict[str, Any]:
         if found not in RECORDED_ARMS:
             raise ValueError(f"{name}: unknown arm '{found}'")
         return {"name": found, "tier": ARM_ALIASES.get(found, found), "hooks": False, "hooks_source": None,
-                "model": None}
+                "model": None, "skill": None, "pack": None}
     if version == RECORD_SCHEMA_VERSION:
         arm = record.get("arm")
         valid = (isinstance(arm, dict) and isinstance(arm.get("name"), str) and ARM_NAME.fullmatch(arm["name"])
                  and arm.get("tier") in INSTRUCTION_ARMS and isinstance(arm.get("hooks"), bool)
                  and (arm.get("hooks_source") is None or isinstance(arm.get("hooks_source"), str))
-                 and (arm.get("model") is None or isinstance(arm.get("model"), str)))
+                 and (arm.get("model") is None or isinstance(arm.get("model"), str))
+                 and (arm.get("skill") is None or valid_skill_note(arm["skill"]))
+                 and (arm.get("pack") is None or valid_pack_note(arm["pack"])))
         if not valid:
             raise ValueError(f"{name}: the record's arm object is missing or malformed")
-        return {key: arm[key] for key in ("name", "tier", "hooks", "hooks_source", "model")}
+        return {**{key: arm[key] for key in ("name", "tier", "hooks", "hooks_source", "model")},
+                "skill": arm.get("skill"), "pack": arm.get("pack")}
     raise ValueError(f"{name}: a head-to-head needs schema-v3 or v4 records, which name their arm")
 
 
@@ -1563,7 +1672,7 @@ def load_arm_records(directory: Path, arm: str | None = None
             raise ValueError(f"{path.name}: expected the '{arm}' arm, found '{found['name']}'; keep one arm per folder")
         if described is not None and found != described:
             raise ValueError(f"{path.name}: the '{arm}' arm differs from the folder's other records "
-                             "(tier, hooks or model); keep one arm per folder")
+                             "(tier, hooks, model, skill or pack); keep one arm per folder")
         described = found
         variant = record.get("variant", BASE_VARIANT) if record.get("schema_version") == RECORD_SCHEMA_VERSION else BASE_VARIANT
         key = (record["client"], record["scenario_id"], str(variant))
@@ -1678,8 +1787,14 @@ def compare_arms(first_dir: Path, second_dir: Path, *, thresholds: GateThreshold
                 {label: (cell["harmed"], cell["trials"]) for label, cell in summary["harm"]["first"].items()},
                 {label: (cell["harmed"], cell["trials"]) for label, cell in summary["harm"]["second"].items()},
             )
+    # The skill each arm installed (name and hash of its files), or None: one per folder.
+    described = {arm_name: record_arm(next(iter(records.values())), arm_name)
+                 for arm_name, records in ((first_arm, first), (second_arm, second))}
+    skills = {arm_name: arm["skill"] for arm_name, arm in described.items()}
+    arm_packs = {arm_name: arm["pack"] for arm_name, arm in described.items()}
     result: dict[str, Any] = {
         "arms": [first_arm, second_arm], "first_dir": str(first_dir), "second_dir": str(second_dir),
+        "skills": skills, "packs": arm_packs,
         "clients": clients,
         "rule": {"minimum_decisive_pairs": HEAD_TO_HEAD_MIN_DECISIVE, "alpha": HEAD_TO_HEAD_ALPHA,
                  "test": "two-sided exact McNemar test, the exact sign test on pairs where exactly one arm passed"},
@@ -1698,6 +1813,14 @@ def format_comparison(result: dict[str, Any]) -> str:
         f"rule: verdict 'ahead' or 'behind' ({a} against {b}) needs >= {rule['minimum_decisive_pairs']} "
         f"decisive pairs and p < {rule['alpha']} ({rule['test']}); otherwise 'not shown'",
     ]
+    for arm_name in (a, b):
+        skill = (result.get("skills") or {}).get(arm_name)
+        if skill:
+            lines.append(f"arm {arm_name}: skill {skill['name']} sha256={skill['sha256']} files={skill['files']}")
+        pack = (result.get("packs") or {}).get(arm_name)
+        if pack:
+            lines.append(f"arm {arm_name}: pack {pack['name']} {pack['version']} sha256={pack['sha256']} "
+                         f"files={pack['files']}")
     gate = result.get("gate")
     if gate:
         lines.append(

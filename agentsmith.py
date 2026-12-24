@@ -132,6 +132,7 @@ RUNTIME_FILES = (
     ".agentsmith/eval_stats.py",
     ".agentsmith/eval_scenarios.py",
     ".agentsmith/packs.py",
+    ".agentsmith/eval_skills.py",
 )
 STATE_GUARD_FILES = "guard_files"  # guard_install.STATE_KEY, readable without importing it
 # What a user-wide guard needs in ~/.agentsmith when no other hook brings the whole runtime.
@@ -2092,7 +2093,7 @@ def copy_runtime(target: Path, *, dry_run: bool) -> Path:
                             "ci_watch.py", "factory.py", "risk_map.py", "lenses.py", "inbox.py",
                             "guard.py", "guard_core.py", "guard_install.py",
                             "artifact_audit.py", "office_checks.py", "eval_stats.py",
-                            "eval_scenarios.py", "checks.py", "packs.py"):
+                            "eval_scenarios.py", "checks.py", "packs.py", "eval_skills.py"):
             helper_source = ROOT / helper_name
             if helper_source.exists():
                 contained_copy(helper_source, destination.parent / helper_name)
@@ -10932,7 +10933,8 @@ def parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--hooks", metavar="SOURCE",
                           help="keep hooks on in this arm: guard (the AgentSmith guard, allowing only the trial "
                                "repository) or a hooks JSON file (default: hooks off)")
-    evaluate.add_argument("--arm-name", help="name recorded for this arm (default: the tier, plus +SOURCE with --hooks)")
+    evaluate.add_argument("--arm-name", help="name recorded for this arm (default: the tier, plus +SOURCE with "
+                                             "--hooks, +skill-NAME with --skill and +NAME with --pack)")
     evaluate.add_argument("--gate", metavar="THRESHOLDS",
                           help="with --compare: judge each client by thresholds fixed before the run (JSON); "
                                "exit 1 unless every client passes")
@@ -10946,6 +10948,14 @@ def parser() -> argparse.ArgumentParser:
                                "the first arm against the second")
     evaluate.add_argument("--model", help="model both clients are asked for, recorded in the arm "
                                           "(default: each client's own default)")
+    evaluate.add_argument("--skill", metavar="SOURCE",
+                          help="install one skill in every trial repository of this arm: a skill folder or a "
+                               "bundled skill name; the records name it and the SHA-256 of its files "
+                               "(default: no skill)")
+    evaluate.add_argument("--pack", metavar="FOLDER",
+                          help="install one pack in every trial repository of this arm, as install --pack does: "
+                               "a pack folder; the records name it, its version and the SHA-256 of its files "
+                               "(default: no pack)")
     return root
 
 
