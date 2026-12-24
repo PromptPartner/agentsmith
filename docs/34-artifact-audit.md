@@ -14,6 +14,10 @@ Exit status 0 means no gating finding. Advisory findings can still be listed. St
 means at least one gating finding. Status 2 means a usage error, or that some file
 could not be read. An audit that could not read everything never reports a pass.
 
+`agentsmith audit` and `agentsmith pack` are experimental. The checks, the exit rules and
+the report fields may still change between releases, and so may the pack format (schema 0).
+A new check can make an artifact that passed today fail later.
+
 `audit-config` is a different command. It checks the configuration of a project you
 already use. `audit` checks something you are about to add.
 
