@@ -38,9 +38,10 @@ been authorized, so the entries are kept here.
   kept `check xlsx` busy for 29 seconds and used 620 MB before it ended as incomplete. Fix direction: count the
   ranges of the whole filled group against the limit before working them out.
 
-- [ ] 2026-12-25 — Found while fixing the missing parts: `check xlsx` passes a workbook whose text cells point to a
-  shared strings part that is missing. The text cannot be read, so an amount stored as text is not found.
-  Fix direction: make the result incomplete when a text cell has no entry in the table.
+- [x] 2026-12-25 — Found while fixing the missing parts: `check xlsx` passed a workbook whose text cells point to a
+  shared strings part that is missing, damaged or too short, so an amount stored as text was not found. v0.8.0
+  has the same gap (confirmed with a missing and with a damaged part). Fixed: the result is incomplete, with the
+  first such cell reported as `part-not-read`.
 
 - [ ] 2026-12-25 — Found by running `check xlsx` on real workbooks: LibreOffice counts `TRUE` as 1 in
   `SUBTOTAL(109, Table[Column])` over a column of logical values, and Excel skips it, so a correct

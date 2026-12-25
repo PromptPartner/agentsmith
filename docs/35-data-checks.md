@@ -79,9 +79,9 @@ incomplete. Plain hyperlinks are fine.
 
 Advice: a total whose range ends right above another number (`range-stops-early`), hidden sheets
 (`hidden-sheet`), functions that change on every recalculation (`volatile-function`), cells that could
-not be verified (`not-recalculated`), and totals that could not be read (`totals-not-read`). The last two make
-the result incomplete. A year such as `2026` stored as text is advice when it is the first filled cell
-of a totalled range, because it is then usually a heading. So is any number at the top of a total over a whole column.
+not be verified (`not-recalculated`), totals that could not be read (`totals-not-read`), and cells whose text is missing from
+the workbook (`part-not-read`). The last three make the result incomplete. A year such as `2026` stored as text is
+advice when it is the first filled cell of a totalled range, because it is then usually a heading. So is any number at the top of a total over a whole column.
 
 A workbook with formulas needs LibreOffice. Without it, the result is incomplete (exit `3`), never a pass.
 The result is also incomplete when the workbook links outside itself, or stores a newer function without

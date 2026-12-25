@@ -657,10 +657,23 @@ class Workbook:
             part = next((target for kind, target, external in self.rels.values()
                          if kind.endswith("/sharedStrings") and not external), None)
             if part and self.package.has(part):
-                for item in self.package.xml(part):
+                try:
+                    table = self.package.xml(part)
+                except WorkbookError as exc:
+                    if str(exc).startswith("refused"):
+                        raise  # unsafe, not only damaged
+                    return self._shared
+                for item in table:
                     if local(item.tag) == "si":
                         self._shared.append(_string_text(item))
         return self._shared
+
+    def text_is_missing(self, cell: Cell) -> bool:
+        """Whether a cell takes its text from the shared table, and the table does not have it."""
+        if cell.type != "s" or not cell.value:
+            return False
+        index = cell.value.strip()
+        return not (index.isdecimal() and len(index) < 10 and int(index) < len(self.shared_strings()))
 
     def external_parts(self) -> list[tuple[str, str]]:
         """(part, target) for every link to another workbook, referenced or not."""
@@ -925,6 +938,11 @@ def _check(path: Path, data: bytes, soffice: list[str] | None, timeout: int, all
 
     def on_cell(cell: Cell) -> None:
         location = where(cell.sheet, cell.ref)
+        if not report.partial and book.text_is_missing(cell):  # one finding for the workbook is enough
+            report.add("part-not-read", ADVISORY, location,
+                       "the text of this cell is not in the workbook's shared strings, which are missing, damaged or too "
+                       "short, so the text of this cell, and maybe of others, was not checked")
+            report.partial = True
         if cell.type == "e" or (cell.type != "str" and cell.value in ERROR_VALUES):
             report.add("error-value", GATING, location, f"the stored result is {shown(cell.value or 'an error')}")
         if not cell.formula:

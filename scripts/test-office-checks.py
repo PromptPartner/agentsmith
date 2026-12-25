@@ -161,8 +161,29 @@ class Base(unittest.TestCase):
 
 
 class CachedValueTests(Base):
+    def test_text_cells_that_cannot_be_read_are_not_a_pass(self) -> None:
+        table = f'<sst xmlns="{MAIN_NS}"><si><t>500</t></si></sst>'
+        named = {"xl/_rels/workbook.xml.rels": rels([("rId1", WORKSHEET, "worksheets/sheet1.xml", ""),
+                                                      ("s", REL_NS + "/sharedStrings", "sharedStrings.xml", "")])}
+        text, number = '<c r="A1" t="s"><v>{}</v></c>', '<c r="A1"><v>2</v></c>'
+        cases = {"no table": (text.format(0), {}), "missing part": (text.format(0), named),
+                 "damaged part": (text.format(0), {**named, "xl/sharedStrings.xml": "<sst><si>"}),
+                 "index past the end": (text.format(1), {**named, "xl/sharedStrings.xml": table}),
+                 "index is no number": (text.format("x"), {**named, "xl/sharedStrings.xml": table})}
+        for name, (cells, extra) in cases.items():
+            with self.subTest(case=name):
+                report = self.check(build(self.tmp / "strings.xlsx", [("Data", cells)], extra=extra))
+                self.assertEqual((report["result"], self.codes(report)), ("incomplete", ["part-not-read"]), report)
+        for name, cells, extra in (("read", text.format(0), {**named, "xl/sharedStrings.xml": table}), ("not used", number, {}),
+                                   ("empty cell", '<c r="A1" t="s"/>', {})):
+            with self.subTest(case=name):
+                self.assertEqual(self.check(build(self.tmp / "strings.xlsx", [("Data", cells)], extra=extra))["result"], "pass")
+
     def test_clean_workbook_without_formulas_passes_without_libreoffice(self) -> None:
-        book = build(self.tmp / "clean.xlsx", [("Data", '<c r="A1"><v>2</v></c><c r="B1" t="s"><v>0</v></c>')])
+        book = build(self.tmp / "clean.xlsx", [("Data", '<c r="A1"><v>2</v></c><c r="B1" t="s"><v>0</v></c>')], extra={
+            "xl/sharedStrings.xml": f'<sst xmlns="{MAIN_NS}"><si><t>Name</t></si></sst>',
+            "xl/_rels/workbook.xml.rels": rels([("rId1", WORKSHEET, "worksheets/sheet1.xml", ""),
+                                                ("s", REL_NS + "/sharedStrings", "sharedStrings.xml", "")])})
         report = self.check(book, libreoffice="missing")
         self.assertEqual(report["result"], "pass", report)
         self.assertEqual(report["recalculation"]["status"], "not-needed")

@@ -464,6 +464,8 @@ MUTANTS: tuple[Mutant, ...] = (
            "so its text was not checked\")\n            report.partial = False",
            ((OFFICE, ("DocxTests.test_a_named_part_that_is_missing_is_not_a_pass",
                       "PptxTests.test_a_named_part_that_is_missing_is_not_a_pass")),)),
+    Mutant("xlsx-missing-text-passes", XLSX, "if not report.partial and book.text_is_missing(cell):", "if False:",
+           ((OFFICE, ("CachedValueTests.test_text_cells_that_cannot_be_read_are_not_a_pass",)),)),
     Mutant("office-encoded-target", XLSX, "                target = part_name(target)\n", "",
            ((OFFICE, ("DocxTests.test_a_percent_encoded_part_name_is_read",)),)),
     Mutant("office-id-used-twice", XLSX, 'if item.get("Id", "") in found:', "if False:",
