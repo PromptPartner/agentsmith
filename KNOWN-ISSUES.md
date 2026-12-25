@@ -3,6 +3,13 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-25 — Found when CI was started by hand for a release branch: the `native work-graph lifecycle`
+  jobs fail on all three systems. They run only on `workflow_dispatch` and last ran in September 2026. The
+  recorder refuses a phase with skipped tests, and the suite now skips tests on every system. On Windows
+  `test_verification_policy_and_baseline_tests_cannot_be_weakened` fails too, at the comparison of a file
+  hash. No pull request and no release depends on these jobs. Fix direction: let the recorder name the
+  skipped tests it accepts, and find out whether line endings change the hash on Windows.
+
 - [x] 2026-12-25 — Found in review: two ways an install damaged or lost the person's text in a rules file.
   (1) A backslash in the operator bio (`C:\Users\user`) stopped every later install or `profiles switch`
   with a Python error, or put a second copy of the block inside the first, because the new block was
