@@ -14,7 +14,7 @@ been authorized, so the entries are kept here.
   when the command runs, such as `$(printf ...)`, is not seen.
 
 - [x] 2026-12-25 — Found in review: two ways an install damaged or lost the person's text in a rules file.
-  (1) A backslash in the operator bio (`C:\Users\sam`) stopped every later install or `profiles switch`
+  (1) A backslash in the operator bio (`D:\Users`) stopped every later install or `profiles switch`
   with a Python error, or put a second copy of the block inside the first, because the new block was
   used as a regular-expression replacement. Affected: v0.2.0 to v0.8.0. (2) `install --uninstall` on a
   file whose end marker was gone cut the text at a wrong place and could write part of it twice.

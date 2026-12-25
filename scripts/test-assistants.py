@@ -388,6 +388,7 @@ class HermesTests(Fixture):
                 self.ok("install", "--agent", "hermes", "--profile", profile, "--target", str(folder))
                 text = (folder / "AGENTS.md").read_text(encoding="utf-8")
                 self.assertIsNone(assistant_targets.HERMES_DROPS.search(text))
+                self.assertEqual(text.count("<!--"), 3, "a source comment of core/ or profiles/ came along")
         self.assertNotIn("assistant-rules-blocked", self.codes("hermes"))
 
     def test_no_project_install_trips_that_filter(self):
