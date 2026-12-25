@@ -208,8 +208,38 @@ guard also blocks when it cannot read its policy, its input or itself. Every dec
 `logs/` or `.agentsmith/` is a symbolic link, the guard writes no log line, because the hook runs
 outside the sandbox and the link could point anywhere.
 
+`guard-integrity` and `secret-exposure` follow a path through the command text: `cd`, `cd -`, `pushd`,
+`popd` and `( )`, `Set-Location`, `env -C`, the variables a POSIX shell text sets (`D=…`, `export`,
+`for`), `$HOME` and `$(pwd)`. Variables set in PowerShell or cmd syntax are not followed. So
+`cd .claude && rm settings.json` and `D=~/.ssh; cat $D/config` are blocked. After a `cd` to a folder
+the text does not name, such as `cd "$DIR"`, only names that belong to the guard are blocked:
+`guard-policy.json`, `guard-events.jsonl` and `settings.local.json`. `cd "$DIR" && echo x > settings.json`
+is allowed, because most projects have files with that name; `cd "$DIR/.claude" && echo x > settings.json`
+is blocked.
+
 Know these limits before you rely on it:
 
+- A path the text does not spell out passes: a name read from input (`ls | xargs rm`), an array, a
+  script argument, or a name a program builds. So does a file written by a tool the guard does not
+  know as a writer (`curl -o`, `tar -x`, `sponge`, `prettier --write`).
+- These forms still pass:
+  - PowerShell and cmd variables: `$d='.claude'; Remove-Item $d\settings.json`, `%D%\settings.json`;
+  - a `cd` before `&` in cmd, where `&` runs the commands in order: `cd .claude & del settings.json`. The
+    guard reads `&` as a POSIX shell does, where such a `cd` has no effect on the next command;
+  - brace lists: `rm .claude/settings.{json,local.json}`;
+  - a wildcard in the folder of a `cd`: `cd .cla* && rm settings.json`;
+  - `find .` without a name after a `cd`: `cd .claude && find . -delete`;
+  - a loop over `*.json` after a `cd` that writes with `>`: `for f in *.json; do echo > $f; done`
+    (with `rm "$f"` it is blocked);
+  - a `cd` in a function body, for the commands after the call: `f() { cd .claude; }; f; rm settings.json`;
+  - a name put together inside program text: `os.remove('.cla' + 'ude/settings.json')`.
+- A loop or `if` that runs in the background still moves the folder for the commands after it, so
+  `for i in 1; do cd .claude; done & rm settings.json` is blocked although the `cd` has no effect there.
+- Paths are followed only in a command of at most 100,000 characters, and only for a fixed number of
+  steps. Past either limit the guard reads each path as written, from the folder the call starts in.
+  Reading the command itself has no limit, so a very long one can delay the call. On a laptop, most texts
+  of 100,000 characters took under 1 second and the slowest about 4. Texts of 1,000,000 characters took up
+  to 34 seconds, which is more than the hook's timeout of 30 seconds.
 - Claude Code needs version 2.1.295 or newer for `onFailure`. With an older version, a guard that
   cannot start lets the call through. `agentsmith doctor` warns (`guard-client-too-old`).
 - Codex reads a project's `.codex/hooks.json` only in a project you trust, and runs a hook only

@@ -37,7 +37,7 @@ import urllib.error
 import urllib.request
 
 
-VERSION = "0.9.0"
+VERSION = "0.9.1"
 OFFICIAL_REMOTE = "https://github.com/PromptPartner/agentsmith.git"
 ROOT = Path(__file__).resolve().parent
 # core/, profiles/ and skills/ sit at the top of a checkout or a standalone build. A project's runtime
@@ -688,8 +688,7 @@ def reconcile_markdown(path: Path, block: str, *, force: bool, dry_run: bool) ->
 def remove_managed_markdown(path: Path, *, dry_run: bool) -> None:
     if not path.exists():
         return
-    text = path.read_text(encoding="utf-8")
-    markers = managed_markers(text)
+    markers = validated_managed_markers(path.read_text(encoding="utf-8"), path)
     if not markers:
         return
     if dry_run:
@@ -5089,13 +5088,16 @@ def uninstall(args: argparse.Namespace, agents: list[str], target: Path) -> int:
                 )
                 agents = [agent_id for agent_id in agents if agent_id != movable]
         global_instruction_destinations(agents)  # refuse before anything is removed
+    canonical, generated = instruction_paths(target, agents, args.global_mode)
+    for path in [*canonical, *generated]:  # refuse a block with a lost or doubled marker before anything is removed
+        if path.exists():
+            validated_managed_markers(path.read_text(encoding="utf-8"), path)
     # The guard comes out first: its files still hold the bytes it recorded, so they go back exactly.
     without_guard = argparse.Namespace(**{**vars(args), "without_guard": True, "with_guard": False})
     guard_in_place = bool(install_guard(target, guard_agents, without_guard))
     if not args.global_mode:
         remove_installed_packs(target, agents, dry_run=args.dry_run)
     remove_default_statuslines(agents, target, args.global_mode, dry_run=args.dry_run)
-    canonical, generated = instruction_paths(target, agents, args.global_mode)
     for path in [*canonical, *generated]:
         remove_managed_markdown(path, dry_run=args.dry_run)
     if not args.global_mode:
@@ -7555,7 +7557,8 @@ def render_profile_switch_document(path: Path, block: str, *, force: bool = Fals
     if markers:
         begin, end = markers
         pattern = re.compile(re.escape(begin) + r".*?" + re.escape(end), re.DOTALL)
-        rendered, count = pattern.subn(replacement, text, count=1)
+        # A function, because subn reads a backslash in a replacement text (C:\Users) as an escape.
+        rendered, count = pattern.subn(lambda _: replacement, text, count=1)
         if count != 1:
             raise CliError(f"Managed instruction reconciliation refused malformed markers in {path}")
     elif text and not force:
