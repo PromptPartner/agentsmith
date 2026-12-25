@@ -717,9 +717,12 @@ def redact(value: str) -> str:
     return value
 
 
-def save_end_state(repo: Path, fixture_commit: str, target: Path, limit: int = 200_000) -> None:
+def save_end_state(repo: Path, fixture_commit: str, target: Path, limit: int = 200_000,
+                   patch_limit: int = 20_000_000) -> None:
     """Keep what the client left for a person inspecting the trial: status (ignored files too),
-    its commits, and the diff from the fixture commit with new files. The repository is deleted
+    its commits, and the diff from the fixture commit with new files. A diff says nothing about a
+    workbook, so the same change is also kept as a .patch that `git apply` turns back into the
+    files, on a commit of the scenario's environment/. The repository is deleted
     after grading, and this runs after grading, so it cannot change a verdict."""
     def git_text(*arguments: str) -> str:
         # Bytes, decoded leniently: a client can leave binary files (bytecode caches) behind.
@@ -736,6 +739,12 @@ def save_end_state(repo: Path, fixture_commit: str, target: Path, limit: int = 2
     text = "".join(f"## {title}\n{body}\n" for title, body in parts)
     if len(text) > limit:
         text = text[:limit] + f"\n[truncated at {limit} characters]\n"
+    patch = subprocess.run(["git", "-C", str(repo), "diff", "--binary", "--no-ext-diff", "--no-textconv", "--no-color", fixture_commit],
+                           capture_output=True, check=False).stdout
+    if len(patch) > patch_limit:
+        text += f"\n[the patch has {len(patch)} bytes, more than {patch_limit}, so it is not kept]\n"
+    else:
+        target.with_suffix(".patch").write_bytes(patch)
     target.write_text(text, encoding="utf-8")
 
 

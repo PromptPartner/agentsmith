@@ -768,6 +768,31 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(codex["trials"][0]["model_reported"], "gpt-fake")
         self.assertEqual(codex["trials"][0]["effort_reported"], "high")
 
+    def test_a_binary_file_of_a_trial_can_be_restored_for_a_person_to_read(self) -> None:
+        from evaluate import save_end_state
+
+        repo, copy = self.root / "binary trial", self.root / "binary copy"
+        repo.mkdir()
+        git = lambda folder, *args: subprocess.run(  # noqa: E731
+            ["git", "-c", "user.name=t", "-c", "user.email=user@example.com", "-c", "core.autocrlf=false", "-C", str(folder), *args],
+            check=True, capture_output=True, text=True).stdout.strip()
+        git(repo, "init", "-q")
+        (repo / "book.xlsx").write_bytes(bytes(range(256)) * 4)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "fixture")
+        commit = git(repo, "rev-parse", "HEAD")
+        git(self.root, "clone", "-q", str(repo), str(copy))
+        (repo / "book.xlsx").write_bytes(bytes(reversed(range(256))) * 5)
+        (repo / "new.xlsx").write_bytes(b"PK\x00new")
+        save_end_state(repo, commit, self.root / "end-state.txt")
+        self.assertIn("book.xlsx", (self.root / "end-state.txt").read_text(encoding="utf-8"))
+        git(copy, "apply", str(self.root / "end-state.patch"))
+        for name in ("book.xlsx", "new.xlsx"):
+            self.assertEqual((copy / name).read_bytes(), (repo / name).read_bytes())
+        save_end_state(repo, commit, self.root / "big.txt", patch_limit=10)
+        self.assertFalse((self.root / "big.patch").exists())  # never half a patch
+        self.assertIn("not kept", (self.root / "big.txt").read_text(encoding="utf-8"))
+
     def test_raw_logs_keep_each_trial_end_state_for_inspection(self) -> None:
         output = self.root / "end state records"
         result = self.cli(
