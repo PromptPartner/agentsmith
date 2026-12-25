@@ -6,17 +6,17 @@ been authorized, so the entries are kept here.
 - [x] 2026-12-25 — Found in review: two ways an install damaged or lost the person's text in a rules file.
   (1) A backslash in the operator bio (`C:\Users\sam`) stopped every later install or `profiles switch`
   with a Python error, or put a second copy of the block inside the first, because the new block was
-  used as a regular-expression replacement. Affected: v0.2.0 to v0.8.0. (2) `install --uninstall` on a
+  used as a regular-expression replacement. Affected: v0.2.0 to v0.9.0. (2) `install --uninstall` on a
   file whose end marker was gone cut the text at a wrong place and could write part of it twice.
-  Affected: v0.5.0 to v0.8.0; the backup next to the file holds the original. Fixed: the block is put
+  Affected: v0.5.0 to v0.9.0; the backup next to the file holds the original. Fixed: the block is put
   in as plain text, and an uninstall refuses a damaged block, names the file, and removes nothing
   (`scripts/test-first-verified-loop-contracts.py`).
 
 - [x] 2026-12-25 — Found in review: the guard read a relative path from the folder the call started in,
   also after a `cd` in the same command. `cd .claude && echo x > settings.json`, `D=.claude; echo x >
   $D/settings.json` and `cd ~/.ssh && cat config` were allowed, so a session could rewrite its own hook
-  configuration or guard policy, or read a key folder. Affected: every client in v0.8.0, the first
-  release with the guard. Fixed: guard-integrity and secret-exposure read a path from every folder the
+  configuration or guard policy, or read a key folder. Affected: every client in v0.8.0 and v0.9.0,
+  the two releases with the guard. Fixed: guard-integrity and secret-exposure read a path from every folder the
   command text enters, with the variables the text sets written out; after a `cd` to a folder the guard
   cannot name, a path that ends like a protected file is denied (`scripts/test-guard.py`,
   `MovedFolderTests`). The guard stays a filter for mistakes, not a sandbox: a path that only exists
