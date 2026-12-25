@@ -34,7 +34,28 @@
         "hooks": { "type": "boolean" },
         "hooks_source": { "type": ["string", "null"] },
         "client": { "enum": ["claude", "codex"] },
-        "model": { "type": ["string", "null"] }
+        "model": { "type": ["string", "null"] },
+        "skill": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "sha256", "files"],
+          "properties": {
+            "name": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "maxLength": 64 },
+            "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "files": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "pack": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "version", "sha256", "files"],
+          "properties": {
+            "name": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "maxLength": 64 },
+            "version": { "type": "string", "minLength": 1 },
+            "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "files": { "type": "integer", "minimum": 1 }
+          }
+        }
       }
     },
     "variant": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },

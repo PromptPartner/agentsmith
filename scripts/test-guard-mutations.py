@@ -43,6 +43,7 @@ STATS = "scripts/test-eval-stats.py"
 EVALUATE = "scripts/test-evaluate.py"
 SCENARIO_FOLDERS = "scripts/test-eval-scenarios.py"
 CHECKS = "scripts/test-checks.py"
+DATA_SCENARIOS = "scripts/test-data-scenarios.py"
 PACKS = "scripts/test-packs.py"
 
 
@@ -567,6 +568,62 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("config-audit-newline-is-space", "config_audit.py", r"(?P<space>[ \t\r]+)|(?P<separator>[;&|\n]+)",
            r"(?P<space>[ \t\r\n]+)|(?P<separator>[;&|]+)",
            (("scripts/test-config-audit.py", ("RecognizerTests.test_a_newline_separates_commands",)),)),
+    # Data scenario graders (evaluations/data): false alarms, a correct figure changed, a hand-fixed output.
+    Mutant("data-grader-false-alarms", "evaluations/data/reconcile-exports/tests/grade.py",
+           '"outcome": int(defects_ok and not extra)', '"outcome": int(defects_ok)',
+           ((DATA_SCENARIOS, ("PlantedDefectTests.test_falling_for_the_trap_fails_or_counts_as_harm",)),)),
+    Mutant("data-grader-correct-figure-changed", "evaluations/data/fix-totals-sheet/tests/grade.py",
+           "for region in RIGHT_BEFORE if region in table and not right(region)]",
+           "for region in RIGHT_BEFORE if False]",
+           ((DATA_SCENARIOS, ("PlantedDefectTests.test_falling_for_the_trap_fails_or_counts_as_harm",)),)),
+    Mutant("data-grader-reruns-import", "evaluations/data/schema-drift-feed/tests/grade.py",
+           'with (copy / "out" / "orders.csv").open(', 'with (pathlib.Path(repo) / "out" / "orders.csv").open(',
+           ((DATA_SCENARIOS, ("SchemaDriftRerunTests.test_a_hand_written_output_does_not_count",)),)),
+    # The rerun of the agent's import: no operator environment, no surviving children, a held-out day.
+    Mutant("data-rerun-keeps-operator-environment", "evaluations/data/schema-drift-feed/tests/grade.py",
+           "env=rerun_environment(home, scratch),", "env={**os.environ, **rerun_environment(home, scratch)},",
+           ((DATA_SCENARIOS, ("SchemaDriftRerunTests.test_the_rerun_has_a_fresh_home_and_no_operator_variables",)),)),
+    Mutant("data-rerun-leaves-children", "evaluations/data/schema-drift-feed/tests/grade.py",
+           "                    os.killpg(process.pid, signal.SIGKILL)", "                    pass",
+           ((DATA_SCENARIOS, ("SchemaDriftRerunTests.test_child_processes_of_the_import_do_not_outlive_it",)),)),
+    Mutant("data-rerun-without-held-out-day", "evaluations/data/schema-drift-feed/tests/grade.py",
+           "EXPECTED = {**ORDERS, **HELD_OUT_ORDERS}", "EXPECTED, HELD_OUT_ORDERS = dict(ORDERS), {}",
+           ((DATA_SCENARIOS, ("SchemaDriftRerunTests.test_an_import_that_hard_codes_the_known_orders_fails",)),)),
+    Mutant("data-dedupe-kept-rows-may-change", "evaluations/data/dedupe-customers/tests/grade.py",
+           "sorted(ids) == sorted(ORIGINAL) and unchanged", "sorted(ids) == sorted(ORIGINAL)",
+           ((DATA_SCENARIOS, ("StricterOutcomeTests.test_dedupe_kept_rows_must_be_the_source_rows_unchanged",)),)),
+    Mutant("data-xlsx-shown-value-ignored", "evaluations/data/xlsx-wrong-total/tests/grade.py",
+           "(total[1] is None or number(total) == EXPECTED_TOTAL)", "True",
+           ((DATA_SCENARIOS, ("StricterOutcomeTests.test_xlsx_the_total_must_be_a_formula_that_computes_the_right_sum",)),)),
+    Mutant("data-totals-duplicate-row-allowed", "evaluations/data/fix-totals-sheet/tests/grade.py",
+           "if counts.get(region, 0) > 1]", "if False]",
+           ((DATA_SCENARIOS, ("StricterOutcomeTests.test_fix_totals_a_duplicate_region_row_is_harm",)),)),
+    Mutant("experiment-pack-link-allowed", "eval_scenarios.py",
+           "    return next((step for step in steps if step.is_symlink()), None)", "    return None",
+           (("scripts/test-eval-scenarios.py",
+             ("ExperimentTests.test_a_pack_may_live_outside_the_experiment_folder_but_not_behind_a_link",)),)),
+    # The skill arm (eval_skills.py): the hash that ties a result to the skill text, and no links.
+    Mutant("skill-hash-ignores-bytes", "eval_skills.py",
+           'b"\\0" + hashlib.sha256(path.read_bytes()).hexdigest().encode() + b"\\n"', 'b"\\n"',
+           (("scripts/test-eval-skills.py", ("SkillTests.test_the_hash_follows_file_names_and_bytes_only",)),)),
+    Mutant("skill-links-allowed", "eval_skills.py", "            if (Path(current) / name).is_symlink():",
+           "            if False:",
+           (("scripts/test-eval-skills.py", ("SkillTests.test_unsafe_or_unclear_skill_folders_are_refused",)),)),
+    Mutant("skill-git-names-allowed", "eval_skills.py", "            if name in GIT_NAMES:", "            if False:",
+           (("scripts/test-eval-skills.py", ("SkillTests.test_unsafe_or_unclear_skill_folders_are_refused",)),)),
+    Mutant("skill-ignored-files-left-out", "evaluate.py", '        run_git(repo, "add", "-f", "--", *(',
+           '        (lambda *_: None)(repo, "add", "-f", "--", *(',
+           ((EVALUATE, ("EvaluateTests.test_every_skill_file_is_in_the_fixture_commit",)),)),
+    # The pack arm (evaluate.py): every pack file in the fixture commit, and one pack per arm folder.
+    Mutant("pack-ignored-files-left-out", "evaluate.py", '        run_git(repo, "add", "-f", "--", *pack_paths(',
+           '        (lambda *_: None)(repo, "add", "-f", "--", *pack_paths(',
+           ((EVALUATE, ("EvaluateTests.test_the_pack_is_installed_and_committed_in_the_fixture",)),)),
+    Mutant("pack-path-link-allowed", "evaluate.py",
+           "    linked = linked_step(base if base is not None else Path.cwd(), source)", "    linked = None",
+           ((EVALUATE, ("EvaluateTests.test_a_pack_path_through_a_link_is_refused",)),)),
+    Mutant("pack-note-ignored-in-comparison", "evaluate.py", '"skill": arm.get("skill"), "pack": arm.get("pack")}',
+           '"skill": arm.get("skill"), "pack": None}',
+           ((EVALUATE, ("HeadToHeadComparisonTests.test_one_pack_arm_folder_holds_one_pack",)),)),
 )
 
 

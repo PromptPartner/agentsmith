@@ -26,3 +26,11 @@ tests/fixtures/work-graph/** text eol=lf
 # The public proof is byte-compared with a clean regeneration on every native CI runner. Pin its
 # checkout bytes as well as its source fixtures so Windows cannot rewrite the expected side to CRLF.
 docs/demos/first-verified-loop/** text eol=lf
+
+# Data scenario graders pin the exact bytes of their source files; a Windows checkout must not
+# turn them into CRLF. Workbooks stay binary.
+evaluations/data/** text eol=lf
+evaluations/data/**/*.xlsx binary
+# The skill arm of an evaluation records a SHA-256 of a skill's bytes. A Windows checkout that
+# rewrote LF to CRLF would give a bundled skill another hash on that machine.
+skills/** text eol=lf

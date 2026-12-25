@@ -774,6 +774,16 @@ class RuntimeCopyTests(InstallerFixture):
         self.assertEqual((from_runtime / "AGENTS.md").read_text(encoding="utf-8"),
                          (from_checkout / "AGENTS.md").read_text(encoding="utf-8"))
 
+    def test_the_runtime_copy_finds_a_bundled_skill_for_an_evaluation_arm(self) -> None:
+        project = self.root / "project"
+        project.mkdir()
+        self.assert_ok(self.run_core("install", "--agent", "claude", "--profile", "software-dev",
+                                     "--target", str(project)))
+        result = subprocess.run(
+            [sys.executable, "-c", "import eval_skills; print(eval_skills.load_skill('verify').name)"],
+            cwd=project / ".agentsmith", env=self.env, text=True, encoding="utf-8", capture_output=True, check=False)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, "verify"), result.stderr)
+
     def test_the_runtime_copy_runs_a_full_install_with_bundled_skills(self) -> None:
         project = self.root / "project"
         project.mkdir()

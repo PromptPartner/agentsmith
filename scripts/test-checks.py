@@ -324,16 +324,20 @@ class TracedRecordTests(Fixture):
 
 
 class CliTests(Fixture):
-    def test_check_is_internal_and_lists_its_kinds(self) -> None:
+    def test_check_is_public_experimental_and_lists_only_the_data_kinds(self) -> None:
         root_help = self.cli("--help")
         self.assertEqual(root_help.returncode, 0)
-        self.assertNotRegex(root_help.stdout, r"[{,]check[,}]")
+        self.assertRegex(root_help.stdout, r"[{,]check[,}]")
+        self.assertRegex(root_help.stdout, r"\n    check +experimental")
         check_help = self.cli("check", "--help")
         self.assertEqual(check_help.returncode, 0, check_help.stderr)
         for kind in KINDS:
             self.assertIn(kind, check_help.stdout)
+        # check xlsx is not public yet: it runs and has its own help, but check --help does not list it.
+        self.assertNotIn("xlsx", check_help.stdout)
+        self.assertEqual(self.cli("check", "xlsx", "--help").returncode, 0)
         core = load_core()
-        self.assertNotIn("check", core.PUBLIC_COMMANDS)
+        self.assertIn("check", core.PUBLIC_COMMANDS)
         parsed = core.parser().parse_args(["check", "schema", "x.csv"])
         self.assertTrue(callable(parsed.check_handler))
 

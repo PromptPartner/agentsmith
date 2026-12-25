@@ -328,13 +328,17 @@ def validate_runtime(results: Results, contract: dict[str, Any], agents: list[di
     listed = set(usage_list.group(1).split(",")) if usage_list else set()
     rows = set(re.findall(r"^    ([a-z][a-z-]*)", help_run.stdout, re.MULTILINE))
     internal = {"hook", "secret-scan", "graph", "wizard", "evaluate", "compatibility", "agents",
-                "validate-integration", "audit-config", "ci", "factory", "risk", "lens", "audit"}
+                "validate-integration", "audit-config", "ci", "factory", "risk", "lens"}
     results.check(
         bool(listed) and not (listed | rows) & internal,
         "root help lists only public commands",
         ", ".join(sorted((listed | rows) & internal)),
     )
     results.check({"install", "doctor", "status", "verify", "handoff"} <= listed, "root help keeps the public commands")
+    experimental = {"audit", "check", "pack"}
+    marked = set(re.findall(r"^    ([a-z][a-z-]*) +experimental:", help_run.stdout, re.MULTILINE))
+    results.check(experimental <= listed and experimental <= marked,
+                  "root help lists audit, check and pack, marked experimental", ", ".join(sorted(experimental - marked)))
     for name in sorted(internal):
         internal_help = run_core(name, "--help")
         results.check(internal_help.returncode == 0, f"internal command {name} still runs", internal_help.stdout[-300:])

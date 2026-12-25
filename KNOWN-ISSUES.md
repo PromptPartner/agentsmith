@@ -17,12 +17,25 @@ been authorized, so the entries are kept here.
   Fix direction: delete a runtime file that the record lists with an unchanged hash and the new
   release does not ship, and plan that deletion in `update plan`.
 
-- [ ] 2026-12-23 — Found while merging the guard fixes (PR #117): each push to a branch with an open
+- [ ] 2026-12-23 — Found in review of the data scenarios: on Linux and Windows, the
+  `schema-drift-feed` grader reruns the agent's `import_orders.py` with no write sandbox, so the
+  import can write anywhere the operator can. A grandchild process that starts its own session
+  also escapes the process-group kill and keeps running after the grader ends. On macOS the rerun
+  runs under `sandbox-exec` with writes allowed only in its temporary folder and no reads in the
+  operator's home, but a child that calls `setsid()` also lingers there after the group kill; it
+  stays inside the sandbox while it runs. Fix direction: wrap the rerun in a Linux namespace or
+  bubblewrap sandbox, and on Windows run it in a job object that is closed when the rerun ends; on
+  macOS, find and end the processes the import started, by process tree, after the rerun.
+
+- [x] 2026-12-23 — Found while merging the guard fixes (PR #117): each push to a branch with an open
   pull request starts the `verify` workflow twice, once for `push` and once for `pull_request`, and
   both runs need a macOS runner. When GitHub's macOS arm64 runners were short, the second run's
   macOS job was cancelled four times ("not acquired by Runner ... capacity constraints") while the
   first run passed on the same commit, and the failed duplicate blocked the merge for days. Fix
   direction: run `verify` on `push` only for `master` and tags, so a pull request starts one run.
+  Fixed: `verify` runs on `push` only for `master`; a pull request gets its one run from
+  `pull_request`. A branch without a pull request no longer gets a CI run. Tags never ran `verify`
+  (`standalone builds` checks them).
 
 - [x] 2026-12-17 — Found in a review of packs and reproduced by real install and remove runs:
   four ways a pack took or deleted what was the person's. Removing a pack installed for Codex
@@ -53,6 +66,12 @@ been authorized, so the entries are kept here.
   `python3 -c` code inline, passes `agentsmith audit`. `install --pack` now refuses all of these
   in pack connectors itself (`packs.check_launch`). Fix direction: share that check with
   `artifact_audit.check_command` and the config audit.
+- [ ] 2026-12-23 — Found in a review of the evaluation skill arm: Claude trials keep the
+  operator's real HOME, so an arm without a skill is free of other skills only if
+  `--setting-sources project` keeps Claude Code from loading `~/.claude/skills`. The trial's
+  sandbox settings deny reads under the home folder, but whether skills from there are listed to
+  the model has not been checked in a live run. Codex trials already run with an isolated HOME.
+  Fix direction: give Claude trials of a skill experiment an isolated HOME as well.
 - [x] 2026-12-16 — Found in a check of the guard before its first release: `outside-write` read only
   redirections, so `rm -rf ~`, `rm -rf /`, `cp a ~/f`, `mv a /opt/f` and `find ~ -delete` were
   allowed, while `hooks/README.md` said the rule covered shell writes outside the project. Fixed: the
@@ -295,7 +314,10 @@ been authorized, so the entries are kept here.
   and the runtime copy ships without `profiles/`, as in the 2026-12-03 entry below. Dry runs and
   `--compare` work from the runtime copy. Workaround: run live evaluations from a release checkout.
   Fix direction: the same as that entry, or let the trial install take the profile from the
-  checkout that the runtime was installed from. Fixed: the runtime copy now holds the core rules,
+  checkout that the runtime was installed from. 2026-12-23, found in a review of the evaluation
+  skill arm: the runtime copy also has no `skills/`, so `evaluate --skill NAME` and
+  `install --with-skills` from an installed runtime cannot find bundled skills; `--skill` says
+  so and asks for a skill folder path. Fixed: the runtime copy now holds the core rules,
   the built-in profiles and the bundled skills in `.agentsmith/bundled/` (about 200 KB). They do not
   go in `.agentsmith/profiles/`, because that folder holds the project's own profiles. The runtime
   also holds the verify presets, the templates and the status line helper. Every file is listed in

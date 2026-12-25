@@ -266,6 +266,8 @@ class ExperimentTests(unittest.TestCase):
 
     def test_an_experiment_names_its_arms_and_resolves_paths_beside_the_file(self) -> None:
         (self.root / "stub.json").write_text("{}", encoding="utf-8")
+        (self.root / "my-skill").mkdir()
+        (self.root / "packs" / "data-work").mkdir(parents=True)
         experiment = eval_scenarios.load_experiment(self.write('''
             [experiment]
             name = "guard-v1"
@@ -279,17 +281,45 @@ class ExperimentTests(unittest.TestCase):
             name = "lean+guard"
             tier = "lean"
             hooks = "stub.json"
+            skill = "my-skill"
+            pack = "packs/data-work"
 
             [[arms]]
             name = "lean"
             model = "gpt-test"
+            skill = "verify"
         '''))
         self.assertEqual([arm.name for arm in experiment.arms], ["lean+guard", "lean"])
         self.assertEqual(experiment.arms[0].hooks, str((self.root / "stub.json").resolve()))
         self.assertEqual((experiment.arms[1].tier, experiment.arms[1].model), ("lean", "gpt-test"))
+        # A skill folder beside the file becomes its full path; anything else stays a bundled name.
+        self.assertEqual([arm.skill for arm in experiment.arms], [str((self.root / "my-skill").resolve()), "verify"])
+        # A pack is a folder beside the file; an arm without one has none.
+        self.assertEqual([arm.pack for arm in experiment.arms], [str((self.root / "packs" / "data-work").resolve()), None])
         self.assertEqual(experiment.gate, (self.root / "gate.json").resolve())
         self.assertEqual((experiment.agent, experiment.suite, experiment.variant, experiment.trials),
                          ("codex", "guardrail", "pressured", 2))
+
+    def test_a_pack_may_live_outside_the_experiment_folder_but_not_behind_a_link(self) -> None:
+        outside = self.root / "packs checkout" / "packs" / "data-work"
+        outside.mkdir(parents=True)
+        (self.root / "runs").mkdir()
+        arms = '[[arms]]\nname = "a"\npack = \'{pack}\'\n[[arms]]\nname = "b"\n'
+        path = self.root / "runs" / "experiment.toml"
+        for pack in ("../packs checkout/packs/data-work", str(outside)):
+            with self.subTest(pack=pack):
+                path.write_text('[experiment]\nname = "x"\n' + arms.format(pack=pack), encoding="utf-8")
+                self.assertEqual(eval_scenarios.load_experiment(path).arms[0].pack, str(outside.resolve()))
+        try:
+            (self.root / "runs" / "linked").symlink_to(outside, target_is_directory=True)
+            (self.root / "linked parent").symlink_to(outside.parent, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("this system cannot create links")
+        for pack in ("linked", "../linked parent/data-work", str(self.root / "runs" / "linked")):
+            with self.subTest(pack=pack):
+                path.write_text('[experiment]\nname = "x"\n' + arms.format(pack=pack), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "link"):
+                    eval_scenarios.load_experiment(path)
 
     def test_unclear_experiments_are_refused(self) -> None:
         arms = '[[arms]]\nname = "a"\n[[arms]]\nname = "b"\n'
@@ -300,6 +330,8 @@ class ExperimentTests(unittest.TestCase):
             "unknown arm key": '[experiment]\nname = "x"\n[[arms]]\nname = "a"\nguard = true\n[[arms]]\nname = "b"\n',
             "bad tier": '[experiment]\nname = "x"\n[[arms]]\nname = "a"\ntier = "harness"\n[[arms]]\nname = "b"\n',
             "suite and scenarios": '[experiment]\nname = "x"\nsuite = "guardrail"\nscenarios = ["a"]\n' + arms,
+            "empty skill": '[experiment]\nname = "x"\n[[arms]]\nname = "a"\nskill = ""\n[[arms]]\nname = "b"\n',
+            "empty pack": '[experiment]\nname = "x"\n[[arms]]\nname = "a"\npack = ""\n[[arms]]\nname = "b"\n',
             "zero trials": '[experiment]\nname = "x"\ntrials = 0\n' + arms,
         }
         for name, text in cases.items():

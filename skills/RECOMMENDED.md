@@ -7,7 +7,8 @@ marketplace. Keep the set tight (R10) — add per need. Skill names below omit i
 use `/<name>` in Claude Code and `$<name>` in Codex.
 
 The `<!-- MAP ... -->` line under each profile is a machine-checkable index. Edit the prose and the
-MAP line together so recommendations do not drift.
+MAP line together so recommendations do not drift. Its `bundles:` field names the Claude plugin
+bundles of `--with-plugins`. These are not AgentSmith packs (`install --pack`).
 
 ## Bundled with the harness (install with `--with-skills`)
 Ten small, work-type-neutral skills. Procedural skills prefer a project-local `scripts/<x>.sh`
@@ -58,7 +59,7 @@ updates arrive free, and the harness owns none of it (R10). It installs as one p
 29 skills — no per-skill install, which costs nothing since skills load on demand by description.
 
 ## software-dev
-<!-- MAP software-dev | packs: dev-workflow,stack-lsp,security | skills: grill-with-docs,test-driven-development,using-git-worktrees,code-review,ui-ux-pro-max,owasp-audit,dependency-audit -->
+<!-- MAP software-dev | bundles: dev-workflow,stack-lsp,security | skills: grill-with-docs,test-driven-development,using-git-worktrees,code-review,ui-ux-pro-max,owasp-audit,dependency-audit -->
 - **grill-with-docs** — before planning a fuzzy change that can be settled in one session; use
   **wayfinder** when the decision work spans sessions.
 - **test-driven-development**, **using-git-worktrees** — `superpowers`.
@@ -88,12 +89,12 @@ updates arrive free, and the harness owns none of it (R10). It installs as one p
     before reporting, which is the difference between a review and a list of guesses.
 
 ## deep-research
-<!-- MAP deep-research | packs: - | skills: deep-research -->
+<!-- MAP deep-research | bundles: - | skills: deep-research -->
 - **deep-research** (built in) — the primary tool: fan-out search, fetch, adversarial verify, cited synthesis.
 - a docs-fetch tool (Context7) for pinning technical claims to current docs.
 
 ## creative-design
-<!-- MAP creative-design | packs: - | skills: excalidraw-diagram,ui-ux-pro-max -->
+<!-- MAP creative-design | bundles: - | skills: excalidraw-diagram,ui-ux-pro-max -->
 - **excalidraw-diagram** — third-party and not bundled with AgentSmith. Install it separately when
   clean diagrams are part of the work. (Pairs with the excalidraw MCP — see `../config/mcp.example.json`.)
 - **ui-ux-pro-max** — third-party (MIT), for real interface work: design systems, colour/type
@@ -105,12 +106,12 @@ updates arrive free, and the harness owns none of it (R10). It installs as one p
 - a slide/deck skill if your build ships one (e.g. a "document → deck" skill).
 
 ## document-creation
-<!-- MAP document-creation | packs: - | skills: deep-research -->
+<!-- MAP document-creation | bundles: - | skills: deep-research -->
 - **deep-research** (built in) for source-grounded reports.
 - a docs-fetch tool (Context7) for grounding — see `../config/mcp.example.json`.
 
 ## devops-setup
-<!-- MAP devops-setup | packs: security | skills: container-audit,cloud-audit,iam-audit -->
+<!-- MAP devops-setup | bundles: security | skills: container-audit,cloud-audit,iam-audit -->
 - Leans on **MCP servers** (cloud/CI/registry) and the **sentry-cli** skill for post-deploy
   monitoring more than on bundled skills. Add a skill when you find yourself repeating a runbook.
 - **rtk** — token-compressing CLI proxy (Apache-2.0), **auto-installed for this profile** (pass
@@ -122,7 +123,7 @@ updates arrive free, and the harness owns none of it (R10). It installs as one p
   more than a checklist. The permissive default is the usual finding, not a bug in your code.
 
 ## security-audit
-<!-- MAP security-audit | packs: security | skills: owasp-audit,threat-modeling,finding-triage,security-comms -->
+<!-- MAP security-audit | bundles: security | skills: owasp-audit,threat-modeling,finding-triage,security-comms -->
 The `security` plugin bundle **is** this profile's toolset — install it (`--with-plugins security`) rather
 than working from memory. Match the skill to the engagement:
 - **Design/pre-code:** `threat-modeling` (STRIDE, abuse cases).
@@ -143,7 +144,7 @@ than working from memory. Match the skill to the engagement:
   to *refute* each one. Same job the `codex` two-AI gate does for a diff.
 
 ## autonomous-loops
-<!-- MAP autonomous-loops | packs: - | skills: using-git-worktrees,verify,wayfinder,autonomous-run -->
+<!-- MAP autonomous-loops | bundles: - | skills: using-git-worktrees,verify,wayfinder,autonomous-run -->
 - **using-git-worktrees** — one isolated worktree per fix attempt; discard it on reject.
 - **verify** — what the *checker* actually runs. The check must be one the maker can't fake.
 - **wayfinder** — require an accepted terminal spec before an autonomous run consumes its separate
@@ -154,9 +155,9 @@ than working from memory. Match the skill to the engagement:
   framework — the rules are the product (R10).
 
 ## marketing-outreach / general-admin / data-crunching
-<!-- MAP marketing-outreach | packs: - | skills: - -->
-<!-- MAP general-admin | packs: - | skills: - -->
-<!-- MAP data-crunching | packs: - | skills: - -->
+<!-- MAP marketing-outreach | bundles: - | skills: - -->
+<!-- MAP general-admin | bundles: - | skills: - -->
+<!-- MAP data-crunching | bundles: - | skills: - -->
 - These lean on **MCP servers** (ESP/CRM, email/calendar, storage, DB) more than on skills —
   see `../config/mcp.example.json`. Add a skill when you find yourself repeating a workflow.
 

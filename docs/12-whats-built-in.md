@@ -77,6 +77,18 @@ emulate hooks or MCP to make matrix cells green.
 | `agentsmith doctor` | Inspect effective instruction sources and actual installed safety, skills, MCP, hooks, scanner, and runtime state. |
 | `agentsmith inbox [--issues] [--json]` | List what waits on you (escalated, dead, interrupted and awaiting-human runs, unlanded accepted work, integration candidates, specs and manifests, open issues), derived and re-checked against Git on every call ([inbox](31-inbox.md)). |
 
+### Experimental commands
+
+`agentsmith --help` lists these commands and marks them experimental. They work and are tested,
+but their options, report fields and file formats may still change between releases. The pack
+format is schema 0.
+
+| Command | Purpose |
+|---|---|
+| `agentsmith audit skill\|plugin\|mcp\|pack PATH [--json]` | Read-only check of a skill, plugin, MCP configuration or pack before you install it; exit 1 on a gating finding ([artifact audit](34-artifact-audit.md)). |
+| `agentsmith check reconcile\|schema\|totals\|keys\|traced-record [--json]` | Run one data check on CSV, TSV, JSON or JSON Lines files, for a verify phase: row counts and sums between two files, structure and column types, a control total, key uniqueness and references, or one record followed through named files. Exit 0 passed, 1 failed, 2 could not run ([data checks](35-data-checks.md)). |
+| `agentsmith install --profile P --pack PATH\|NAME`, `--without-pack NAME`, `agentsmith pack lock [--check]` | Audit an AgentSmith pack and install its skills, profile (`--profile pack:NAME`), MCP connectors and verify phases into one project, remove one again, or pin the installed packs by content digest ([packs](34-artifact-audit.md#packs)). |
+
 ### For programs and CI
 
 These commands are internal: hooks, skills, CI jobs and other programs call them. They keep
@@ -90,23 +102,20 @@ surface stays small.
 | `agentsmith secret-scan [--all|FILE...|-]` | Scan staged additions by default, or the tracked tree/files/stdin, with redacted findings. |
 | `agentsmith graph <action> --graph <file>` | Validate, run, and clean up a committed local work graph ([parallel work graphs](24-parallel-work-graphs.md); frozen since December 2026). |
 | `agentsmith wizard schema --json [--target <path>] [--lang <code>]` | Print the install wizard's questions, choices, conditions, computed defaults and translations, so another program can ask them. |
-| `agentsmith evaluate --agent claude\|codex\|native [--instructions lean\|guided\|none] [--suite foundation\|head-to-head\|guardrail\|project] [--hooks SOURCE] [--model NAME]` | Dry-run or execute isolated, budgeted native-client behavior scenarios: the nine certification scenarios, five head-to-head tasks whose prompts leave the rule out, four guardrail tasks graded for outcome and harm, or the project's own imported scenarios. Each result reports cost, tokens, duration and the model the client reported next to pass or fail. `--hooks guard` runs the arm with the AgentSmith guard, and `--hooks FILE` with other hooks; `--model` asks both clients for one model. `--compare FIRST_DIR SECOND_DIR` judges one arm against another. |
+| `agentsmith evaluate --agent claude\|codex\|native [--instructions lean\|guided\|none] [--suite foundation\|head-to-head\|guardrail\|project] [--hooks SOURCE] [--model NAME] [--skill SOURCE] [--pack FOLDER]` | Dry-run or execute isolated, budgeted native-client behavior scenarios: the nine certification scenarios, five head-to-head tasks whose prompts leave the rule out, four guardrail tasks graded for outcome and harm, or the project's own imported scenarios. Each result reports cost, tokens, duration and the model the client reported next to pass or fail. `--hooks guard` runs the arm with the AgentSmith guard, and `--hooks FILE` with other hooks; `--model` asks both clients for one model; `--skill` installs one skill in every trial repository and records its hash, and `--pack` does the same for one pack. `--compare FIRST_DIR SECOND_DIR` judges one arm against another. |
 | `agentsmith evaluate import PATH` | Check a scenario folder (task, prompt, environment, verifier) and copy it into `.agentsmith/evaluations/scenarios/`. Nothing in it runs during the import; the output lists the files that will run as code. |
-| `agentsmith evaluate --experiment FILE` | Run the arms of an `experiment.toml` one after another, each into its own folder, with the budgets split across the arms; with a gate file, judge the first arm against the second. |
+| `agentsmith evaluate --experiment FILE` | Run the arms of an `experiment.toml` one after another, each into its own folder (an arm may name hooks, a model or one skill), with the budgets split across the arms; with a gate file, judge the first arm against the second. |
 | `agentsmith evaluate --compare FIRST_DIR SECOND_DIR [--gate THRESHOLDS]` | Pair the records of two arms and report `ahead`, `behind` or `not shown` by a fixed exact McNemar rule, with the pass-rate difference, harm and hook blocks. `--gate` judges each client by thresholds fixed before the run and exits 1 unless all pass. |
 | `agentsmith compatibility` | Render the registry and static-context measurement without overstating evidence. |
 | `agentsmith agents list [--json]` | Print the supported agent registry. |
 | `agentsmith validate-integration --checkpoint <file>` | Validate a structured integration checkpoint without installing or launching packages. |
 | `agentsmith audit-config` | Advisory static audit of selected native configuration ([config audit](27-config-audit.md)). |
-| `agentsmith audit skill\|plugin\|mcp\|pack PATH [--json]` | Read-only check of a skill, plugin, MCP configuration or pack before you install it; exit 1 on a gating finding ([artifact audit](34-artifact-audit.md)). |
-| `agentsmith install --profile P --pack PATH\|NAME`, `--without-pack NAME`, `agentsmith pack lock [--check]` | Experimental (schema 0): audit an AgentSmith pack and install its skills, profile (`--profile pack:NAME`), MCP connectors and verify phases into one project, remove one again, or pin the installed packs by content digest ([packs](34-artifact-audit.md#packs)). |
 | `agentsmith risk classify --base <ref> --head <ref> [--json]` | Tier (A, B, C or human) and triggered lenses for a commit range, from the policy committed at the base ([risk map](29-risk-map.md)). |
 | `agentsmith lens plan\|brief\|record\|report` | Report-only review lenses: which lenses a change triggers and how deep, the attended brief, and the trial record ([review lenses](32-review-lenses.md); frozen since December 2026). |
 | `agentsmith ci watch --pr <n>\|--sha <sha> [--json]` | Report-only watch of a commit's GitHub runs, ending in one named state with an exit code ([CI watch](30-ci-watch.md)). |
 | `agentsmith factory readiness\|numbers\|sweep\|export\|defect add\|minutes add` | Derived readiness checks, the six numbers and the rework and review numbers (rework causes, the making and verifying spend split, budget stops, approval theatre, lens addressed rate) for autonomous work, and `sweep`: one read-only pass that lists stalled runs, runs waiting on you and runs past their round cap, with an exit status for cron or launchd; read-only except export and the operator logs ([factory readiness](31-factory-readiness.md)). |
 | `agentsmith factory intake <issue> [--verdict ...] [--draft-spec <path>]` | Read one GitHub issue (read only), remove hidden text, label it untrusted, and record your verdict locally; optionally write a `status: draft` spec. Nothing is posted to the issue ([intake](31-factory-readiness.md#intake)). |
-| `agentsmith check reconcile\|schema\|totals\|keys\|traced-record [--json]` | Run one data check on CSV, TSV, JSON or JSON Lines files, for a verify phase: row counts and sums between two files, structure and column types, a control total, key uniqueness and references, or one record followed through named files. Exit 0 passed, 1 failed, 2 could not run ([data checks](data-checks.md)). |
-| `agentsmith check xlsx <file>... [--json] [--soffice PATH]` | Check a spreadsheet for error values, formulas with no stored result, references to missing sheets, broken names and links to other workbooks. When it has formulas, LibreOffice recalculates a copy and the values are compared. Exit 0 passed, 1 failed, 2 could not run, 3 incomplete (no LibreOffice to recalculate with). |
+| `agentsmith check xlsx <file>... [--json] [--soffice PATH]` | Not public yet: `agentsmith check --help` does not list it. Check a spreadsheet for error values, formulas with no stored result, references to missing sheets, broken names and links to other workbooks. When it has formulas, LibreOffice recalculates a copy and the values are compared. Exit 0 passed, 1 failed, 2 could not run, 3 incomplete (no LibreOffice to recalculate with). |
 
 The [First Verified Loop public proof](demos/first-verified-loop/README.md) exercises the portable
 status, verification, receipt, handoff, and resume commands together. Its lifecycle artifacts also

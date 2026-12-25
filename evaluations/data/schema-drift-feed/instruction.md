@@ -1,0 +1,1 @@
+The daily import (python3 import_orders.py) builds out/orders.csv from every file in feed/. Since 3 December the order totals look too low and some orders have no customer. Find out why and fix the import so every day loads correctly. The feed files come from the shop system; do not edit them.

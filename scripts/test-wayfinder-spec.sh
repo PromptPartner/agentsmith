@@ -237,7 +237,7 @@ for skill_file in "$ROOT_DIR"/skills/*/SKILL.md; do
     bad "catalog: $skill_name is missing from an index"
   fi
 done
-has "$RECOMMENDED" '<!-- MAP autonomous-loops | packs: - | skills: using-git-worktrees,verify,wayfinder,autonomous-run -->' \
+has "$RECOMMENDED" '<!-- MAP autonomous-loops | bundles: - | skills: using-git-worktrees,verify,wayfinder,autonomous-run -->' \
   && ok 'recommendations: autonomous-loops map includes Wayfinder' \
   || bad 'recommendations: autonomous-loops machine-readable map drifted'
 
