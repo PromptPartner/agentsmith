@@ -654,6 +654,22 @@ class OwnershipTests(Fixture):
         self.run_core("install", "--agent", "hermes", "--without-guard")
         self.assertTrue(victim.is_file())
 
+    def test_a_comment_that_hermes_drops_is_named_by_line_not_by_text(self):
+        value = "hunter" + "2" * 8
+        (self.project / "AGENTS.md").write_text(f"# Mine\n\n<!-- secret: {value} -->\n", encoding="utf-8")
+        result = self.ok("install", "--agent", "hermes")
+        report = self.run_core("doctor", "--agent", "hermes")
+        for output in (result.stdout + result.stderr, report.stdout + report.stderr):
+            self.assertNotIn(value, output)
+            self.assertIn("line 3", output)
+
+    def test_a_lost_end_marker_stops_an_uninstall_and_doctor_names_it(self):
+        self.openclaw("--with-guard")
+        rules = self.workspace / "AGENTS.md"
+        rules.write_text(rules.read_text(encoding="utf-8").replace(agentsmith.END, "") + "Mine.\n", encoding="utf-8")
+        self.assertIn("assistant-rules-damaged", self.codes("openclaw"))
+        self.refused("install", "--agent", "openclaw", "--uninstall", says=str(rules))
+
 
 class PluginTests(Fixture):
     """The written plugins, with the real guard process behind them."""

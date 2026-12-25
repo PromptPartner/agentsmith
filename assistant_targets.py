@@ -125,8 +125,22 @@ def _sha(data: bytes | None) -> str | None:
 
 
 def _dropped_comment(text: str) -> str:
+    """Why Hermes drops this text. It names the line and never the comment, which may hold a secret."""
     found = HERMES_DROPS.search(text)
-    return f"it takes the comment {found.group(0)[:120]!r} for a hidden instruction. Remove that comment" if found else ""
+    if not found:
+        return ""
+    line = text.count("\n", 0, found.start()) + 1
+    return f"it takes the comment on line {line} for a hidden instruction. Remove that comment"
+
+
+def _without_rules(host: Host, path: Path, raw: bytes) -> bytes | None:
+    """The file without AgentSmith's block, or None when it has none. A block with a lost marker has no
+    certain end, so it is named and left alone."""
+    try:
+        return host.strip_rules(raw)
+    except RuntimeError as exc:
+        raise AssistantError(f"{path}: {exc}. Put the AGENTSMITH marker line back, or delete the rest of the block by "
+                             "hand, then run it again") from exc
 
 
 def _install_command(agent: str, *extra: str) -> str:
@@ -1163,7 +1177,7 @@ def uninstall(host: Host, agent: str, *, target: str | None, guard_only: bool, d
             continue
         exact, data = _original(host, item, current)
         if not exact and kind == "rules":
-            data = host.strip_rules(current)
+            data = _without_rules(host, path, current)
             exact = data is not None
             data = None if data == b"" and item["before"] is None else data
         if exact:
@@ -1253,8 +1267,11 @@ def inspect(host: Host, agent: str) -> dict[str, Any]:
     for target in report["targets"]:
         path = Path(target, "AGENTS.md")
         text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
-        if host.strip_rules(text.encode("utf-8")) is None:
-            finding("assistant-rules-missing", f"{path} has no AgentSmith rules.", f"Run: {again} --target {target}")
+        try:
+            if _without_rules(host, path, text.encode("utf-8")) is None:
+                finding("assistant-rules-missing", f"{path} has no AgentSmith rules.", f"Run: {again} --target {target}")
+        except AssistantError as exc:
+            finding("assistant-rules-damaged", f"{exc}.", "AgentSmith does not change the file until then.")
         if len(text) > RULES_LIMIT:
             finding("assistant-rules-too-long", f"{path} has {len(text):,} characters; {NAMES[agent]} may read only the "
                     f"first {RULES_LIMIT:,}.", "Shorten your own text in it.")

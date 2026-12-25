@@ -96,7 +96,7 @@ again after an AgentSmith update.
 Hermes 1.1.1 drops a whole `AGENTS.md` when a comment in it looks like a hidden instruction. The word
 "system" in an HTML comment is enough. AgentSmith leaves its source comments out of the block it writes
 for the assistants. A project install for coding agents keeps them, so Hermes drops that file. Doctor
-reports `assistant-rules-blocked` and names the comment to remove.
+reports `assistant-rules-blocked` and names the line of the comment to remove.
 
 ## What was tested
 
