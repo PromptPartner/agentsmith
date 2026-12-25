@@ -269,11 +269,30 @@ def load_json(raw: bytes) -> dict[str, Any]:
     return data
 
 
-def dump_json(data: dict[str, Any]) -> bytes:
+def _json_layouts() -> Iterator[Callable[[Any], str]]:
+    for indent in (2, 4, "\t", 3, 8, 1, None):
+        for separators in ((",", ": "),) if indent else ((",", ":"), (", ", ": ")):
+            for plain in (True, False):
+                for end in ("\n", ""):
+                    for newline in ("\n", "\r\n"):
+                        yield lambda data, i=indent, s=separators, p=plain, e=end, n=newline: (
+                            json.dumps(data, indent=i, separators=s, ensure_ascii=not p) + e).replace("\n", n)
+
+
+def dump_json(data: dict[str, Any], like: bytes) -> bytes:
+    """`data` in the layout of `like`, when one of the common layouts gives exactly those bytes."""
     try:
-        return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+        text, old = like.decode("utf-8"), json.loads(like.decode("utf-8"))
+        layout = next((layout for layout in _json_layouts() if layout(old) == text), next(_json_layouts()))
+        return layout(data).encode("utf-8")
     except UnicodeEncodeError as exc:
         raise NotEditable("it holds text that is not valid Unicode") from exc
+
+
+def _read_only(host: Host, place: Place) -> str:
+    """Why OpenClaw's own settings forbid a change to its configuration, or an empty text."""
+    names = ("OPENCLAW_CONFIG_READONLY", "OPENCLAW_NIX_MODE") if place.agent == "openclaw" else ()
+    return next((f"{name} marks it as read-only" for name in names if host.env.get(name) == "1"), "")
 
 
 def _child(parent: dict[str, Any], key: str, empty: Any, name: str, created: list[str]) -> Any:
@@ -442,14 +461,13 @@ def config_with(host: Host, place: Place, raw: bytes | None, servers: dict[str, 
     owned.setdefault("mcp", {})
     if raw is None:
         raise NotEditable("it does not exist yet. Finish the tool's own set-up first")
+    if _read_only(host, place):
+        raise NotEditable(_read_only(host, place))
     if place.agent == "openclaw":
-        for name in ("OPENCLAW_CONFIG_READONLY", "OPENCLAW_NIX_MODE"):
-            if host.env.get(name) == "1":
-                raise NotEditable(f"{name} marks it as read-only")
         data = load_json(raw)
         before = json.dumps(data)
         openclaw_add(data, servers, plugin, owned)
-        return (raw if json.dumps(data) == before else dump_json(data)), owned
+        return (raw if json.dumps(data) == before else dump_json(data, raw)), owned
     text = _config_text(raw)
     rest = yaml_without_block(text, owned.get("block"))
     base = text if rest is None else rest
@@ -477,7 +495,7 @@ def config_without(place: Place, raw: bytes, owned: dict[str, Any], *, guard_onl
         data = load_json(raw)
         before = json.dumps(data)
         openclaw_remove(data, owned, guard_only=guard_only)
-        return (raw if json.dumps(data) == before else dump_json(data)), left
+        return (raw if json.dumps(data) == before else dump_json(data, raw)), left
     text = _config_text(raw)
     if not owned.get("block"):
         if yaml_enabled(text):
@@ -962,13 +980,13 @@ def update_record(entry: dict[str, Any], changes: Iterable[Change], backups: dic
         if change.kind == "plugin" and change.after is not None:  # wholly AgentSmith's, never a baseline
             files[path] = {"kind": "plugin", "target": None, "before": None, "after": _sha(change.after), "backup": None}
             continue
-        if change.after is None:
-            files.pop(path, None)
+        if change.after is None or (prior is not None and prior["before"] == _sha(change.after)):
+            files.pop(path, None)  # back to what it was: the next install takes a new baseline
         elif prior is not None and change.before is not None:
             # Our own output changed again: the first baseline stays. Over the person's edit no exact
             # restore is possible, so an empty hash marks the file for a careful edit instead.
             files[path] = {**prior, "after": _sha(change.after) if prior["after"] == _sha(change.before) else ""}
-        elif change.kind != "policy" or change.before is None:
+        else:
             files[path] = {"kind": change.kind, "target": change.target, "before": _sha(change.before),
                            "after": _sha(change.after), "backup": backups.get(path)}
     entry["folders"] = sorted({*entry["folders"], *folders})
@@ -1110,23 +1128,30 @@ def _original(host: Host, item: dict[str, Any], current: bytes) -> tuple[bool, b
 def _undo_config(host: Host, place: Place, entry: dict[str, Any], *, guard_only: bool) -> tuple[list[Change], dict[str, Any], str]:
     owned = entry["owned"]
     empty = {"mcp": {}}
+    unchanged = owned if guard_only else empty  # the servers stay recorded when only the guard leaves
     raw = _read(place.config)
     if raw is None or not (owned.get("plugin") or owned["mcp"] or entry["guard"]):
-        return [], empty, ""
+        return [], unchanged, ""
     folder = str(plugin_folder(host, place))
     if place.agent == "openclaw" and not owned.get("plugin") and not (owned["mcp"] and not guard_only):
         by_hand = json.dumps(folder)[1:-1].encode("utf-8") in raw or folder.encode("utf-8") in raw
         note = manual_remove(place, {"plugin": folder}, guard_only=True)
         return [], {**empty, "mcp": owned["mcp"]}, f"{place.config} still loads the plugin. {note}" if by_hand else ""
     item = entry["files"].get(str(place.config))
-    if item and not (guard_only and owned["mcp"]):
-        exact, data = _original(host, item, raw)
+    whole = item is not None and not (guard_only and owned["mcp"])
+    try:
+        if _read_only(host, place):
+            raise NotEditable(_read_only(host, place))
+        exact, data = _original(host, item, raw) if whole else (False, None)
         if exact:
             return [Change(place.config, raw, data, "config")], empty, ""
-    try:
         data, left = config_without(place, raw, owned, guard_only=guard_only)
+        if whole and place.agent == "openclaw":  # the same settings as before the install: its exact text
+            _, original = _original(host, {**item, "after": _sha(raw)}, raw)
+            if original is not None and json.dumps(load_json(original)) == json.dumps(load_json(data)):
+                data = original
     except NotEditable as exc:
-        return [], empty, f"{place.config} was not changed: {exc}. {manual_remove(place, owned, guard_only=guard_only)}"
+        return [], unchanged, f"{place.config} was not changed: {exc}. {manual_remove(place, owned, guard_only=guard_only)}"
     return ([Change(place.config, raw, data, "config")] if data != raw else []), left, ""
 
 

@@ -670,6 +670,65 @@ class OwnershipTests(Fixture):
         self.assertIn("assistant-rules-damaged", self.codes("openclaw"))
         self.refused("install", "--agent", "openclaw", "--uninstall", says=str(rules))
 
+    def test_removing_only_the_guard_keeps_the_ownership_of_servers(self):
+        self.openclaw("--with-mcp", "context7", "--with-guard")
+        text = self.config.read_text(encoding="utf-8")
+        self.config.write_text("// a comment\n" + text, encoding="utf-8")
+        self.assertEqual(self.run_core("install", "--agent", "openclaw", "--without-guard").returncode, 1)
+        self.config.write_text(text, encoding="utf-8")
+        self.ok("install", "--agent", "openclaw", "--uninstall")
+        self.assertEqual(json.loads(self.config.read_text(encoding="utf-8")), CONFIG)
+
+    def test_the_json_layout_survives_edits_and_repeated_installs(self):
+        layouts = {"compact": json.dumps(CONFIG, separators=(",", ":"), ensure_ascii=False), "four spaces": json.dumps(CONFIG, indent=4),
+                   "by hand": '{ "note" : "Zürich",\n\n "ratio": 1.0 }\n'}
+        for name, text in layouts.items():
+            for middle in ("nothing", "same data written again", "guard removed and added"):
+                with self.subTest(layout=name, middle=middle):
+                    self.config.write_text(text, encoding="utf-8", newline="")
+                    self.openclaw("--with-guard")
+                    if middle == "same data written again":
+                        self.write_config(json.loads(self.config.read_text(encoding="utf-8")))
+                    elif middle != "nothing":
+                        self.ok("install", "--agent", "openclaw", "--without-guard")
+                    self.openclaw("--with-guard", "--with-mcp", "context7")
+                    self.ok("install", "--agent", "openclaw", "--uninstall")
+                    self.assertEqual(self.config.read_text(encoding="utf-8"), text)
+
+    def test_an_edited_compact_file_stays_compact(self):
+        self.config.write_text(json.dumps(CONFIG, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+        self.openclaw("--with-guard")
+        data = {**json.loads(self.config.read_text(encoding="utf-8")), "later": True}
+        self.config.write_text(json.dumps(data, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+        self.ok("install", "--agent", "openclaw", "--uninstall")
+        self.assertEqual(self.config.read_text(encoding="utf-8"),
+                         json.dumps({**CONFIG, "later": True}, separators=(",", ":"), ensure_ascii=False))
+
+    def test_a_policy_that_was_there_before_comes_back(self):
+        policy = self.home / ".agentsmith" / "guard-policy-openclaw.json"
+        policy.parent.mkdir()
+        text = '{"schema_version": 1, "rules": {"outside-write": "off", "destructive-git": "ask"}}\n'
+        for option in ("--uninstall", "--without-guard"):
+            with self.subTest(option=option):
+                policy.write_text(text, encoding="utf-8")
+                self.openclaw("--with-guard")
+                self.assertIn("protected_paths", policy.read_text(encoding="utf-8"))
+                self.ok("install", "--agent", "openclaw", option)
+                self.assertEqual(policy.read_text(encoding="utf-8"), text)
+
+    def test_a_read_only_configuration_is_not_changed_by_an_uninstall(self):
+        self.openclaw("--with-guard")
+        before = self.config.read_bytes()
+        for name in ("OPENCLAW_CONFIG_READONLY", "OPENCLAW_NIX_MODE"):
+            with self.subTest(name=name), mock.patch.dict(self.env, {name: "1"}):
+                result = self.run_core("install", "--agent", "openclaw", "--uninstall", "--dry-run")
+                self.assertEqual(result.returncode, 1, result.stdout)
+        self.env["OPENCLAW_CONFIG_READONLY"] = "1"
+        result = self.run_core("install", "--agent", "openclaw", "--uninstall")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("OPENCLAW_CONFIG_READONLY", result.stdout)
+        self.assertEqual(self.config.read_bytes(), before)
+
 
 class PluginTests(Fixture):
     """The written plugins, with the real guard process behind them."""

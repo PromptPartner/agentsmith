@@ -80,8 +80,11 @@ agentsmith install --agent openclaw --without-guard
 agentsmith install --agent hermes --uninstall
 ```
 
-A file that nobody changed since the install gets its earlier bytes back. In a file that you changed,
-only AgentSmith's part is removed. Hermes rewrites `config.yaml` when it starts, so its uninstall often
+A file that nobody changed since the install gets its earlier bytes back, also a guard policy that you
+had before. In a file that you changed, only AgentSmith's part is removed, and `openclaw.json` keeps its
+layout when that is one of the common ones. When OpenClaw and Hermes use the same folder, the rules stay
+until the last of the two is removed. When `OPENCLAW_CONFIG_READONLY` or `OPENCLAW_NIX_MODE` is set,
+AgentSmith leaves `openclaw.json` alone and prints the step for you. Hermes rewrites `config.yaml` when it starts, so its uninstall often
 ends with one command for you: `hermes plugins disable agentsmith-guard`.
 
 AgentSmith keeps copies of the files it changed in `~/.agentsmith/assistant-backups/`, readable only by
