@@ -5242,6 +5242,7 @@ def pack_requirement_findings(target: Path) -> list[dict[str, str]]:
     records = installation.get("packs") if isinstance(installation, dict) else None
     if not records:
         return []
+    sys.dont_write_bytecode = True
     packs = packs_module()
     findings = []
     try:
@@ -9254,6 +9255,7 @@ NOT_PROVEN_EXIT = 3  # for the whole run: nothing failed, and at least one phase
 def pack_phase_details(conf: Path) -> dict[tuple[str, str], Any]:
     """packs.pack_phases of this verify.conf; empty, without loading packs, when it holds no pack block."""
     text = conf.read_text(encoding="utf-8")
+    sys.dont_write_bytecode = True  # a check leaves no compiled file in the project: it would make the tree dirty
     return packs_module().pack_phases(text) if "# BEGIN AGENTSMITH PACK " in text else {}
 
 

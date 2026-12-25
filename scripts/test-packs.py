@@ -826,6 +826,17 @@ class OnePackTests(PhaseTestCase):
         self.assertEqual(code, 0, output)
         self.assertNotIn("pack-phases-mine", output)
 
+    def test_the_installed_runtime_leaves_no_file_behind(self) -> None:
+        self.install_two()
+        runtime = self.target / ".agentsmith"
+        before = set(tree(runtime))
+        for command in (("verify", "--pack", "phases"), ("doctor", "--agent", "claude")):
+            result = subprocess.run([sys.executable, str(runtime / "agentsmith.py"), *command, "--target", str(self.target)],
+                                    text=True, capture_output=True, check=False,
+                                    env={k: v for k, v in self.env.items() if k != "PYTHONDONTWRITEBYTECODE"})
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(set(tree(runtime)) - before, set(), command)
+
     def test_an_unknown_pack_is_an_error_that_names_the_installed_ones(self) -> None:
         self.install_two()
         code, output = self.verify("--pack", "phase")
