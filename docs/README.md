@@ -45,6 +45,8 @@ Product templates, demos, and the [spec format](specs/README.md) remain public. 
 
 - [Artifact audit](34-artifact-audit.md) — experimental: check a skill, plugin, MCP configuration or pack before you install it; install and lock packs.
 
+- [Plugin export](36-plugin-export.md) — experimental: write a pack as an Agent Plugins folder, and what such a plugin cannot carry.
+
 - [Risk map](29-risk-map.md) — the tier of a change from a committed path policy and a fixed floor (always human; dependency files at least C).
 
 - [CI watch](30-ci-watch.md) — one end state for a commit's CI, read-only, from the runs for its exact SHA.

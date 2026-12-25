@@ -117,6 +117,7 @@ surface stays small.
 | `agentsmith ci watch --pr <n>\|--sha <sha> [--json]` | Report-only watch of a commit's GitHub runs, ending in one named state with an exit code ([CI watch](30-ci-watch.md)). |
 | `agentsmith factory readiness\|numbers\|sweep\|export\|defect add\|minutes add` | Derived readiness checks, the six numbers and the rework and review numbers (rework causes, the making and verifying spend split, budget stops, approval theatre, lens addressed rate) for autonomous work, and `sweep`: one read-only pass that lists stalled runs, runs waiting on you and runs past their round cap, with an exit status for cron or launchd; read-only except export and the operator logs ([factory readiness](31-factory-readiness.md)). |
 | `agentsmith factory intake <issue> [--verdict ...] [--draft-spec <path>]` | Read one GitHub issue (read only), remove hidden text, label it untrusted, and record your verdict locally; optionally write a `status: draft` spec. Nothing is posted to the issue ([intake](31-factory-readiness.md#intake)). |
+| `agentsmith export plugin PACK --output FOLDER` | Not public yet. Audit a pack and write its skills and connectors as an Agent Plugins folder; the output names what a plugin cannot carry ([plugin export](36-plugin-export.md)). |
 
 The [First Verified Loop public proof](demos/first-verified-loop/README.md) exercises the portable
 status, verification, receipt, handoff, and resume commands together. Its lifecycle artifacts also
