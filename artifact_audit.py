@@ -58,9 +58,18 @@ SHELL_FENCES = frozenset({"", "sh", "bash", "shell", "zsh", "ksh", "fish", "cons
 SECRET_NAME = re.compile(r"(?i)(?:password|passwd|secret|token|api[_-]?key|apikey|access[_-]?key|"
                          r"private[_-]?key|credentials?)$")
 SECRET_FLAG = re.compile(r"(?i)--?(?:[a-z0-9]+[-_])*(?:token|api[-_]?key|apikey|password|passwd|secret|"
-                         r"access[-_]?key|private[-_]?key|credentials?)(?:=(.*))?")
-SECRET_HEADER = re.compile(r"(?i)(?:proxy-)?authorization|.*(?:api[-_]?key|apikey|token|secret)")
-SECRET_QUERY = re.compile(r"(?i)[?&](?:token|access_token|api[_-]?key|apikey|key|secret|password)=([^&#]+)")
+                         r"access[-_]?key|private[-_]?key|credentials?|pat)(?:=(.*))?")
+SECRET_HEADER = re.compile(r"(?i)(?:proxy-)?authorization|(?:x-)?(?:key|auth)|.*(?:api[-_]?key|apikey|token|secret)")
+SECRET_QUERY = re.compile(r"(?i)[?&](?:(?:access_|auth_)?token|(?:api|access)[_-]?key|apikey|key|(?:client_)?secret|password)"
+                          r"=([^&#]+)")
+# "auth" names a method (none, oauth) as often as a credential, so only a value that looks random counts.
+AUTH_FLAG = re.compile(r"(?i)--?auth(?:=(.*))?")
+AUTH_QUERY = re.compile(r"(?i)[?&]auth=([^&#]+)")
+HEADER_FLAG = re.compile(r"-H|--headers?")
+# "Name: value", alone or attached to its flag. Without a header flag the colon needs a space after it,
+# so that a scope such as token:read is not read as a header.
+HEADER_ARGUMENT = re.compile(r"(?s)(--?[A-Za-z][A-Za-z-]*=|-H)?([A-Za-z][A-Za-z0-9_-]*):(\s*)(.+)")
+ASSIGNMENT_ARGUMENT = re.compile(r"(?s)(?:--?[A-Za-z][A-Za-z-]*=|-e)?([A-Za-z_][A-Za-z0-9_]*)=(.+)")
 ENV_REFERENCE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Za-z_][A-Za-z0-9_]*")
 
 # Download-and-execute shapes the shared recognizer cannot see: a download piped through `sudo`, `env`,
@@ -557,8 +566,36 @@ def _strict_json(text: str) -> Any:
 
 
 def _literal(value: str) -> bool:
-    """A credential-bearing value that holds a literal rather than only environment references."""
-    return bool(value.strip()) and not ENV_REFERENCE.search(value)
+    """A credential-bearing value that holds a literal rather than only environment references. Beside a
+    reference only a scheme word (Bearer ${X}) and separators (${USER}:${X}) are allowed: a secret can
+    otherwise hide next to one."""
+    if not value.strip():
+        return False
+    rest, references = ENV_REFERENCE.subn("", value)
+    return not references or not re.fullmatch(
+        r"(?i)\s*(?:(?:bearer|basic|token|digest|apikey|api-key|key)\s+)?(?:(?:token|key)=)?[\s:.,;/@\"'-]*", rest)
+
+
+def _literal_for(name: str, value: str) -> bool:
+    """_literal, except that a name ending in "credentials" may hold a path below a reference, such as
+    ${HOME}/service.json: tools take the credentials file there."""
+    if re.search(r"(?i)credentials?$", name) and re.fullmatch(rf"(?:{ENV_REFERENCE.pattern})(?:/[\w.-]+)+", value):
+        return False
+    return _literal(value)
+
+
+def _random_looking(value: str) -> bool:
+    return bool(re.fullmatch(r"[A-Za-z0-9+/=_.-]{16,}", ENV_REFERENCE.sub("", value))
+                and sum(character.isdigit() for character in value) >= 3 and re.search(r"[A-Za-z]", value))
+
+
+def _credential_argument(argument: str, after: str) -> bool:
+    """One MCP argument that writes a credential as a header or an assignment; after is the one before it."""
+    header = HEADER_ARGUMENT.fullmatch(argument)
+    if header and SECRET_HEADER.fullmatch(header[2]) and (header[1] or header[3] or HEADER_FLAG.fullmatch(after)):
+        return _literal(header[4])
+    assignment = ASSIGNMENT_ARGUMENT.fullmatch(argument)
+    return bool(assignment and SECRET_NAME.search(assignment[1]) and _literal_for(assignment[1], assignment[2]))
 
 
 class _Audit:
@@ -979,23 +1016,20 @@ class _Audit:
                 self.gate("mcp-config", relative, f"{location} must be text")
             elif agentsmith.redact_secret_text(value)[1] or config_audit._transport_credential(str(key), value):
                 flag(location, "secret-shaped literal")
-            elif SECRET_NAME.search(str(key)) and _literal(value):
+            elif SECRET_NAME.search(str(key)) and _literal_for(str(key), value):
                 flag(location, "a credential written inline")
-        expect_value = False
         for index, argument in enumerate(args):
             location = f"{label}.args[{index}]"
-            if expect_value:
-                expect_value = False
-                if _literal(argument) and not argument.startswith("-"):
-                    flag(location, "a credential written inline")
-                    continue
-            match = SECRET_FLAG.fullmatch(argument)
-            if match:
-                if match.group(1) is None:
-                    expect_value = True
-                elif _literal(match.group(1)):
-                    flag(location, "a credential written inline")
-                    continue
+            before = args[index - 1] if index else ""
+            inline = _credential_argument(argument, before)
+            # The value attached to a flag, or the argument after a flag without one.
+            for flag_text, value in ((argument.partition("=")[0], argument.partition("=")[2]), (before, argument)):
+                if value and not (flag_text is before and argument.startswith("-")):
+                    inline = (inline or bool(SECRET_FLAG.fullmatch(flag_text) and _literal_for(flag_text, value))
+                              or bool(AUTH_FLAG.fullmatch(flag_text) and _random_looking(value)))
+            if inline:
+                flag(location, "a credential written inline")
+                continue
             if agentsmith.redact_secret_text(argument)[1] or config_audit._transport_credential("", argument):
                 flag(location, "secret-shaped literal")
         headers = entry.get("headers", {})
@@ -1011,10 +1045,11 @@ class _Audit:
                 flag(location, "a credential written inline")
         url = entry.get("url")
         if isinstance(url, str):
-            query = SECRET_QUERY.search(url)
+            query = (any(_literal(match[1]) for match in SECRET_QUERY.finditer(url))
+                     or any(_random_looking(match[1]) for match in AUTH_QUERY.finditer(url)))
             if config_audit._transport_credential("url", url) or agentsmith.redact_secret_text(url)[1]:
                 flag(f"{label}.url", "a password or secret in the URL")
-            elif query and _literal(query.group(1)):
+            elif query:
                 flag(f"{label}.url", "a credential in the query string")
 
     def check_agent_mcp_schema(self, relative: str, data: Any) -> None:

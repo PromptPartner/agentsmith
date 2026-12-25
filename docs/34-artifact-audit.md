@@ -50,7 +50,7 @@ A gating finding fails the audit.
 | `secret` | Secret-shaped text, found with the same patterns as `agentsmith secret-scan`. The value is never printed. |
 | `download-execute` | A command that downloads code and runs it in one step, such as `curl ... \| bash` or `iex (iwr ...)`, in a script, a shell code block, prose, a hook or an MCP launcher. |
 | `package-unpinned` | `npx` or `uvx` without an exact version, in a script, a shell code block, a hook or an MCP launcher. |
-| `mcp-credential` | A literal credential in an MCP server's `env`, `args`, `headers` or URL. `${NAME}` references are fine. |
+| `mcp-credential` | A literal credential in an MCP server's `env`, `args`, `headers` or URL, also beside a reference (`abc${NAME}`), in a `Name: value` header argument and in a `NAME=value` argument. A whole `${NAME}` reference is fine. A secret in a URL path or behind an unknown option is not recognized. |
 | `mcp-config` | An MCP configuration that cannot be parsed, has duplicate keys or a wrong shape, or breaks the Agent Plugins `mcp.json` schema. |
 | `plugin-manifest` | A plugin manifest that cannot be parsed, has no valid name, uses a reserved name, or points at a component that does not exist. |
 | `pack-manifest` | `agentsmith-pack.toml` cannot be parsed or its `schema_version` is not `0`. |
