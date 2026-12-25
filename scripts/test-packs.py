@@ -474,6 +474,12 @@ class RefusalTests(PackTestCase):
                 self.assertFalse([c for c in text if c in "\x1b\x07\x9b\u202e"], ascii(text[-400:]))
                 self.assertNotIn("\nforged", text)
 
+    def test_a_pack_with_a_real_env_file_is_refused(self) -> None:
+        source = self.make_pack()
+        (source / "checks").mkdir(exist_ok=True)
+        (source / "checks" / ".env.local").write_bytes(b"NOTE=plain words\n")
+        self.assert_refused_without_writes("--pack", str(source), message="env-file checks/.env.local")
+
     def test_deeply_nested_toml_is_an_ordinary_refusal(self) -> None:
         manifest = "a = " + "[" * 5000 + "]" * 5000 + "\n" + BASE_MANIFEST
         result = self.install("--pack", str(self.make_pack(manifest=manifest)))

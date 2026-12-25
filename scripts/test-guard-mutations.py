@@ -314,6 +314,8 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("audit-exact-package-version", ARTIFACT,
            "        if package is not None and not agentsmith.EXACT_PACKAGE_SPEC.fullmatch(package):", "        if False:",
            ((AUDIT, ("McpTests.test_unpinned_packages_fail",)),)),
+    Mutant("audit-env-file", ARTIFACT, "        if ENV_FILE.fullmatch(PurePosixPath(relative).name):", "        if False:",
+           ((AUDIT, ("PackTests.test_a_real_env_file_fails_by_name_and_its_content_is_never_printed",)),)),
     Mutant("audit-mcp-credential-name", ARTIFACT, "            elif SECRET_NAME.search(str(key)) and _literal_for(str(key), value):",
            "            elif False:", ((AUDIT, ("McpTests.test_inline_credentials_fail_and_are_never_printed",)),)),
     Mutant("audit-mcp-literal-beside-reference", ARTIFACT, "    return not references or not re.fullmatch(",

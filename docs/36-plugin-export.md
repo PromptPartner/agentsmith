@@ -60,8 +60,11 @@ as `info`, because no check can tell a setting from a secret every time.
 
 In connector arguments and URLs, in skill files and in the manifest, the audit refuses only the
 credentials it recognizes. It misses, for example, a secret in a URL path, one behind an unknown
-option, a password in a skill's `.env` file, or one in the pack description. Read all of these
-before you share a plugin. A `Note` line reminds you when the plugin has connectors.
+option, a plain password in a skill file, or one in the pack description. Read all of these before
+you share a plugin. A `Note` line reminds you when the plugin has connectors.
+
+A pack that holds a `.env` file, or a variant such as `.env.local`, is not exported. Only the sample
+names `.env.example`, `.env.sample`, `.env.template` and `.env.dist` are allowed.
 
 Agent Plugins clients replace only `${PLUGIN_ROOT}` and `${PLUGIN_DATA}`. They pass any other
 reference to the server as plain text: Codex 0.180.0 started a test server with the text

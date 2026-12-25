@@ -229,6 +229,10 @@ class RefusalTests(ExportTestCase):
         self.refused("inside the pack", output=self.pack / "out")
         self.refused("does not exist", output=self.root / "missing" / "out")
 
+    def test_a_pack_with_a_real_env_file_is_not_exported(self) -> None:
+        self.write(files={"skills/reconcile/.env": b"NOTE=plain words\n"})
+        self.assertNotIn("plain words", self.refused("env-file skills/reconcile/.env"))
+
     def test_letter_case_does_not_hide_that_the_output_is_inside_the_pack(self) -> None:
         self.write()
         other = self.root / "PACK-SRC"

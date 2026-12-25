@@ -594,6 +594,24 @@ class PackTests(TempCase):
         write(pack, "plugins/p/skills/inner-skill/scripts/x.sh", f"echo {RLO}\n")
         self.assertTrue({"package-unpinned", "invisible-unicode"} <= gating(artifact_audit.audit("pack", pack)))
 
+    def test_a_real_env_file_fails_by_name_and_its_content_is_never_printed(self):
+        value = "plain" + "-looking words"
+        for name in (".env", "skills/.env", "checks/deep/.ENV", ".env.local", "a/.Env.Production", ".env.example.local",
+                     ".env.examples", ".env.dist.bak"):
+            with self.subTest(name):
+                self.fresh()
+                pack = self.pack()
+                write(pack, name, f"NOTE={value}\n")
+                report = artifact_audit.audit("pack", pack)
+                self.assertEqual([f["path"] for f in report["findings"] if f["check"] == "env-file" and f["gating"]], [name])
+                self.assertNotIn(value, json.dumps(report))
+
+    def test_sample_env_files_and_similar_names_pass(self):
+        pack = self.pack()
+        for name in (".env.example", "a/.env.sample", "b/.ENV.Template", ".env.dist", ".envrc", "my.env", "env", ".env/readme.txt"):
+            write(pack, name, "NAME=\n")
+        self.assertEqual(gating(artifact_audit.audit("pack", pack)), set())
+
 
 class CliTests(TempCase):
     def test_exit_codes_and_outputs(self):

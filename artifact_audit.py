@@ -70,6 +70,8 @@ HEADER_FLAG = re.compile(r"-H|--headers?")
 # so that a scope such as token:read is not read as a header.
 HEADER_ARGUMENT = re.compile(r"(?s)(--?[A-Za-z][A-Za-z-]*=|-H)?([A-Za-z][A-Za-z0-9_-]*):(\s*)(.+)")
 ASSIGNMENT_ARGUMENT = re.compile(r"(?s)(?:--?[A-Za-z][A-Za-z-]*=|-e)?([A-Za-z_][A-Za-z0-9_]*)=(.+)")
+# A .env file holds real values by convention; only these sample names are meant to be shared.
+ENV_FILE = re.compile(r"(?is)\.env(?:\.(?!(?:example|sample|template|dist)\Z).*)?")
 ENV_REFERENCE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Za-z_][A-Za-z0-9_]*")
 
 # Download-and-execute shapes the shared recognizer cannot see: a download piped through `sudo`, `env`,
@@ -704,6 +706,9 @@ class _Audit:
 
     def read(self, path: Path, relative: str, size: int) -> None:
         self.counts["files"] += 1
+        if ENV_FILE.fullmatch(PurePosixPath(relative).name):
+            self.gate("env-file", relative, "a .env file holds real settings and often secrets; remove it, or ship "
+                                            "a sample without values as .env.example")
         limit = MAX_SKILL_MD_BYTES if PurePosixPath(relative).name == "SKILL.md" else MAX_FILE_BYTES
         if size > limit:
             self.gate("oversized", relative, f"{size} bytes, over the {limit}-byte limit; not inspected")
