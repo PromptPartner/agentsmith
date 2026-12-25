@@ -42,6 +42,9 @@ MANIFEST = "agentsmith-pack.toml"
 PACKS_DIRECTORY = ".agentsmith/packs"
 LOCK = ".agentsmith/packs.lock.json"
 STATE_KEY = "pack_files"
+# Skill folders a pack install created, so removal can take them out again once they are empty.
+FOLDERS_KEY = "pack_folders"
+SKILL_FOLDERS = (".agents", ".agents/skills", ".claude", ".claude/skills")
 SHARED_FILES = (".mcp.json", ".codex/config.toml", ".harness/verify.conf")
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 CONNECTOR_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -581,6 +584,18 @@ def validate_file_records(records: Any) -> dict[str, Any]:
                                    or not backup.startswith(Path(relative).name + ".bak.")):
             raise PackError("a pack file record backup name is malformed")
     return records
+
+
+def validate_folder_records(records: Any) -> list[str]:
+    if not isinstance(records, list) or not all(record in SKILL_FOLDERS for record in records) \
+            or len(records) != len(set(records)):
+        raise PackError("pack folder records must list skill folders once each")
+    return records
+
+
+def _folders(host: Host, root: Path) -> list[str]:
+    records = host.load_state(root).get(FOLDERS_KEY)
+    return [record for record in records if record in SKILL_FOLDERS] if isinstance(records, list) else []
 
 
 def file_hashes(files: dict[str, tuple[bytes, bool]]) -> dict[str, str]:
@@ -1191,6 +1206,7 @@ def _apply(host: Host, plan: Plan, target: Path, agents: list[str], installation
     new_records: list[dict[str, Any]] = []
     skill_directories: list[Path] = []
     unsupported = [agent for agent in agents if agent not in {"claude", "codex"}]
+    missing_folders = [folder for folder in SKILL_FOLDERS if not os.path.lexists(target.joinpath(*folder.split("/")))]
     for pack in plan.packs:
         prior = plan.prior.get(pack.name)
         copy = copy_path(target, pack.name)
@@ -1244,6 +1260,9 @@ def _apply(host: Host, plan: Plan, target: Path, agents: list[str], installation
             host.say(f"  {describe_connector(name, entry)}")
     if records != recorded:
         host.record_state(target, STATE_KEY, records)
+    made = [folder for folder in missing_folders if target.joinpath(*folder.split("/")).is_dir()]
+    if made:
+        host.record_state(target, FOLDERS_KEY, sorted({*_folders(host, target), *made}))
     return new_records, skill_directories
 
 
@@ -1347,6 +1366,16 @@ def remove(host: Host, target: Path, agents: list[str], leaving: list[dict[str, 
     packs_root = copy_path(target, "x").parent
     if packs_root.is_dir() and not packs_root.is_symlink() and not any(packs_root.iterdir()):
         packs_root.rmdir()
+    folders = _folders(host, target)
+    kept_folders = []
+    for folder in sorted(folders, key=lambda name: name.count("/"), reverse=True):  # deepest first
+        path = target.joinpath(*folder.split("/"))
+        if path.is_dir() and not path.is_symlink() and not any(path.iterdir()):
+            host.remove_tree(path)
+        elif os.path.lexists(path):
+            kept_folders.append(folder)
+    if sorted(kept_folders) != sorted(folders):
+        host.record_state(target, FOLDERS_KEY, sorted(kept_folders) or None)
     connectors = {name for record in leaving for name in mcp_json_names(record)}
     still = {name for record in remaining for name in mcp_json_names(record)}
     mcp = target / ".mcp.json"
