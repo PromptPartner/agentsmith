@@ -1229,7 +1229,7 @@ class FirstVerifiedLoopCommandContracts(unittest.TestCase):
         self.assertEqual(snapshot(self.project), before)
 
     def test_a_bio_with_backslashes_survives_a_second_install(self) -> None:
-        for bio in (r"Works in C:\Users\sam and D:\1st", r"\g<0> and \n stay as typed"):
+        for bio in (r"Works in C:\Users\user and D:\1st", r"\g<0> and \n stay as typed"):
             command = ("install", "--target", str(self.project), "--profile", "software-dev",
                        "--agent", "codex", "--operator-bio", bio)
             for attempt in ("first", "second"):
