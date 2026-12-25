@@ -270,7 +270,9 @@ class FailClosedTests(GuardFixture):
                        {"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"}},
                        {"tool_name": "Write", "tool_input": {"content": "x"}}],
             "codex": [{"tool_name": 7, "tool_input": {}},
-                      {"tool_name": "apply_patch", "tool_input": {"command": "no patch headers"}}],
+                      {"tool_name": "apply_patch", "tool_input": {"command": "no patch headers"}},
+                      {"tool_name": "apply_patch", "tool_input": {"command": "*** Add File: a\n+x\n*** Rename File: b"}},
+                      {"tool_name": "apply_patch", "tool_input": {"command": "*** Add File: a\n+x\n*** Add File:  \n+x"}}],
             "freehand": [{"event": "post_bash", "command": "ls"}, {"event": "pre_bash"}],
         }
         for adapter, payloads in shapes.items():

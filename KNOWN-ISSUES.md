@@ -3,6 +3,13 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-26 — Found in review: the guard missed a file header with spaces in front of it in a Codex
+  patch. Codex trims the line before it reads it, so a patch with one harmless header and one indented
+  `*** Update File: .codex/config.toml` could change a file the guard protects, or a file outside the
+  project (reproduced with the patch program of Codex 0.180.0). Affected: Codex in v0.8.0, v0.9.0 and
+  v0.9.1. Fixed: a header counts wherever it stands in a line that adds or removes nothing, and a patch
+  with an unknown `***` line is refused (`scripts/test-guard.py`, vector `codex-patch-indented-header`).
+
 - [ ] 2026-12-25 — Found in review: two forms of a write to a protected file that the guard allows, and one
   harmless form it blocks. (1) On Windows, a Git Bash drive path to a file that is protected only by its
   full path, such as `rm /d/cx/hooks.json` when `CODEX_HOME` is `D:\cx`; `rm D:/cx/hooks.json` is blocked.

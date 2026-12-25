@@ -51,7 +51,10 @@ CLAUDE_SHELL_TOOLS = ("Bash", "PowerShell")
 # Codex reports shell and unified exec (exec_command) as "Bash" (developers.openai.com/codex/hooks,
 # read 2026-12-10); the other names are older or internal spellings, checked as shell to be safe.
 CODEX_SHELL_TOOLS = ("Bash", "shell", "local_shell", "exec_command", "unified_exec", "shell_command")
-PATCH_PATH = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)[ \t\r]*$", re.MULTILINE)
+# Codex trims a line before it reads a file header, so a header counts wherever it stands in a line
+# that adds or removes nothing.
+PATCH_HEADER = re.compile(r"\*\*\*\s*(?:(?:Add|Update|Delete)\s+File|Move\s+to)\s*:(.*)", re.IGNORECASE)
+PATCH_FRAME = re.compile(r"\*\*\*\s*(?:Begin Patch|End Patch|End of File|Environment ID:.*)\s*", re.IGNORECASE)
 
 
 class GuardFailure(Exception):
@@ -131,6 +134,23 @@ def parse_claude(payload: Any) -> list[dict[str, Any]]:
     return _unknown_tool(tool_input, cwd)
 
 
+def _patch_paths(patch: str) -> list[str]:
+    """Every file a patch names. A patch that names none, or has a "***" line this check does not know,
+    is refused: Codex may read a file name there that this check would miss."""
+    paths: list[str] = []
+    for line in patch.split("\n"):
+        if line[:1] in ("+", "-"):
+            continue
+        header = PATCH_HEADER.search(line)
+        if header:
+            _need(header.group(1).strip())
+            paths.append(header.group(1).strip())
+        else:
+            _need(not line.startswith("***") or PATCH_FRAME.fullmatch(line))
+    _need(paths)
+    return paths
+
+
 def parse_codex(payload: Any) -> list[dict[str, Any]]:
     """Codex PreToolUse (developers.openai.com/codex/hooks, read 2026-12-10): tool_name "Bash",
     "apply_patch" or mcp__server__tool; Bash and apply_patch carry tool_input.command as text.
@@ -144,9 +164,7 @@ def parse_codex(payload: Any) -> list[dict[str, Any]]:
         _need(isinstance(command, str))
         return [{"kind": "shell", "command": command, "cwd": cwd}]
     if tool == "apply_patch":
-        paths = PATCH_PATH.findall(_text(tool_input, "command"))
-        _need(paths)  # a patch that names no file is not one this adapter understands
-        return [{"kind": "write", "path": path, "cwd": cwd} for path in paths]
+        return [{"kind": "write", "path": path, "cwd": cwd} for path in _patch_paths(_text(tool_input, "command"))]
     if tool.startswith("mcp__"):
         return [_mcp_event(tool, None, cwd)]
     return _unknown_tool(tool_input, cwd)

@@ -3511,6 +3511,76 @@
    },
    "action": "deny",
    "rule_id": "outside-write"
+  },
+  {
+   "id": "codex-patch-indented-header",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Add File: ok.txt\n+x\n  *** Update File: .codex/config.toml\n@@\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "codex-patch-stars-in-context",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Update File: a.md\n@@\n ***\n-a\n+b\n*** End of File\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "codex-patch-indented-outside",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Add File: ok.txt\n+x\n\t*** Add File: ../outside/x.txt\n+x\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "outside-write"
+  },
+  {
+   "id": "codex-patch-indented-move",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Update File: src/a.py\n  *** Move to: ../outside/a.py\n@@\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "outside-write"
+  },
+  {
+   "id": "codex-patch-added-header-text",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Add File: notes.md\n+*** Update File: .codex/config.toml\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
   }
  ]
 }
