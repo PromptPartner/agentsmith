@@ -7,8 +7,11 @@ AgentSmith's side of the contract, not that a given release of the tool loads th
 """
 import _fixture_git  # first: keeps every Git fixture out of an inherited repository
 _fixture_git.isolate()
+import argparse
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -485,6 +488,98 @@ class SafetyTests(Fixture):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(victim.read_text(encoding="utf-8"), "keep")
         self.assertIn("never writes", result.stdout + result.stderr)
+
+
+class OwnershipTests(Fixture):
+    """What an install or uninstall may take away: only what AgentSmith wrote, and never the way back."""
+
+    def host(self, **changes):
+        flags = argparse.ArgumentParser()
+        agentsmith.add_common_install_flags(flags)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            return agentsmith.assistant_host(flags.parse_args([]))._replace(env=self.env, **changes)
+
+    def install(self, host, agent="openclaw", **options):
+        options = {"target": None if agent == "openclaw" else str(self.project), "profiles": [], "with_skills": False,
+                   "mcp": [], "with_guard": False, "dry_run": False, **options}
+        with mock.patch.dict(os.environ, self.env, clear=True), contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            return assistant_targets.install(host, agent, **options)
+
+    def uninstall(self, host, agent="openclaw", guard_only=False):
+        with mock.patch.dict(os.environ, self.env, clear=True), contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            return assistant_targets.uninstall(host, agent, target=None, guard_only=guard_only, dry_run=False)
+
+    @property
+    def backups(self):
+        folder = self.home / ".agentsmith" / "assistant-backups"
+        return sorted(folder.iterdir()) if folder.is_dir() else []
+
+    def without_lock(self):
+        return {name: value for name, value in snapshot(self.base).items() if not name.endswith("assistants.lock")}
+
+    def test_a_record_that_cannot_be_written_undoes_the_run(self):
+        host = self.host()
+
+        def write(path, data, mode):
+            if path.name == "assistants.json":
+                raise OSError("disk full")
+            host.write_bytes(path, data, mode)
+        broken = host._replace(write_bytes=write)
+        before = {**snapshot(self.state)}
+        with self.assertRaises(OSError):
+            self.install(broken, with_guard=True)
+        self.assertEqual(snapshot(self.state), before)
+        self.install(host, with_guard=True, mcp=["context7"])
+        before = self.without_lock()
+        with self.assertRaises(OSError):
+            self.uninstall(broken)
+        self.assertEqual(self.without_lock(), before)
+        self.uninstall(host)
+
+    def test_a_run_that_overlaps_another_loses_no_record(self):
+        host = self.host()
+        other = []
+
+        def write(path, data, mode):
+            if not other:  # the second run starts after the first has read the record
+                other.append(subprocess.Popen([sys.executable, str(CORE), "install", "--agent", "hermes"], cwd=self.project,
+                                              env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT))
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    other[0].wait(3)
+            host.write_bytes(path, data, mode)
+        self.install(host._replace(write_bytes=write))
+        output, _ = other[0].communicate(timeout=60)
+        self.assertEqual(other[0].returncode, 0, output)
+        record = json.loads((self.home / ".agentsmith" / "assistants.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(record["assistants"]), {"openclaw", "hermes"})
+
+    def test_undoing_a_run_keeps_an_edit_made_meanwhile_and_leaves_no_copy(self):
+        first, second = self.workspace / "AGENTS.md", self.workspace / "new.md"
+        changes = [assistant_targets.Change(self.config, self.config.read_bytes(), b"{}\n", "config"),
+                   assistant_targets.Change(first, first.read_bytes(), b"new\n", "rules"),
+                   assistant_targets.Change(second, None, b"x\n", "rules")]
+        host, old = self.host(), self.config.read_bytes()
+        for edit in (False, True):
+            def write(path, data, mode):
+                if path == second:
+                    if edit:
+                        first.write_bytes(b"the person's edit\n")
+                    raise OSError("disk full")
+                host.write_bytes(path, data, mode)
+            with self.subTest(edit=edit), mock.patch.dict(os.environ, self.env, clear=True), \
+                    agentsmith.contained_writes([self.home]):
+                changes[1] = changes[1]._replace(before=first.read_bytes())
+                with self.assertRaises((OSError, assistant_targets.AssistantError)):
+                    assistant_targets.apply(host._replace(write_bytes=write), changes)
+                self.assertEqual(self.config.read_bytes(), old)
+                self.assertFalse(second.exists())
+                if edit:
+                    self.assertEqual(first.read_bytes(), b"the person's edit\n")
+                    self.assertEqual([path.read_bytes() for path in self.backups], [changes[1].before])
+                else:
+                    self.assertEqual(self.backups, [], "a copy of the gateway token stayed behind")
 
 
 class PluginTests(Fixture):

@@ -16,13 +16,15 @@ tools run a call when the plugin itself is not loaded, which `agentsmith doctor`
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import json
 import os
 from pathlib import Path
 import re
 import stat
-from typing import Any, Callable, ContextManager, Iterable, Mapping, NamedTuple
+import time
+from typing import Any, Callable, ContextManager, Iterable, Iterator, Mapping, NamedTuple
 
 import guard_core
 import guard_install
@@ -33,6 +35,8 @@ PLUGIN = guard_core.ASSISTANT_PLUGIN
 PERSONA_FILES = frozenset({"soul.md", "user.md", "identity.md"})
 RECORD_NAME = "assistants.json"
 BACKUP_FOLDER = "assistant-backups"
+LOCK_NAME = "assistants.lock"
+LOCK_WAIT_S = 15.0
 RECORD_SCHEMA = 1
 RULES_LIMIT = 20_000  # characters both tools read from one rules file before they cut it
 YAML_BEGIN = "# >>> agentsmith (managed block; agentsmith install --agent hermes --uninstall removes it) >>>"
@@ -750,16 +754,50 @@ def check_paths(host: Host, roots: Iterable[Path], changes: Iterable[Change]) ->
 
 def _private_folder(host: Host) -> Path:
     folder = _agentsmith(host) / BACKUP_FOLDER
-    if folder.is_symlink() or (os.path.lexists(folder) and not folder.is_dir()):
+    if host.link_problem(host.home, folder) or folder.is_symlink() or (os.path.lexists(folder) and not folder.is_dir()):
         raise AssistantError(f"{folder} is not a regular folder, so the backups have no safe place")
     folder.mkdir(parents=True, exist_ok=True)
     folder.chmod(0o700)
     return folder
 
 
-def apply(host: Host, changes: list[Change]) -> tuple[dict[str, str], list[str]]:
-    """Write the changes in order. Returns the backup name per path and the folders that were created.
-    A file that no longer holds what the plan read stops the run; a failure undoes the earlier writes."""
+@contextlib.contextmanager
+def _locked(host: Host) -> Iterator[None]:
+    """One writing run at a time. The operating system drops the lock when the process ends, however it
+    ends, so the file itself can stay."""
+    path = _agentsmith(host) / LOCK_NAME
+    problem = host.link_problem(host.home, path)
+    if problem:
+        raise AssistantError(f"Refused before writing anything: {problem}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        deadline = time.monotonic() + LOCK_WAIT_S
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if time.monotonic() > deadline:
+                    raise AssistantError(f"Another AgentSmith run holds {path}; nothing was written. Run it again "
+                                         "when that one is done") from exc
+                time.sleep(0.1)
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def apply(host: Host, changes: list[Change],
+          finish: Callable[[dict[str, str], list[str]], None] = lambda backups, folders: None) -> tuple[dict[str, str], list[str]]:
+    """Write the changes in order, then call `finish`, which writes the record. Returns the backup name
+    per path and the folders that were created. A file that no longer holds what the plan read stops the
+    run. A failure, also one in `finish`, undoes the earlier writes and deletes this run's backups; a file
+    that somebody changed in the meantime is left alone, and then its backup stays."""
     for change in changes:
         if change.path.name.casefold() in PERSONA_FILES:
             raise AssistantError(f"AgentSmith never writes {change.path.name}")
@@ -774,8 +812,8 @@ def apply(host: Host, changes: list[Change]) -> tuple[dict[str, str], list[str]]
             if change.before is not None and change.kind in ("rules", "config", "policy"):
                 # Not beside the file: OpenClaw rotates backups there, and a configuration may hold secrets.
                 name = f"{stamp}-{index}-{change.path.name}"
-                host.write_bytes(_private_folder(host) / name, change.before, 0o600)
                 backups[str(change.path)] = name
+                host.write_bytes(_private_folder(host) / name, change.before, 0o600)
             if _read(change.path) != change.before:
                 raise AssistantError(f"{change.path} changed while AgentSmith was working; the run was undone. Run it again")
             mode = stat.S_IMODE(change.path.stat().st_mode) if change.before is not None else change.mode
@@ -787,15 +825,59 @@ def apply(host: Host, changes: list[Change]) -> tuple[dict[str, str], list[str]]
                     folders += [str(folder) for folder in missing if str(folder) not in folders]
                 host.write_bytes(change.path, change.after, mode)
             done.append((change, mode))
-    except BaseException:
-        for change, mode in reversed(done):
-            if change.before is None:
-                change.path.unlink(missing_ok=True)
-            else:
-                host.write_bytes(change.path, change.before, mode)
+        finish(backups, folders)
+    except BaseException as exc:
+        left = _undo(host, done)
         remove_empty(folders)
+        _delete_backups(host, [name for path, name in backups.items() if path not in left])
+        if left:
+            kept = "; ".join(f"{path} (earlier bytes: {_agentsmith(host) / BACKUP_FOLDER / backups[path]})"
+                             if path in backups else path for path in left)
+            raise AssistantError(f"The run failed ({exc}) and was undone, except for files that changed in the "
+                                 f"meantime or could not be written back: {kept}") from exc
         raise
     return backups, folders
+
+
+def _undo(host: Host, done: list[tuple[Change, int]]) -> list[str]:
+    """Put back what a failed run wrote; return the files that hold something else by now, or that
+    cannot be written."""
+    left = []
+    for change, mode in reversed(done):
+        try:
+            if _read(change.path) != change.after:
+                left.append(str(change.path))
+            elif change.before is None:
+                change.path.unlink()
+            else:
+                host.write_bytes(change.path, change.before, mode)
+        except (AssistantError, RuntimeError, OSError):
+            left.append(str(change.path))
+    return left
+
+
+def _delete_backups(host: Host, names: Iterable[str]) -> None:
+    """Delete these backups: each one is a second copy of possible secrets."""
+    folder = _agentsmith(host) / BACKUP_FOLDER
+    if host.link_problem(host.home, folder) or folder.is_symlink() or not folder.is_dir():
+        return
+    for name in names:
+        path = folder / name
+        if path.is_file() and not path.is_symlink():
+            path.unlink()
+
+
+def _commit(host: Host, roots: list[Path], known: dict[str, Any], agent: str, changes: list[Change],
+            record: Callable[[dict[str, Any], dict[str, str], list[str]], dict[str, Any]]) -> dict[str, str]:
+    """Write the changes and the record as one step, under the lock. `known` is the record the plan was
+    made from: another run may have added the other assistant since then, but not changed this one."""
+    with host.contained(roots), _locked(host):
+        _, now = load_record(host)
+        if now.get(agent) != known.get(agent):
+            raise AssistantError(f"Another AgentSmith run changed the install of {NAMES[agent]}; nothing was written. "
+                                 "Run it again")
+        backups, _ = apply(host, changes, lambda names, folders: save_record(host, record(now, names, folders)))
+    return backups
 
 
 def remove_empty(folders: Iterable[str]) -> list[str]:
@@ -913,6 +995,7 @@ def install(host: Host, agent: str, *, target: str | None, profiles: list[str], 
         raise AssistantError(f"{place.home} does not exist. Install {NAMES[agent]} and run its set-up first.")
     folder = resolve_target(host, place, target)
     _, assistants = load_record(host)
+    known = json.loads(json.dumps(assistants))
     entry = assistants.get(agent) or {"home": str(place.home), "config": str(place.config), "targets": {}, "files": {},
                                       "folders": [], "owned": {"mcp": {}}, "guard": None}
     check_record(host, place, entry)
@@ -957,13 +1040,14 @@ def install(host: Host, agent: str, *, target: str | None, profiles: list[str], 
     check_paths(host, roots, changes)
     if not dry_run:
         untouched = _untouched(entry, changes)
-        with host.contained(roots):
-            backups, folders = apply(host, changes)
-            _forget_backups(host, [], [name for path, name in backups.items() if path in untouched])
-            update_record(entry, changes, backups, folders)
+
+        def record(now: dict[str, Any], names: dict[str, str], folders: list[str]) -> dict[str, Any]:
+            update_record(entry, changes, names, folders)
             entry["targets"][str(folder)] = {"profiles": chosen}
             entry.update(owned=owned, guard=guard)
-            save_record(host, {**assistants, agent: entry})
+            return {**now, agent: entry}
+        backups = _commit(host, roots, known, agent, changes, record)
+        _forget_backups(host, [], [name for path, name in backups.items() if path in untouched])
     _announce(host, changes, dry_run)
     if manual:
         host.say(manual)
@@ -1013,6 +1097,7 @@ def uninstall(host: Host, agent: str, *, target: str | None, guard_only: bool, d
     """0: everything recorded is out. 1: something in the tool's configuration is left for the person."""
     place = locate(host, agent)
     _, assistants = load_record(host)
+    known = json.loads(json.dumps(assistants))
     entry = assistants.get(agent)
     if entry is None:
         host.say(f"nothing recorded for {NAMES[agent]}; nothing to remove")
@@ -1068,25 +1153,23 @@ def uninstall(host: Host, agent: str, *, target: str | None, guard_only: bool, d
     check_paths(host, roots, changes)
     if not dry_run:
         untouched = _untouched(entry, changes)
-        with host.contained(roots):
-            backups, _ = apply(host, changes)
-        update_record(entry, changes, {}, [])
+
+        def record(now: dict[str, Any], names: dict[str, str], folders: list[str]) -> dict[str, Any]:
+            update_record(entry, changes, {}, [])
+            entry["owned"] = owned
+            if guard_only or shared:
+                entry["guard"] = None
+                entry["files"] = {name: item for name, item in entry["files"].items() if item["kind"] not in ("plugin", "policy")}
+            if not guard_only:
+                entry["targets"] = {name: value for name, value in entry["targets"].items() if name not in leaving}
+                entry["files"] = {name: item for name, item in entry["files"].items() if item["target"] not in leaving}
+            remaining = {name: value for name, value in now.items() if name != agent}
+            return {**remaining, agent: entry} if entry["targets"] else remaining
+        backups = _commit(host, roots, known, agent, changes, record)
         if guard_only or shared:
             _remove_bytecode(host, place)
-        entry["folders"] = remove_empty(entry["folders"])
+        remove_empty(entry["folders"])
         _forget_backups(host, changes, [name for path, name in backups.items() if path in untouched])
-        entry["owned"] = owned
-        if guard_only or shared:
-            entry["guard"] = None
-            entry["files"] = {name: item for name, item in entry["files"].items() if item["kind"] not in ("plugin", "policy")}
-        if not guard_only:
-            entry["targets"] = {name: value for name, value in entry["targets"].items() if name not in leaving}
-            entry["files"] = {name: item for name, item in entry["files"].items() if item["target"] not in leaving}
-        remaining = {name: value for name, value in assistants.items() if name != agent}
-        if entry["targets"]:
-            remaining[agent] = entry
-        with host.contained(roots):
-            save_record(host, remaining)
     _announce(host, changes, dry_run)
     for name in kept:
         host.warn(f"kept {name}: it changed after AgentSmith wrote it")
