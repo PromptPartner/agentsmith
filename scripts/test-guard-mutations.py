@@ -690,14 +690,16 @@ MUTANTS: tuple[Mutant, ...] = (
            ((GUARD, ("FailClosedTests.test_the_log_is_not_written_through_a_linked_folder",)),)),
     # Program text on stdin (guard_core.py): only the interpreter's own pipeline counts.
     Mutant("guard-stdin-program-whole-text", "guard_core.py",
-           "        members = [group for group in groups if group.pipeline == pipeline]\n",
+           "        members = pipelines[pipeline]\n",
            "        members = groups\n",
            ((GUARD, ("StdinProgramTests.test_commands_after_an_interpreter_heredoc_are_not_program_text",)),)),
     Mutant("guard-stdin-program-pipeline-ignored", "guard_core.py",
            "                *(word for group in members for word in group.words)]\n", "                ]\n",
            ((GUARD, ("StdinProgramTests.test_a_protected_path_in_the_program_still_denies",)),)),
     Mutant("guard-stdin-program-group-unmerged", "guard_core.py",
-           "                    merge(closed)  # (a; b) | c: a and b feed c too\n", "                    pass\n",
+           """                    merged.append((len(groups), closed))  # (a; b) | c: a and b feed c too
+                    current = current._replace(pipeline=closed)
+""", "                    pass\n",
            ((GUARD, ("StdinProgramTests.test_a_protected_path_in_the_program_still_denies",)),)),
     # outside-write (guard_core.py): the path operands of file-changing commands count as writes.
     Mutant("guard-outside-operands-ignored", "guard_core.py", "    for target in _changed_paths(simple.argv):\n",
