@@ -39,7 +39,7 @@ Product templates, demos, and the [spec format](specs/README.md) remain public. 
 
 - [Local project memory](project-memory.md) — manual recall and optional startup references.
 
-- [Data checks](35-data-checks.md) — experimental: row counts, sums, control totals, keys, schema and one traced record as verify phases, and a check for finished workbooks.
+- [Data checks](35-data-checks.md) — experimental: row counts, sums, control totals, keys, schema and one traced record as verify phases, and checks for finished workbooks, documents and presentations.
 
 - [Configuration audit](27-config-audit.md) — selected local checks, completeness and explicit CI gates.
 

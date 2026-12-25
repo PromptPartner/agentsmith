@@ -1,4 +1,8 @@
-"""Checks for a finished workbook (standard library only).
+"""Checks for a finished workbook, document or presentation (standard library only).
+
+`docx` and `pptx` look for what should not be in a finished file: tracked changes, comments, broken
+references, placeholder text, and links to things that do not travel with it. Nothing is opened in an
+office program, and no link is followed.
 
 `xlsx` reads an .xlsx package with zipfile and ElementTree. Gating findings fail the check; advisory
 findings are printed and do not. Formula results are trusted only after LibreOffice has recalculated
@@ -13,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+from collections import Counter
 import io
 import itertools
 import json
@@ -26,7 +31,7 @@ import signal
 import subprocess
 import sys
 import tempfile
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -797,6 +802,398 @@ def compare(original: Workbook, formulas: dict[tuple[str, str], Cell], recalcula
                    f"the stored result is {describe(old)}, but recalculated it is {describe(new)}{note}")
 
 
+# --- Documents and presentations -----------------------------------------------------------------------
+
+DOCX_DESCRIPTION = (
+    "Check a finished Word document (.docx) for unresolved tracked changes, comments, broken cross-references, "
+    "placeholder text, TODO markers, and linked files that do not travel with it. Covers the body, headers, "
+    "footers, footnotes and endnotes. Exit codes: 0 pass, 1 fail, 2 error."
+)
+PPTX_DESCRIPTION = (
+    "Check a finished presentation (.pptx) for comments, empty layout placeholders, placeholder text, TODO "
+    "markers, and linked media or files that do not travel with it. Covers the slides and the speaker notes. "
+    "Hidden slides are reported as advice. Exit codes: 0 pass, 1 fail, 2 error."
+)
+
+# Element names from ISO/IEC 29500-4 (wml.xsd, pml.xsd, dml-main.xsd); the second address is the strict form.
+NAMESPACES = {
+    "http://schemas.openxmlformats.org/wordprocessingml/2006/main": "w",
+    "http://purl.oclc.org/ooxml/wordprocessingml/main": "w",
+    "http://schemas.openxmlformats.org/drawingml/2006/main": "a",
+    "http://purl.oclc.org/ooxml/drawingml/main": "a",
+    "http://schemas.openxmlformats.org/presentationml/2006/main": "p",
+    "http://purl.oclc.org/ooxml/presentationml/main": "p",
+    "http://schemas.openxmlformats.org/markup-compatibility/2006": "mc",
+}
+# w:tblGridChange is left out: it records no author, and files exported from Google Docs carry it in their
+# tables without anyone having tracked a change.
+CHANGES = {
+    "w:ins": "insertion", "w:del": "deletion", "w:moveFrom": "move", "w:moveTo": "move",
+    "w:cellIns": "inserted cell", "w:cellDel": "deleted cell", "w:cellMerge": "merged cell",
+    "w:customXmlInsRangeStart": "insertion", "w:customXmlDelRangeStart": "deletion",
+    "w:customXmlMoveFromRangeStart": "move", "w:customXmlMoveToRangeStart": "move",
+    **{f"w:{name}Change": "formatting change" for name in
+       ("rPr", "pPr", "sectPr", "tblPr", "tblPrEx", "tcPr", "trPr", "numbering")},
+}
+FALSE_VALUES = frozenset({"0", "false", "off"})
+
+# What Word (and LibreOffice) store as the result of a field that no longer resolves. The text follows the
+# program's language; these are English, German, French, Spanish and Italian.
+FIELD_ERRORS = re.compile(
+    r"Error[!:] (?:Reference source not found|Bookmark not defined|No text of specified style in document"
+    r"|Hyperlink reference not valid|Not a valid link|No bookmark name given)"
+    r"|No table of (?:contents|figures) entries found"
+    r"|Fehler! (?:Verweisquelle konnte nicht gefunden werden|Textmarke nicht definiert)"
+    r"|Erreur ?! (?:Source du renvoi introuvable|Signet non d\u00e9fini)"
+    r"|\u00a1Error! (?:No se encuentra el origen de la referencia|Marcador no definido)"
+    r"|Errore\. (?:L.origine riferimento non \u00e8 stata trovata|Il segnalibro non \u00e8 definito)", re.IGNORECASE)
+PROMPT = re.compile(r"Click (?:(?:here )?to (?:add|edit) .{1,60}|icon to add .{1,40})|Click or tap .{0,20}to enter .{1,20}"
+                    r"|Click or tap to (?:add|edit) .{1,40}", re.IGNORECASE)
+LOREM = re.compile(r"\blorem ipsum\b", re.IGNORECASE)
+MARKER = re.compile(r"(?<![\w/.#-])(TODO|TBD|TBC|FIXME|TKTK)(?![\w/-])")
+FIELD_TOKEN = re.compile(r'"[^"]*"|\S+')
+WEB_SCHEME = re.compile(r"([A-Za-z][A-Za-z0-9+.\-]+):")  # two characters or more, so C:\ is no scheme
+LOCAL_HOST = re.compile(r"https?://(?:[^/@]*@)?(?:localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1\])(?::\d+)?(?:[/?#]|$)", re.IGNORECASE)
+
+
+def qname(tag: str) -> str:
+    """`w:ins` for either form of the WordprocessingML namespace; "" for a namespace not listed."""
+    space, _, name = tag.rpartition("}")
+    prefix = NAMESPACES.get(space[1:])
+    return f"{prefix}:{name}" if prefix else ""
+
+
+def walk(root: ET.Element) -> Iterator[tuple[bool, str, ET.Element]]:
+    """(entering, name, element) in document order, without recursion. mc:Fallback repeats what the
+    preferred branch holds for older programs, so it is left out."""
+    stack = [(root, iter(root))]
+    yield True, qname(root.tag), root
+    while stack:
+        element, children = stack[-1]
+        child = next(children, None)
+        if child is None:
+            stack.pop()
+            yield False, qname(element.tag), element
+        elif qname(child.tag) != "mc:Fallback":
+            stack.append((child, iter(child)))
+            yield True, qname(child.tag), child
+
+
+def switched_on(element: ET.Element | None) -> bool:
+    """An on/off element: present means on, unless its val says otherwise."""
+    if element is None:
+        return False
+    return (_attribute(element.attrib, "val") or "true").lower() not in FALSE_VALUES
+
+
+def child(element: ET.Element, name: str) -> ET.Element | None:
+    return next((item for item in element if qname(item.tag) == name), None)
+
+
+def quoted(text: str) -> str:
+    return '"' + shown(" ".join(text.split()), 80) + '"'
+
+
+def leaves_the_file_behind(target: str) -> bool:
+    """Whether a link target only works on the machine or share where the file was made."""
+    target = target.strip()
+    if not target or target.startswith("#"):
+        return False
+    scheme = WEB_SCHEME.match(target)
+    if not scheme:
+        return True  # C:\..., \\server\..., or a path relative to the file
+    return scheme.group(1).lower() == "file" or bool(LOCAL_HOST.match(target))
+
+
+def check_text(report: Report, location: str, text: str) -> None:
+    """Placeholder text and markers in one paragraph."""
+    text = " ".join(text.split())
+    if LOREM.search(text) or PROMPT.fullmatch(text):
+        report.add("placeholder-text", GATING, location, f"placeholder text was left in: {quoted(text)}")
+    in_capitals = MARKER.sub("", text).isupper()
+    for match in MARKER.finditer(text):
+        if match.group() == "TODO" and in_capitals and text[match.end():match.end() + 1] != ":":
+            continue  # a line in capitals: TODO is Spanish and Portuguese for "all"
+        start = max(0, match.start() - 30)
+        report.add("todo-marker", GATING, location, f"the marker {match.group()} was left in: {quoted(text[start:match.end() + 40])}")
+        break
+
+
+def add_comment(report: Report, location: str, text: str, resolved: bool) -> None:
+    if resolved:
+        report.add("resolved-comment", ADVISORY, location, f"a resolved comment is still in the file: {quoted(text)}")
+    else:
+        report.add("comment", GATING, location, f"a comment was left in: {quoted(text)}")
+
+
+def check_links(package: Package, report: Report, place: Callable[[str], str]) -> None:
+    """Every relationship that points outside the file. One that its part no longer uses is skipped."""
+    seen = set()
+    for info in list(package.names.values()):
+        folder, base = posixpath.split(info.filename)
+        if posixpath.basename(folder) != "_rels" or not base.endswith(".rels"):
+            continue
+        owner = posixpath.join(posixpath.dirname(folder), base[:-len(".rels")])
+        outside = {rid: (kind.rpartition("/")[2], target) for rid, (kind, target, external)
+                   in package.relationships(owner).items() if external}
+        if not outside:
+            continue
+        uses: dict[str, list[ET.Element]] = {}
+        if owner and package.has(owner):
+            for element in package.xml(owner).iter():
+                for value in element.attrib.values():
+                    if value in outside:
+                        uses.setdefault(value, []).append(element)
+        for rid, (kind, target) in outside.items():
+            if owner and rid not in uses:
+                continue
+            finding = _link_finding(kind, target, uses.get(rid, []))
+            if finding and (owner, finding[0], target) not in seen:
+                seen.add((owner, finding[0], target))
+                report.add(finding[0], finding[1], place(owner), f"{finding[2]}: {shown(target)}")
+
+
+def _link_finding(kind: str, target: str, elements: list[ET.Element]) -> tuple[str, str, str] | None:
+    local_only = leaves_the_file_behind(target)
+    if kind == "hyperlink":
+        if not local_only:
+            return None
+        if re.match(r"www\.|[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}/", target):
+            return "local-link", GATING, "the link has no https://, so it is read as a file beside this one"
+        return "local-link", GATING, "the link opens a file or address on the author's machine or share"
+    if kind == "attachedTemplate":
+        # Word writes a share as file:///\\server\...; file:/// before anything else is a local path.
+        plain = target.lower().removeprefix("file:///")
+        if plain.startswith(("http:", "https:", "\\\\", "file://")) or target.startswith("//"):
+            return "attached-template", GATING, "opening the document loads a template from another machine"
+        return "attached-template", ADVISORY, "the document names a template on the author's machine; it opens without it"
+    if kind in ("image", "video", "audio", "media"):
+        if elements and all(_attribute(element.attrib, "embed") for element in elements):
+            return "linked-media", ADVISORY, f"the {kind} is linked, and a copy is stored in the file"
+        if kind == "video" and not local_only:
+            return "linked-media", ADVISORY, "the video plays from the web, so it needs a connection"
+        return "linked-media", GATING, f"the {kind} is linked, not stored in the file"
+    return "linked-content", GATING, f"the file links to outside content ({shown(kind, 40)}), which does not travel with it"
+
+
+def related(rels: dict[str, tuple[str, str, bool]], *kinds: str) -> list[tuple[str, str]]:
+    """(kind, part) of the relationships of these kinds that point inside the package."""
+    return [(kind.rpartition("/")[2], target) for kind, target, external in rels.values()
+            if not external and kind.rpartition("/")[2] in kinds]
+
+
+class _Fields:
+    """Word's cross-references: which bookmarks exist, and which fields ask for one."""
+
+    def __init__(self) -> None:
+        self.bookmarks: set[str] = set()
+        self.wanted: list[tuple[str, str, str]] = []  # (location, field, bookmark)
+
+    def add(self, instruction: str, location: str, report: Report) -> None:
+        tokens = FIELD_TOKEN.findall(instruction)
+        name = tokens[0].upper() if tokens else ""
+        argument = tokens[1].strip('"') if len(tokens) > 1 and not tokens[1].startswith("\\") else ""
+        if name in ("REF", "PAGEREF", "NOTEREF") and argument:
+            self.wanted.append((location, name, argument))
+        elif name in ("SET", "ASK") and argument:
+            self.bookmarks.add(argument.casefold())
+        elif name in ("DDE", "DDEAUTO"):
+            report.add("linked-content", GATING, location, f"the field starts another program when it updates: {quoted(instruction)}")
+        elif name in ("LINK", "INCLUDETEXT", "INCLUDEPICTURE"):
+            report.add("linked-field", ADVISORY, location,
+                       f"the field reads another file when it updates; its last result is stored: {quoted(instruction)}")
+
+
+def _check_story(package: Package, part: str, report: Report, fields: _Fields) -> None:
+    """One text part of a Word document: the body, a header, a footer, or the notes."""
+    number = 0
+    paragraphs: list[tuple[str, list[str], list[bool]]] = []  # open ones; a text box nests them
+    open_fields: list[list[str]] = []
+    prompts = 0  # open content controls that still show their prompt
+    changes: Counter[str] = Counter()
+
+    def flush_changes(location: str, text: str) -> None:
+        if changes:
+            listed = ", ".join(f"{count} {name}{'s' if count > 1 else ''}" for name, count in changes.items())
+            near = f" in {quoted(text)}" if text.strip() else ""
+            report.add("tracked-change", GATING, location, f"tracked changes were not accepted or rejected ({listed}){near}")
+            changes.clear()
+
+    for entering, name, element in walk(package.xml(part)):
+        here = paragraphs[-1][0] if paragraphs else shown(part)
+        if entering:
+            if name == "w:p":
+                number += 1
+                paragraphs.append((f"{shown(part)} paragraph {number}", [], [prompts > 0]))
+            elif name == "w:t" and paragraphs:
+                paragraphs[-1][1].append(element.text or "")
+            elif name in ("w:tab", "w:br", "w:cr") and paragraphs:
+                paragraphs[-1][1].append(" ")
+            elif name in CHANGES:
+                changes[CHANGES[name]] += 1
+            elif name == "w:bookmarkStart":
+                fields.bookmarks.add((_attribute(element.attrib, "name") or "").casefold())
+            elif name == "w:fldSimple":
+                fields.add(_attribute(element.attrib, "instr") or "", here, report)
+            elif name == "w:fldChar":
+                kind = _attribute(element.attrib, "fldCharType")
+                if kind == "begin":
+                    open_fields.append([])
+                elif kind == "end" and open_fields:
+                    fields.add("".join(open_fields.pop()), here, report)
+            elif name == "w:instrText" and open_fields:
+                open_fields[-1].append(element.text or "")
+            elif name == "w:sdt" and _shows_prompt(element):
+                prompts += 1
+                if paragraphs:
+                    paragraphs[-1][2][0] = True
+        elif name == "w:sdt" and _shows_prompt(element):
+            prompts -= 1
+        elif name == "w:p":
+            location, parts, unfilled = paragraphs.pop()
+            text = " ".join("".join(parts).split())
+            flush_changes(location, text)
+            if FIELD_ERRORS.search(text):
+                report.add("broken-reference", GATING, location, f"a reference shows an error: {quoted(text)}")
+            if unfilled[0] and text:
+                report.add("placeholder-text", GATING, location, f"a content control still shows its prompt: {quoted(text)}")
+            else:
+                check_text(report, location, text)
+    flush_changes(shown(part), "")
+
+
+def _shows_prompt(control: ET.Element) -> bool:
+    properties = child(control, "w:sdtPr")
+    return properties is not None and switched_on(child(properties, "w:showingPlcHdr"))
+
+
+def _check_drawn_text(package: Package, part: str, report: Report, location: str) -> None:
+    """The text of a SmartArt diagram."""
+    parts: list[str] = []
+    for entering, name, element in walk(package.xml(part)):
+        if name == "a:p":
+            if not entering:
+                check_text(report, location, "".join(parts))
+            parts = []
+        elif entering and name == "a:t":
+            parts.append(element.text or "")
+
+
+def _check_docx(package: Package, main: str, report: Report) -> None:
+    rels = package.relationships(main)
+    fields = _Fields()
+    stories = [main] + [part for _, part in related(rels, "header", "footer", "footnotes", "endnotes")]
+    for part in dict.fromkeys(stories):  # a header may serve several sections
+        if package.has(part):
+            _check_story(package, part, report, fields)
+    for location, name, bookmark in fields.wanted:
+        if bookmark.casefold() not in fields.bookmarks:
+            report.add("broken-reference", GATING, location,
+                       f"the {name} field points to the bookmark {shown(bookmark)}, which does not exist; "
+                       "it shows an error when the fields are updated")
+    for _, part in related(rels, "diagramData"):
+        if package.has(part):
+            _check_drawn_text(package, part, report, shown(part))
+
+    done: dict[str, bool] = {}
+    parents: dict[str, str] = {}
+    for _, part in related(rels, "commentsExtended"):
+        for element in package.xml(part).iter() if package.has(part) else ():
+            if local(element.tag) == "commentEx":
+                paragraph = _attribute(element.attrib, "paraId") or ""
+                done[paragraph] = (_attribute(element.attrib, "done") or "0").lower() not in FALSE_VALUES
+                parents[paragraph] = _attribute(element.attrib, "paraIdParent") or ""
+    for _, part in related(rels, "comments"):
+        for element in package.xml(part) if package.has(part) else ():
+            if qname(element.tag) != "w:comment":
+                continue
+            # The extension names a comment by the id of its last paragraph; a reply follows its parent.
+            ids = [_attribute(item.attrib, "paraId") or "" for item in element.iter() if qname(item.tag) == "w:p"]
+            last = ids[-1] if ids else ""
+            text = " ".join(item.text or "" for item in element.iter() if qname(item.tag) == "w:t")
+            add_comment(report, shown(part), text, done.get(last, False) or done.get(parents.get(last, ""), False))
+    check_links(package, report, shown)
+
+
+# Placeholders that a layout expects someone to fill. Date, footer, header and slide number are left out.
+FILLABLE = {"title": "title", "ctrTitle": "title", "subTitle": "subtitle", "body": "text", "obj": "content",
+            "chart": "chart", "tbl": "table", "clipArt": "picture", "dgm": "diagram", "media": "media", "pic": "picture"}
+
+
+def _check_slide(package: Package, part: str, report: Report, slide: str, *, notes: bool = False) -> None:
+    paragraph: list[str] = []
+    placeholder, filled = "", False  # of the shape being read
+    for entering, name, element in walk(package.xml(part)):
+        if name == "p:sp":
+            if not entering and not filled and not notes and placeholder in FILLABLE:
+                report.add("empty-placeholder", GATING, slide,
+                           f"the {FILLABLE[placeholder]} placeholder is empty, so the layout's prompt shows when the file is "
+                           "edited; fill it or delete it")
+            placeholder, filled = "", False
+        elif entering and name == "p:ph":
+            placeholder = element.get("type", "obj")
+        elif entering and name == "a:blip":
+            filled = True
+        elif name == "a:p":
+            if not entering:
+                text = "".join(paragraph)
+                filled = filled or bool(text.strip())
+                check_text(report, slide, text)
+            paragraph = []
+        elif entering and name == "a:t":
+            paragraph.append(element.text or "")
+        elif entering and name == "a:br":
+            paragraph.append(" ")
+
+
+def _check_pptx(package: Package, main: str, report: Report) -> None:
+    rels = package.relationships(main)
+    places: dict[str, str] = {}
+    order = [_attribute(element.attrib, "id") or "" for element in package.xml(main).iter() if qname(element.tag) == "p:sldId"]
+    for number, rid in enumerate(order, start=1):
+        kind, part, external = rels.get(rid, ("", "", True))
+        if external or not package.has(part):
+            raise WorkbookError(f"slide {number} has no part in the package")
+        slide = f"slide {number}"
+        places[part] = slide
+        if (package.xml(part).get("show") or "1").lower() in FALSE_VALUES:
+            report.add("hidden-slide", ADVISORY, slide, "the slide is hidden in the show, but it is in the file")
+        _check_slide(package, part, report, slide)
+        for kind, target in related(package.relationships(part), "notesSlide", "comments", "diagramData"):
+            if not package.has(target):
+                continue
+            if kind == "notesSlide":
+                places[target] = f"{slide} notes"
+                _check_slide(package, target, report, f"{slide} notes", notes=True)
+            elif kind == "diagramData":
+                _check_drawn_text(package, target, report, slide)
+            else:
+                # p:cm (ISO/IEC 29500) or p188:cm (MS-PPTX 2018/8, with a status and replies inside)
+                for comment in (item for item in package.xml(target) if local(item.tag) == "cm"):
+                    text = " ".join(item.text or "" for item in comment.iter() if local(item.tag) in ("text", "t"))
+                    add_comment(report, slide, text, comment.get("status") in ("resolved", "closed"))
+    check_links(package, report, lambda part: places.get(part, shown(part) or "the package"))
+
+
+DOCUMENTS = {"docx": ("document", _check_docx), "pptx": ("presentation", _check_pptx)}
+
+
+def check_document(path: Path, kind: str, *, allow: frozenset[str] = frozenset()) -> dict[str, Any]:
+    """Check one document or presentation and return its report. Never raises for a bad file."""
+    def run(path: Path, data: bytes) -> dict[str, Any]:
+        root, check = DOCUMENTS[kind]
+        package = Package(data, kind)
+        main = next((part for _, part in related(package.relationships(""), "officeDocument")), "")
+        if not package.has(main) or qname(package.xml(main).tag) != f"{'w' if kind == 'docx' else 'p'}:{root}":
+            raise WorkbookError(f"not {ARTICLE[kind]} .{kind} file (no {root} part)")
+        report = Report(path, allow)
+        check(package, main, report)
+        result = report.finish(0)
+        del result["recalculation"]
+        return result
+    return _guarded(path, run, {})
+
+
 # --- LibreOffice ------------------------------------------------------------------------------------
 
 def install_candidates() -> list[Path]:
@@ -983,6 +1380,8 @@ def run_args(args: argparse.Namespace, *, redact: Callable[[str], str] = _identi
                 return RESULT_EXIT["error"]
             soffice = [str(program)]
         reports = [check_file(path, soffice=soffice, timeout=max(1, args.timeout), allow=allow) for path in paths]
+    else:
+        reports = [check_document(path, kind, allow=allow) for path in paths]
     text = to_json(reports, redact, kind) if args.json else render_text(reports, redact)
     stream = getattr(sys.stdout, "buffer", None)
     if stream is None:
@@ -999,18 +1398,26 @@ def run_args(args: argparse.Namespace, *, redact: Callable[[str], str] = _identi
 GATING_CODES = {
     "xlsx": ("error-value", "no-cached-value", "missing-sheet", "broken-reference", "broken-name", "external-link",
              "text-number", "error-after-recalc", "stale-value"),
+    "docx": ("tracked-change", "comment", "broken-reference", "placeholder-text", "todo-marker", "linked-media",
+             "linked-content", "local-link", "attached-template"),
+    "pptx": ("comment", "empty-placeholder", "placeholder-text", "todo-marker", "linked-media", "linked-content",
+             "local-link"),
 }
 
 # The coverage-map category of each kind this module registers: `agentsmith verify discover` reads it.
 # The findings are about the file's own structure and stored content, as those of `check schema` are.
-CHECK_CATEGORIES = {"xlsx": "lint_static_analysis"}
+CHECK_CATEGORIES = {"xlsx": "lint_static_analysis", "docx": "lint_static_analysis", "pptx": "lint_static_analysis"}
 KIND_HELP = {
     "xlsx": ("check a spreadsheet for errors, stale formulas and broken links", DESCRIPTION),
+    "docx": ("check a finished document for tracked changes, comments, broken references and placeholders",
+             DOCX_DESCRIPTION),
+    "pptx": ("check a finished presentation for comments, placeholders and links that do not travel",
+             PPTX_DESCRIPTION),
 }
 
 
 def register(kinds: Any, *, redact: Callable[[str], str] = _identity) -> None:
-    """Add the `xlsx` kind to the subparsers of `agentsmith check`, which dispatches
+    """Add the `xlsx`, `docx` and `pptx` kinds to the subparsers of `agentsmith check`, which dispatches
     with `args.check_handler(args)`. `redact` is applied to everything a check prints."""
     for kind, (summary, description) in KIND_HELP.items():
         parser = kinds.add_parser(kind, help=summary, description=description)

@@ -8,8 +8,8 @@ number then fails `agentsmith verify` the same way a failing unit test does.
 `agentsmith check` is experimental. The kinds, their options and the `--json` report may
 still change between releases, for example new options or new fields in a report.
 
-Five kinds read data files. One more, `xlsx`, checks a finished workbook; it has
-[its own section](#finished-office-files).
+Five kinds read data files. Three more, `xlsx`, `docx` and `pptx`, check a finished office file; they have
+[their own section](#finished-office-files).
 
 The command uses the Python standard library only. The five data kinds read `.csv`, `.tsv` and `.tab` files,
 `.json` files that hold an array of objects, and `.jsonl` or `.ndjson` files with one object per
@@ -49,7 +49,8 @@ are shown as escapes.
 
 ```text
 agentsmith check xlsx report.xlsx
-agentsmith check xlsx report.xlsx --allow external-link --json
+agentsmith check docx proposal.docx --allow comment
+agentsmith check pptx deck.pptx --json
 ```
 
 Each command takes one or more files. A gating finding fails the check; advice is printed and does not.
@@ -58,7 +59,7 @@ fails the check. Repeat it for more codes. Exit codes: `0` passed, `1` failed, `
 an office file, damaged, password-protected, or refused as unsafe), and for `xlsx` only `3` incomplete.
 
 The files are treated as untrusted. They are read in memory under size limits, entity declarations are
-refused, and no link is followed.
+refused, and no link is followed. `docx` and `pptx` files are never opened in an office program. For `xlsx`,
 LibreOffice opens a temporary copy with macros switched off.
 
 ### Workbooks: `check xlsx`
@@ -84,6 +85,33 @@ the prefix the format asks for, as some Google Sheets exports do. Opening and sa
 Two limits: ranges given by a name, a table or whole rows are not followed when totals are checked, and
 LibreOffice counts `TRUE` as 1 in some totals where Excel skips it, so confirm such a `stale-value` in Excel.
 
+### Documents and presentations: `check docx`, `check pptx`
+
+| Fails the check | Code | Files |
+|---|---|---|
+| A tracked change was not accepted or rejected | `tracked-change` | docx |
+| A comment was left in | `comment` | both |
+| A reference shows "Error! Reference source not found" or similar, or points to a bookmark that does not exist | `broken-reference` | docx |
+| A layout placeholder was left empty | `empty-placeholder` | pptx |
+| Lorem ipsum, a prompt such as "Click to add title", or a content control that still shows its prompt | `placeholder-text` | both |
+| `TODO`, `TBD`, `TBC`, `FIXME` or `TKTK` in capitals | `todo-marker` | both |
+| A picture, sound or video is linked, not stored in the file | `linked-media` | both |
+| An embedded object or chart reads another file, or a field starts another program | `linked-content` | both |
+| A link opens a local file, a network share or `localhost`, or lacks `https://` | `local-link` | both |
+| The document loads its template from another machine | `attached-template` | docx |
+
+Advice: resolved comments (`resolved-comment`), hidden slides (`hidden-slide`), fields that read another file
+when they update (`linked-field`), a template path on the author's machine, a linked picture that is also
+stored in the file, and a video that plays from the web. Ordinary web and mail links are not reported.
+
+`docx` covers the body, headers, footers, footnotes, endnotes and text boxes. `pptx` covers the slides, hidden
+ones included, and the speaker notes. Empty placeholders in the notes are not reported.
+
+Limits: stored field errors are recognised in English, German, French, Spanish and Italian. A missing
+bookmark is found in any language. Tracked changes to a table's column grid are ignored: they name no author, and
+files exported from Google Docs carry them without anyone having tracked a change. An out-of-date table of contents and text that overflows its
+box are not found; look at the rendered pages for those.
+
 ## In a verify phase
 
 A project install generates `.harness/verify.conf`. With the data-crunching profile it holds
@@ -94,7 +122,7 @@ commented lines for each kind:
 # trace     :: ./.agentsmith/agentsmith check traced-record data/raw.csv data/clean.csv data/final.csv --key id --value 42 --expect amount=19.99
 ```
 
-An office file takes the same form, for example `report :: ./.agentsmith/agentsmith check xlsx out/report.xlsx`.
+An office file takes the same form, for example `deck :: ./.agentsmith/agentsmith check pptx out/deck.pptx`.
 
 Replace the file names, columns and figures with your own, then remove the `#`. The lines call the
 project's own launcher. On Windows the install writes `.agentsmith\agentsmith.cmd` instead. When a
@@ -107,6 +135,6 @@ SQL files and `dbt_project.yml`) as evidence. It reads no bytes of them. When ta
 it proposes one phase, `data-structure`, which runs `check schema` on the folders that hold them.
 Review it before you apply it. Discovery cannot know which output reconciles to which input, which
 column is a key, or what the control total is, so it warns until a `reconcile`, `totals`, `keys` or
-`traced-record` phase exists. In the coverage map, `check schema` and `xlsx` count as static analysis,
+`traced-record` phase exists. In the coverage map, `check schema`, `xlsx`, `docx` and `pptx` count as static analysis,
 `reconcile`, `totals` and `keys` count as tests, and `traced-record` counts as the real-path
 exercise.

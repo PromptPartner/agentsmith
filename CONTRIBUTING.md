@@ -36,7 +36,7 @@ for the same verification phases.
 ## Guard changes
 
 AgentSmith's own guards (the secret scanner, risk tiers, run budgets and run shape, checker citations,
-the hidden-test tripwire, the landing checks in `deliver`, and the workbook checks in
+the hidden-test tripwire, the landing checks in `deliver`, and the office file checks in
 `office_checks.py`) have a mutation sweep,
 `scripts/test-guard-mutations.py`. It plants one bug at a time in a throwaway copy and requires the tests
 named for that bug to fail. If you move or reword a guard, update its mutant. If you add a guard, add a

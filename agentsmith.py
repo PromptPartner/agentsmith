@@ -10683,8 +10683,8 @@ def parser() -> argparse.ArgumentParser:
     verify_apply.add_argument("--target", default=argparse.SUPPRESS)
     verify_apply.add_argument("--dry-run", action="store_true", help="show the verification-config diff without writing")
     check = sub.add_parser(
-        "check", help="experimental: run one check on data files or a workbook",
-        description="Experimental. Run one check on data files or a workbook, for a "
+        "check", help="experimental: run one check on data files, a workbook, a document or a presentation",
+        description="Experimental. Run one check on data files, a workbook, a document or a presentation, for a "
                     "verify phase. Exit 0 passed, 1 failed, 2 could not run, 3 incomplete (xlsx only). "
                     "Each kind has its own --help.")
     register_check_kinds(check)

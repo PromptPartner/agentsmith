@@ -3,6 +3,9 @@
 fail the check; hidden sheets and volatile functions are advisory; hostile archives are refused; and a
 workbook with formulas is "incomplete", never a pass, until LibreOffice has recalculated a copy.
 
+Documents and presentations: tracked changes, comments, broken references, placeholders, markers and
+links that do not travel fail the check, in every text part, and each can be allowed.
+
 Every file is built here at run time with zipfile. LibreOffice is faked by a small Python script
 that records how it was called; one test uses the real LibreOffice when it is installed."""
 
@@ -565,6 +568,7 @@ class CliTests(Base):
         spec.loader.exec_module(core)
         for command in ("agentsmith check xlsx out/report.xlsx", ".agentsmith/agentsmith check xlsx out/report.xlsx"):
             self.assertEqual(core.verification_phase_categories("spreadsheet", command), ["lint_static_analysis"])
+        self.assertEqual(core.verification_phase_categories("deck", "agentsmith check pptx out/deck.pptx"), ["lint_static_analysis"])
 
 class TotalsTests(Base):
     """Text amounts and missed rows: a total that is stored, fresh and still wrong."""
@@ -647,6 +651,293 @@ class OtherProgramsTests(Base):
     def test_an_unknown_function_still_fails(self) -> None:
         report = self.compare('<c r="A1"><f>SUMM(1,2)</f><v>3</v></c>', '<c r="A1" t="e"><f>summ(1,2)</f><v>#NAME?</v></c>')
         self.assertEqual(self.where(report, "error-after-recalc"), ["Data!A1"])
+
+
+W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+P_NS = "http://schemas.openxmlformats.org/presentationml/2006/main"
+A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
+W14_NS = "http://schemas.microsoft.com/office/word/2010/wordml"
+W15_NS = "http://schemas.microsoft.com/office/word/2012/wordml"
+MC_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+OUTSIDE = ' TargetMode="External"'
+
+
+def package(path: Path, parts: dict[str, str]) -> Path:
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in parts.items():
+            archive.writestr(name, data)
+    return path
+
+
+def word(root: str, body: str) -> str:
+    return (f'<w:{root} xmlns:w="{W_NS}" xmlns:r="{REL_NS}" xmlns:a="{A_NS}" xmlns:mc="{MC_NS}" xmlns:w14="{W14_NS}">'
+            f'{body}</w:{root}>')
+
+
+def para(text: str) -> str:
+    return f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"
+
+
+def docx(path: Path, body: str, *, stories: dict[str, str] | None = None,
+         links: tuple[tuple[str, str, str, str], ...] = (), extra: dict[str, str] | None = None) -> Path:
+    """A minimal document. `stories` maps a relationship kind (header, footnotes...) to its content."""
+    relations = list(links)
+    parts = {"[Content_Types].xml": CONTENT_TYPES,
+             "_rels/.rels": rels([("rId1", REL_NS + "/officeDocument", "word/document.xml", "")]),
+             "word/document.xml": word("document", f"<w:body>{body}</w:body>")}
+    for kind, content in (stories or {}).items():
+        relations.append((f"story-{kind}", f"{REL_NS}/{kind}", f"{kind}.xml", ""))
+        parts[f"word/{kind}.xml"] = word({"header": "hdr", "footer": "ftr"}.get(kind, kind), content)
+    parts["word/_rels/document.xml.rels"] = rels(relations)
+    return package(path, {**parts, **(extra or {})})
+
+
+class DocumentBase(Base):
+    kind = "docx"
+
+    def report(self, path: Path, *allow: str) -> dict:
+        return office_checks.check_document(path, self.kind, allow=frozenset(allow))
+
+
+class DocxTests(DocumentBase):
+    def test_clean_document_passes(self) -> None:
+        body = (para("Quarterly report") + '<w:bookmarkStart w:id="1" w:name="_Ref1"/>'
+                '<w:p><w:fldSimple w:instr=" REF _ref1 \\h "><w:r><w:t>Figure 1</w:t></w:r></w:fldSimple>'
+                '<w:hyperlink r:id="web"><w:r><w:t>Site</w:t></w:r></w:hyperlink></w:p>'
+                # Files exported from Google Docs carry this in their tables; it is no one's edit.
+                '<w:tbl><w:tblGrid><w:gridCol w:w="9"/><w:tblGridChange w:id="0"><w:tblGrid/></w:tblGridChange></w:tblGrid></w:tbl>')
+        report = self.report(docx(self.tmp / "clean.docx", body, stories={"header": para("Acme"), "comments": ""},
+                                  links=(("web", REL_NS + "/hyperlink", "https://example.com/a", OUTSIDE),)))
+        self.assertEqual((report["result"], report["findings"]), ("pass", []), report)
+
+    def test_tracked_changes_fail_in_every_text_part(self) -> None:
+        body = ('<w:p><w:ins w:id="1" w:author="A"><w:r><w:t>new</w:t></w:r></w:ins>'
+                '<w:del w:id="2" w:author="A"><w:r><w:delText>old</w:delText></w:r></w:del></w:p>'
+                '<w:p><w:pPr><w:pPrChange w:id="3" w:author="A"/></w:pPr></w:p>'
+                '<w:p><w:moveTo w:id="4" w:author="A"><w:r><w:t>moved</w:t></w:r></w:moveTo></w:p>')
+        one = '<w:p><w:ins w:id="9" w:author="A"><w:r><w:t>x</w:t></w:r></w:ins></w:p>'
+        report = self.report(docx(self.tmp / "changes.docx", body,
+                                  stories={kind: one for kind in ("header", "footer", "footnotes", "endnotes")}))
+        self.assertEqual(report["result"], "fail")
+        self.assertEqual(self.where(report, "tracked-change"),
+                         [f"word/document.xml paragraph {n}" for n in (1, 2, 3)]
+                         + [f"word/{kind}.xml paragraph 1" for kind in ("header", "footer", "footnotes", "endnotes")])
+        self.assertIn("1 insertion, 1 deletion", report["findings"][0]["message"])
+
+    def test_open_comments_fail_and_resolved_ones_are_advice(self) -> None:
+        comments = "".join(f'<w:comment w:id="{n}"><w:p w14:paraId="0000000{n}"><w:r><w:t>note {n}</w:t></w:r></w:p></w:comment>'
+                           for n in (1, 2, 3))
+        extended = (f'<w15:commentsEx xmlns:w15="{W15_NS}"><w15:commentEx w15:paraId="00000001" w15:done="0"/>'
+                    '<w15:commentEx w15:paraId="00000002" w15:done="1"/>'
+                    '<w15:commentEx w15:paraId="00000003" w15:paraIdParent="00000002" w15:done="0"/></w15:commentsEx>')
+        link = ("ex", "http://schemas.microsoft.com/office/2011/relationships/commentsExtended", "commentsExtended.xml", "")
+        path = docx(self.tmp / "comments.docx", para("x"), stories={"comments": comments}, links=(link,),
+                    extra={"word/commentsExtended.xml": extended})
+        report = self.report(path)
+        self.assertEqual((report["result"], self.codes(report)), ("fail", ["comment", "resolved-comment", "resolved-comment"]))
+        self.assertIn("note 1", report["findings"][0]["message"])
+        allowed = self.report(path, "comment")
+        self.assertEqual((allowed["result"], allowed["counts"]["advisory"]), ("pass", 3))
+
+    def test_broken_references_fail(self) -> None:
+        def field(instruction: str) -> str:
+            half = len(instruction) // 2  # Word splits an instruction over several runs
+            return ('<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+                    f"<w:r><w:instrText>{instruction[:half]}</w:instrText></w:r><w:r><w:instrText>{instruction[half:]}</w:instrText></w:r>"
+                    '<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Table 2</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>')
+        body = ("<w:p><w:r><w:t>See Error! Reference </w:t></w:r><w:r><w:t>source not found.</w:t></w:r></w:p>"
+                + para("Fehler! Verweisquelle konnte nicht gefunden werden.") + field(" REF _RefGone \\h ") + field(" PAGE ")
+                + field(" PAGEREF Kept \\h ") + para("Error! Try again."))
+        report = self.report(docx(self.tmp / "refs.docx", body,
+                                  stories={"footnotes": '<w:p><w:bookmarkStart w:id="4" w:name="Kept"/></w:p>'}))
+        self.assertEqual(report["result"], "fail")
+        self.assertEqual(self.where(report, "broken-reference"), [f"word/document.xml paragraph {n}" for n in (1, 2, 3)])
+        self.assertIn("_RefGone", report["findings"][2]["message"])
+
+    def test_placeholder_text_and_markers_fail(self) -> None:
+        def control(flag: str) -> str:
+            return f"<w:sdt><w:sdtPr>{flag}</w:sdtPr><w:sdtContent>{para('Enter the client name')}</w:sdtContent></w:sdt>"
+        body = (control("<w:showingPlcHdr/>") + control('<w:showingPlcHdr w:val="0"/>') + control("")
+                + para("Lorem ipsum dolor sit amet") + para("Launch date: TBD") + para("TODO LO QUE NECESITAS")
+                + para("see src/TODO.md and MY_TODO") + para("Click to tap the card"))
+        report = self.report(docx(self.tmp / "placeholders.docx", body, stories={"footer": para("TODO: add the address")}))
+        self.assertEqual(report["result"], "fail")
+        self.assertEqual(self.where(report, "placeholder-text"), ["word/document.xml paragraph 1", "word/document.xml paragraph 4"])
+        self.assertEqual(self.where(report, "todo-marker"), ["word/document.xml paragraph 5", "word/footer.xml paragraph 1"])
+
+    def test_text_in_a_fallback_is_counted_once(self) -> None:
+        box = f"<w:txbxContent>{para('TBD')}</w:txbxContent>"
+        body = f"<w:p><w:r><mc:AlternateContent><mc:Choice>{box}</mc:Choice><mc:Fallback>{box}</mc:Fallback></mc:AlternateContent></w:r></w:p>"
+        self.assertEqual(self.codes(self.report(docx(self.tmp / "box.docx", body))), ["todo-marker"])
+
+    def test_links_that_do_not_travel_fail(self) -> None:
+        targets = {"abs": "file:///C:/Work/Budget.xlsx", "rel": "Budget.xlsx", "share": "\\\\server\\x.docx",
+                   "host": "http://localhost:3000/", "bare": "www.example.com", "web": "https://example.com", "mail": "mailto:a@example.com",
+                   "unused": "file:///gone.docx"}
+        links = [(rid, REL_NS + "/hyperlink", target, OUTSIDE) for rid, target in targets.items()]
+        links += [("pic", REL_NS + "/image", "file:///tmp/logo.png", OUTSIDE), ("both", REL_NS + "/image", "file:///tmp/two.png", OUTSIDE),
+                  ("ole", REL_NS + "/oleObject", "https://share.example.com/book.xlsx", OUTSIDE)]
+        body = ("".join(f'<w:p><w:hyperlink r:id="{rid}"/></w:p>' for rid in targets if rid != "unused")
+                + '<a:blip r:link="pic"/><a:blip r:embed="stored" r:link="both"/><w:object r:id="ole"/>'
+                + '<w:p><w:fldSimple w:instr="INCLUDETEXT &quot;other.docx&quot;"/><w:fldSimple w:instr="DDEAUTO cmd x"/></w:p>')
+        report = self.report(docx(self.tmp / "links.docx", body, links=tuple(links)))
+        self.assertEqual(self.codes(report, "gating"), ["linked-content"] + ["local-link"] * 5 + ["linked-media", "linked-content"])
+        self.assertEqual(self.codes(report, "advisory"), ["linked-field", "linked-media"])
+        self.assertNotIn("gone.docx", json.dumps(report))
+        self.assertIn("no https://", next(f["message"] for f in report["findings"] if "www.example" in f["message"]))
+
+    def test_a_template_on_another_machine_fails(self) -> None:
+        for target, severity in (("file:///C:\\Templates\\Normal.dotm", "advisory"), ("https://example.com/t.dotm", "gating"),
+                                 ("file:///\\\\server\\t.dotm", "gating")):
+            with self.subTest(target=target):
+                report = self.report(docx(self.tmp / "template.docx", para("x"), stories={"settings": '<w:attachedTemplate r:id="t"/>'},
+                                          extra={"word/_rels/settings.xml.rels": rels([("t", REL_NS + "/attachedTemplate", target, OUTSIDE)])}))
+                self.assertEqual(self.codes(report, severity), ["attached-template"], report)
+
+    def test_the_strict_form_is_read_too(self) -> None:
+        path = docx(self.tmp / "strict.docx", '<w:p><w:ins w:id="1"/></w:p>')
+        with zipfile.ZipFile(path) as archive:
+            parts = {name: archive.read(name).decode("utf-8") for name in archive.namelist()}
+        parts["word/document.xml"] = parts["word/document.xml"].replace(W_NS, "http://purl.oclc.org/ooxml/wordprocessingml/main")
+        self.assertEqual(self.codes(self.report(package(path, parts))), ["tracked-change"])
+
+    def test_wrong_and_hostile_files_are_errors(self) -> None:
+        workbook = build(self.tmp / "book.docx", [("Data", "")])
+        self.assertIn("not a .docx", self.report(workbook)["error"])
+        text = self.tmp / "text.docx"
+        text.write_text("hello", encoding="utf-8")
+        self.assertIn("not a .docx", self.report(text)["error"])
+        entity = '<!DOCTYPE x [<!ENTITY a "b">]>' + word("document", "<w:body/>")
+        bomb = docx(self.tmp / "dtd.docx", "", extra={"word/document.xml": entity})
+        self.assertIn("DTD", self.report(bomb)["error"])
+        self.assertEqual(self.report(bomb)["result"], "error")
+        header = docx(self.tmp / "dtd2.docx", "", stories={"header": ""}, extra={"word/header.xml": entity})
+        self.assertIn("DTD", self.report(header)["error"])
+
+
+def shape(kind: str | None, text: str = "", fill: str = "") -> str:
+    placeholder = "" if kind is None else f"<p:ph {kind}/>"
+    return (f"<p:sp><p:nvSpPr><p:nvPr>{placeholder}</p:nvPr></p:nvSpPr><p:spPr>{fill}</p:spPr>"
+            f"<p:txBody><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:txBody></p:sp>")
+
+
+def pptx(path: Path, slides: list[str], *, attributes: str = "", notes: str = "", comments: tuple[str, str] | None = None,
+         links: tuple[tuple[str, str, str, str], ...] = ()) -> Path:
+    """A minimal presentation; notes, comments and links belong to the first slide."""
+    def drawn(root: str, body: str, more: str = "") -> str:
+        return f'<p:{root} xmlns:p="{P_NS}" xmlns:a="{A_NS}" xmlns:r="{REL_NS}"{more}>{body}</p:{root}>'
+    ids = "".join(f'<p:sldId id="{255 + n}" r:id="s{n}"/>' for n in range(1, len(slides) + 1))
+    parts = {"[Content_Types].xml": CONTENT_TYPES,
+             "_rels/.rels": rels([("rId1", REL_NS + "/officeDocument", "ppt/presentation.xml", "")]),
+             "ppt/presentation.xml": drawn("presentation", f"<p:sldIdLst>{ids}</p:sldIdLst>"),
+             # The first slide is stored last, so numbers must come from the slide list.
+             "ppt/_rels/presentation.xml.rels": rels([(f"s{n}", REL_NS + "/slide", f"slides/slide{len(slides) + 1 - n}.xml", "")
+                                                      for n in range(1, len(slides) + 1)])}
+    for n, body in enumerate(slides, start=1):
+        parts[f"ppt/slides/slide{len(slides) + 1 - n}.xml"] = drawn("sld", f"<p:cSld><p:spTree>{body}</p:spTree></p:cSld>", attributes if n == 1 else "")
+    relations = list(links)
+    if notes:
+        relations.append(("n", REL_NS + "/notesSlide", "../notesSlides/notesSlide1.xml", ""))
+        parts["ppt/notesSlides/notesSlide1.xml"] = drawn("notes", notes)
+    if comments:
+        relations.append(("c", comments[0], "../comments/comment1.xml", ""))
+        parts["ppt/comments/comment1.xml"] = comments[1]
+    parts[f"ppt/slides/_rels/slide{len(slides)}.xml.rels"] = rels(relations)
+    return package(path, parts)
+
+
+class PptxTests(DocumentBase):
+    kind = "pptx"
+
+    def test_clean_presentation_passes(self) -> None:
+        body = (shape('type="title"', "Results") + shape('type="sldNum" idx="12"') + shape('type="ftr"') + shape(None)
+                + shape('type="pic"', fill='<a:blipFill><a:blip r:embed="x"/></a:blipFill>'))
+        report = self.report(pptx(self.tmp / "clean.pptx", [body], notes=shape('type="body"')))
+        self.assertEqual((report["result"], report["findings"]), ("pass", []), report)
+
+    def test_empty_layout_placeholders_fail(self) -> None:
+        slides = [shape('type="title"', "Fine"), shape('type="title"', " ") + shape('idx="1"') + shape('type="pic" idx="2"')]
+        path = pptx(self.tmp / "empty.pptx", slides)
+        report = self.report(path)
+        self.assertEqual((report["result"], self.where(report, "empty-placeholder")), ("fail", ["slide 2"] * 3))
+        self.assertEqual(self.report(path, "empty-placeholder")["result"], "pass")
+
+    def test_placeholder_text_on_slides_and_in_notes_fails(self) -> None:
+        split = "<p:sp><p:txBody><a:p><a:r><a:t>Price: T</a:t></a:r><a:r><a:t>BD</a:t></a:r></a:p></p:txBody></p:sp>"
+        body = shape('type="title"', "Click to add title") + shape(None, "Lorem ipsum dolor") + split
+        report = self.report(pptx(self.tmp / "text.pptx", [body], notes=shape('type="body"', "TODO: check the figure")))
+        self.assertEqual(self.where(report, "placeholder-text"), ["slide 1", "slide 1"])
+        self.assertEqual(self.where(report, "todo-marker"), ["slide 1", "slide 1 notes"])
+
+    def test_both_kinds_of_comment(self) -> None:
+        old = f'<p:cmLst xmlns:p="{P_NS}"><p:cm authorId="0" idx="1"><p:text>old style</p:text></p:cm></p:cmLst>'
+        modern_ns = "http://schemas.microsoft.com/office/powerpoint/2018/8/main"
+        def thread(status: str, text: str) -> str:
+            return f'<x:cm id="1"{status}><x:txBody><a:p><a:r><a:t>{text}</a:t></a:r></a:p></x:txBody></x:cm>'
+        modern = (f'<x:cmLst xmlns:x="{modern_ns}" xmlns:a="{A_NS}">' + thread("", "open one")
+                  + thread(' status="resolved"', "settled") + "</x:cmLst>")
+        report = self.report(pptx(self.tmp / "old.pptx", [""], comments=(REL_NS + "/comments", old)))
+        self.assertEqual((report["result"], self.codes(report)), ("fail", ["comment"]))
+        self.assertIn("old style", report["findings"][0]["message"])
+        report = self.report(pptx(self.tmp / "new.pptx", [""], comments=(
+            "http://schemas.microsoft.com/office/2018/10/relationships/comments", modern)))
+        self.assertEqual(self.codes(report), ["comment", "resolved-comment"])
+
+    def test_linked_media_and_hidden_slides(self) -> None:
+        body = '<p:pic><a:videoFile r:link="v"/></p:pic><p:pic><a:videoFile r:link="web"/></p:pic><a:hlinkClick r:id="h"/>'
+        report = self.report(pptx(self.tmp / "media.pptx", [body], attributes=' show="0"', links=(
+            ("v", REL_NS + "/video", "file:///D:/demo.mp4", OUTSIDE), ("web", REL_NS + "/video", "https://video.example.com/1", OUTSIDE),
+            ("h", REL_NS + "/hyperlink", "notes.docx", OUTSIDE))))
+        self.assertEqual(self.codes(report, "gating"), ["linked-media", "local-link"])
+        self.assertEqual(self.codes(report, "advisory"), ["hidden-slide", "linked-media"])
+        self.assertEqual({f["where"] for f in report["findings"]}, {"slide 1"})
+
+    def test_a_missing_slide_part_is_an_error(self) -> None:
+        path = pptx(self.tmp / "gone.pptx", [""])
+        with zipfile.ZipFile(path) as archive:
+            parts = {name: archive.read(name).decode("utf-8") for name in archive.namelist() if name != "ppt/slides/slide1.xml"}
+        self.assertEqual(self.report(package(path, parts))["result"], "error")
+
+
+class DocumentCliTests(DocumentBase):
+    def agentsmith(self, *argv: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(ROOT / "agentsmith.py"), "check", *argv],
+                              capture_output=True, text=True, timeout=120, check=False)
+
+    def test_exit_codes_json_and_allow_through_agentsmith(self) -> None:
+        clean = docx(self.tmp / "clean.docx", para("Done"))
+        draft = docx(self.tmp / "draft.docx", para("Launch: TBD"))
+        deck = pptx(self.tmp / "deck.pptx", [shape('type="title"')])
+        self.assertEqual(self.agentsmith("docx", str(clean)).returncode, 0)
+        self.assertEqual(self.agentsmith("pptx", str(deck)).returncode, 1)
+        self.assertEqual(self.agentsmith("pptx", str(clean)).returncode, 2)
+        self.assertEqual(self.agentsmith("docx", str(draft), "--allow", "no-such-code").returncode, 2)
+        allowed = self.agentsmith("docx", str(draft), "--allow", "todo-marker")
+        self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
+        self.assertIn("(allowed)", allowed.stdout)
+        result = self.agentsmith("docx", str(clean), str(draft), "--json")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertEqual((data["schema_version"], data["check"], data["result"], data["passed"], data["complete"]),
+                         (1, "docx", "fail", False, True))
+        self.assertEqual([sorted(item) for item in data["files"]],
+                         [["complete", "counts", "error", "findings", "omitted", "passed", "path", "result"]] * 2)
+
+    def test_what_a_document_says_is_redacted_and_escaped(self) -> None:
+        token = "gh" + "p_" + "a1B2" * 9
+        draft = docx(self.tmp / "secret.docx", para(f"TODO {chr(0x202E)} rotate {token}"))
+        for extra in ([], ["--json"]):
+            result = self.agentsmith("docx", str(draft), *extra)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertNotIn(token, result.stdout)
+            self.assertNotIn(chr(0x202E), result.stdout)
+
+    def test_every_gating_code_can_be_allowed(self) -> None:
+        source = (ROOT / "office_checks.py").read_text(encoding="utf-8")
+        import re
+        used = set(re.findall(r'"([a-z]+(?:-[a-z]+)+|comment)", GATING', source))
+        listed = {code for codes in office_checks.GATING_CODES.values() for code in codes}
+        self.assertEqual((used - listed, listed - used), (set(), {"stale-value"}))  # stale-value picks its severity
 
 
 if __name__ == "__main__":

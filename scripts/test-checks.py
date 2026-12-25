@@ -333,7 +333,7 @@ class CliTests(Fixture):
         self.assertEqual(check_help.returncode, 0, check_help.stderr)
         for kind in KINDS:
             self.assertIn(kind, check_help.stdout)
-        for kind in ("xlsx",):  # from office_checks.py; the listing gives each its own line
+        for kind in ("xlsx", "docx", "pptx"):  # from office_checks.py; the listing gives each its own line
             self.assertRegex(check_help.stdout, rf"\n    {kind} +check a ")
             self.assertEqual(self.cli("check", kind, "--help").returncode, 0)
         core = load_core()
