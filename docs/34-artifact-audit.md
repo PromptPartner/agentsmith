@@ -111,6 +111,10 @@ because other tools use 3 for errors (pytest: internal error).
 until you replace it with a check of your project. Verify runs the pack's phases before it, so you see
 their results, and the run still ends as failed. The install says so in one line.
 
+**One pack.** `agentsmith verify --pack my-pack` runs only this pack's phases, without `unwired` and
+without the project's other checks. Use it in a skill instead of the installed path of a check. Its
+last line says that no other check ran, so it never replaces the full `agentsmith verify`.
+
 ## Packs
 
 `agentsmith install --profile software-dev --pack ./my-pack` installs a pack into one project.

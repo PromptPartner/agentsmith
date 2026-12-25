@@ -124,6 +124,17 @@ if [ "${AGENTSMITH_VERIFY_LOCK:-}" != "$LOCK" ]; then
     sleep 1
   done
   trap 'rm -f "$LOCK"' EXIT
+  # A gate in a sandbox that cannot write to the Git folder holds this lock instead.
+  SPARE="$ROOT_DIR/.harness/verify.lock"
+  while [ "$LOCK" != "$SPARE" ] && [ -f "$SPARE" ]; do
+    pid="$(sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' "$SPARE" 2>/dev/null || true)"
+    if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then break; fi
+    if ! $WAIT; then
+      echo "${RED}verify.sh: another verification gate is running in this worktree: pid $pid ($SPARE); wait for it to finish, or pass --wait${RESET}"
+      exit 2
+    fi
+    sleep 1
+  done
   export AGENTSMITH_VERIFY_LOCK="$LOCK"
 fi
 

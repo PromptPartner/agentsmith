@@ -3,6 +3,12 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-25 — Found in the records of the data pack gate: in Codex's command sandbox `agentsmith verify`
+  stopped with a Python traceback, "Operation not permitted: .git/agentsmith-verify.lock". That sandbox lets
+  commands write to the project but keeps `.git` read-only, so the lock could not be created. Agents then
+  ran verify in a temporary copy, or not at all. Fixed: verify says that the folder is not writable and holds
+  `.harness/verify.lock` instead. Every gate, also `scripts/verify.sh`, looks at both places.
+
 - [x] 2026-12-25 — Found while building a pack whose phase runs `check xlsx`: `agentsmith verify` counted
   exit code 3 ("incomplete", nothing wrong found but not proven) as a failed phase, like exit code 1. In the
   command sandboxes of Claude Code and Codex LibreOffice does not start, so such a phase could never pass

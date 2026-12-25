@@ -881,6 +881,85 @@ class VerifyLockTests(unittest.TestCase):
         finally:
             AGENTSMITH.release_verify_lock(taken)
 
+    def read_only_git(self, folder: Path) -> object:
+        """Codex's workspace-write sandbox: the project is writable, its .git folder is not."""
+        real_open = os.open
+
+        def denied(path: object, flags: int, *rest: object, **named: object) -> int:
+            if Path(str(path)).parent == folder and flags & os.O_CREAT:
+                raise PermissionError(1, "Operation not permitted", str(path))
+            return real_open(path, flags, *rest, **named)
+
+        return mock.patch.object(AGENTSMITH.os, "open", denied)
+
+    def acquire(self, **options: object) -> tuple[Path | None, str]:
+        said = io.StringIO()
+        with mock.patch.dict(os.environ), contextlib.redirect_stderr(said), contextlib.redirect_stdout(said):
+            os.environ.pop("AGENTSMITH_VERIFY_LOCK", None)
+            taken = AGENTSMITH.acquire_verify_lock(self.root, denied_seconds=0, **options)
+        return taken, said.getvalue()
+
+    def test_a_read_only_git_folder_uses_the_lock_in_the_harness_folder(self) -> None:
+        spare = self.root / ".harness" / "verify.lock"
+        with self.read_only_git(self.lock.parent):
+            taken, said = self.acquire()
+        self.assertEqual(taken, spare)
+        self.assertEqual(json.loads(spare.read_text(encoding="utf-8"))["pid"], os.getpid())
+        self.assertIn("not writable", said)
+        AGENTSMITH.release_verify_lock(taken)
+        self.assertFalse(spare.exists())
+
+    def test_a_read_only_run_still_respects_a_gate_that_holds_the_git_lock(self) -> None:
+        self.hold(os.getpid())
+        spare = self.root / ".harness" / "verify.lock"
+        with self.read_only_git(self.lock.parent), self.assertRaises(AGENTSMITH.VerifyLockHeld):
+            self.acquire()
+        self.assertFalse(spare.exists())  # nothing is left behind
+        self.assertTrue(self.lock.exists())
+        self.lock.unlink()
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        self.hold(gone.pid)  # a dead gate's lock, which this run cannot delete, does not block it
+        with self.read_only_git(self.lock.parent):
+            taken, _ = self.acquire()
+        self.assertEqual(taken, spare)
+        AGENTSMITH.release_verify_lock(taken)
+
+    def test_a_normal_gate_respects_a_read_only_run(self) -> None:
+        spare = self.root / ".harness" / "verify.lock"
+        for command in self.runners():
+            with self.subTest(runner=command[1]):
+                spare.write_text(json.dumps({"pid": os.getpid(), "started_at": "2026-12-25T10:00:00Z"}), encoding="utf-8")
+                result = self.run_gate(command)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(f"pid {os.getpid()}", result.stdout + result.stderr)
+                self.assertIn("verify.lock", result.stdout + result.stderr)
+                self.assertFalse(self.marker.exists())
+                self.assertFalse(self.lock.exists())
+                self.assertTrue(spare.exists())
+                release = threading.Timer(1.0, AGENTSMITH.remove_verify_lock_file, (spare,))
+                release.start()
+                try:
+                    result = self.run_gate(command, "--wait")
+                finally:
+                    release.join()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertTrue(self.marker.exists())
+                self.assertFalse(self.lock.exists())
+                self.marker.unlink()
+
+    def test_no_writable_place_is_a_clear_error(self) -> None:
+        real_open = os.open
+
+        def denied(path: object, flags: int, *rest: object, **named: object) -> int:
+            if flags & os.O_CREAT and str(path).endswith(".lock"):
+                raise PermissionError(1, "Operation not permitted", str(path))
+            return real_open(path, flags, *rest, **named)
+
+        with mock.patch.object(AGENTSMITH.os, "open", denied), self.assertRaisesRegex(
+                AGENTSMITH.CliError, "not writable"):
+            self.acquire()
+
     def test_a_receipt_names_its_tree_and_a_different_tree_is_refused(self) -> None:
         record = self.root.parent / "receipt"
         result = self.run_gate(self.runners()[0], "--record", str(record), "--tree-class", "disposable-fixture")

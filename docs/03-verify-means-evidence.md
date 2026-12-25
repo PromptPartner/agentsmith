@@ -134,7 +134,9 @@ lock in the worktree's own Git directory, because two gates at once (two agents,
 manual run) interleave fixtures and receipts. A second gate fails at once with exit status 2 and
 names the holder's process ID and start time; `--wait` waits instead. A lock left by a process that
 no longer runs is reclaimed. A gate that the holder itself starts, such as a phase that runs a
-gate, shares the holder's lock.
+gate, shares the holder's lock. Where the Git directory cannot be written, as in Codex's command
+sandbox, `agentsmith verify` says so and holds `.harness/verify.lock` instead. Every gate looks at
+both places, so the two kinds of gate do not run together either.
 
 A command receipt proves only the deterministic phases it captured. Browser screenshots, videos,
 manual assertions, deployed-service checks, and other runtime or visual evidence stay separate;

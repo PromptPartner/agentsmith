@@ -798,6 +798,57 @@ class PlaceholderTests(PhaseTestCase):
         self.assertNotIn("stays red", again.stdout + again.stderr)
 
 
+class OnePackTests(PhaseTestCase):
+    """`verify --pack NAME` runs one pack's phases and says that it checked nothing else."""
+
+    def install_two(self) -> None:
+        other = self.phase("other", 0).replace("packs/phases/", "packs/second/")
+        self.assert_ok(self.install("--pack", str(self.phase_pack(self.phase("first", 0), self.phase("last", 0))),
+                                    "--pack", str(self.phase_pack(other, name="second", folder="second-src"))))
+
+    def test_only_the_named_pack_runs_without_the_placeholder(self) -> None:
+        self.install_two()
+        code, output = self.verify("--pack", "phases")
+        self.assertEqual(code, 0, output)
+        for text in ("[1/2] pack-phases-first", "ran first", "[2/2] pack-phases-last", "ran last"):
+            self.assertIn(text, output)
+        self.assertNotIn("ran other", output)
+        self.assertNotIn("unwired", output)
+        last = output.strip().splitlines()[-1]
+        self.assertIn("all 2 phases of pack phases passed", last)
+        self.assertIn("no other check of the project ran", last)
+
+    def test_a_phase_that_only_looks_like_the_packs_is_left_out(self) -> None:
+        self.install_two()
+        with self.conf.open("a", encoding="utf-8") as handle:
+            handle.write(f'pack-phases-mine :: "{sys.executable}" -c "print(1)"\n')
+        code, output = self.verify("--pack", "phases", "--list")
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("pack-phases-mine", output)
+
+    def test_an_unknown_pack_is_an_error_that_names_the_installed_ones(self) -> None:
+        self.install_two()
+        code, output = self.verify("--pack", "phase")
+        self.assertEqual(code, 2, output)
+        self.assertIn("phases, second", output)
+        self.assertNotIn("ran ", output)
+
+    def test_not_proven_and_failure_count_as_in_a_full_run(self) -> None:
+        self.install_phases(self.phase("first", 3, "not_proven = 3"), self.phase("last", 0), own=None)
+        code, output = self.verify("--pack", "phases")
+        self.assertEqual(code, 3, output)
+        self.assertNotIn("passed", output)
+
+    def test_the_receipt_names_the_pack(self) -> None:
+        self.install_two()
+        code, output = self.verify("--pack", "second", "--record", str(self.root / "receipt"),
+                                   "--tree-class", "disposable-fixture")
+        self.assertEqual(code, 0, output)
+        receipt = json.loads((self.root / "receipt" / "receipt.json").read_text(encoding="utf-8"))
+        self.assertEqual(receipt["pack"], "second")
+        self.assertEqual([phase["label"] for phase in receipt["phases"]], ["pack-second-other"])
+
+
 class LockTests(PackTestCase):
     def test_lock_pins_the_copy_and_install_refuses_a_different_one(self) -> None:
         self.assert_ok(self.install("--pack", str(self.make_pack())))

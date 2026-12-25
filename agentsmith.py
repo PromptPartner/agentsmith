@@ -15,6 +15,7 @@ import difflib
 import hashlib
 import hmac
 import io
+import errno
 import json
 import os
 from pathlib import Path
@@ -9034,41 +9035,79 @@ def verify_lock_path(root: Path) -> Path:
     return root / ".harness" / "verify.lock"
 
 
-def acquire_verify_lock(root: Path, *, wait: bool = False, poll_seconds: float = 0.5) -> Path | None:
+def verify_lock_state(path: Path) -> tuple[str, dict[str, Any]]:
+    """free, live or stale, and what the lock file says about its holder."""
+    try:
+        text = path.read_text(encoding="utf-8")
+        holder = json.loads(text) if text.strip() else {}
+        age = time.time() - path.stat().st_mtime
+    except FileNotFoundError:
+        return "free", {}
+    except (OSError, ValueError):
+        holder, age = {}, 0.0
+    holder = holder if isinstance(holder, dict) else {}
+    pid = holder.get("pid")
+    stale = age > VERIFY_LOCK_EMPTY_SECONDS if pid is None else not verify_process_is_live(pid)
+    return ("stale" if stale else "live"), holder
+
+
+def acquire_verify_lock(root: Path, *, wait: bool = False, poll_seconds: float = 0.5,
+                        denied_seconds: float = 5.0 if os.name == "nt" else 0.0) -> Path | None:
     """Hold the worktree's verification lock, or fail fast naming its holder (wait with --wait).
     Two gates in one worktree interleave fixtures and receipts. A gate that the holder itself
-    started (a phase that runs the gate again) shares the holder's lock instead of waiting for it."""
-    path = verify_lock_path(root)
-    if os.environ.get("AGENTSMITH_VERIFY_LOCK") == str(path):
+    started (a phase that runs the gate again) shares the holder's lock instead of waiting for it.
+
+    A command sandbox may keep the Git folder read-only (Codex's workspace-write does). The lock is
+    then .harness/verify.lock. Every gate takes its own lock first and then looks at the other
+    place, so a sandboxed gate and a normal one still never run together. Windows also denies the
+    creation of a file that is just being deleted, so there a denial counts only after some seconds."""
+    primary, spare = verify_lock_path(root), root / ".harness" / "verify.lock"
+    if os.environ.get("AGENTSMITH_VERIFY_LOCK") == str(primary):
         return None
+    lock, deadline = primary, time.monotonic() + denied_seconds
     while True:
+        blocked = lock
         try:
-            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            descriptor = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
         except FileExistsError:
-            try:
-                text = path.read_text(encoding="utf-8")
-                holder = json.loads(text) if text.strip() else {}
-                age = time.time() - path.stat().st_mtime
-            except FileNotFoundError:
+            state, holder = verify_lock_state(lock)
+            if state == "free":
                 continue  # released between the two calls
-            except (OSError, ValueError):
-                holder, age = {}, 0.0
-            pid = holder.get("pid") if isinstance(holder, dict) else None
-            if (pid is not None and not verify_process_is_live(pid)) or (pid is None and age > VERIFY_LOCK_EMPTY_SECONDS):
-                remove_verify_lock_file(path)  # the holder is gone; reclaim its lock
+            if state == "stale":
+                try:
+                    remove_verify_lock_file(lock)  # the holder is gone; reclaim its lock
+                except PermissionError:
+                    if lock == spare:
+                        raise
+                    lock = spare
                 continue
-            if not wait:
-                raise VerifyLockHeld(
-                    f"another verification gate is running in this worktree: pid {pid}, started "
-                    f"{holder.get('started_at', 'at an unknown time') if isinstance(holder, dict) else 'at an unknown time'}"
-                    f" ({path}); wait for it to finish, or pass --wait")
-            time.sleep(poll_seconds)
+        except OSError as exc:
+            if exc.errno not in (errno.EPERM, errno.EACCES, errno.EROFS):
+                raise
+            if time.monotonic() < deadline:
+                time.sleep(0.05)
+                continue
+            if lock == spare:
+                raise CliError(f"cannot create the verification lock: {lock.parent} is not writable. Run verify where "
+                               "the project folder can be written") from exc
+            print(f"{primary.parent} is not writable here, so the verification lock is {spare}", file=sys.stderr)
+            lock = spare
             continue
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            handle.write(json.dumps({"pid": os.getpid(), "started_at": verify_timestamp(),
-                                     "runner": "agentsmith verify", "target": str(root)}) + "\n")
-        os.environ["AGENTSMITH_VERIFY_LOCK"] = str(path)  # phases started by this gate share it
-        return path
+        else:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps({"pid": os.getpid(), "started_at": verify_timestamp(),
+                                         "runner": "agentsmith verify", "target": str(root)}) + "\n")
+            blocked = spare if lock == primary else primary
+            state, holder = verify_lock_state(blocked) if primary != spare else ("free", {})
+            if state != "live":
+                os.environ["AGENTSMITH_VERIFY_LOCK"] = str(primary)  # phases started by this gate share it
+                return lock
+            remove_verify_lock_file(lock)
+        if not wait:
+            raise VerifyLockHeld(
+                f"another verification gate is running in this worktree: pid {holder.get('pid')}, started "
+                f"{holder.get('started_at', 'at an unknown time')} ({blocked}); wait for it to finish, or pass --wait")
+        time.sleep(poll_seconds)
 
 
 def remove_verify_lock_file(path: Path, *, timeout: float = 5.0) -> None:
@@ -9104,7 +9143,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     if action == "discover":
         incompatible = any(
             getattr(args, name, None)
-            for name in ("only", "list", "record", "tree_class", "plan", "dry_run")
+            for name in ("only", "pack", "list", "record", "tree_class", "plan", "dry_run")
         )
         if incompatible:
             raise CliError("verify discover accepts only --target, --json, and --save")
@@ -9112,7 +9151,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     if action == "apply":
         incompatible = any(
             getattr(args, name, None)
-            for name in ("only", "list", "record", "tree_class", "json", "save")
+            for name in ("only", "pack", "list", "record", "tree_class", "json", "save")
         )
         if incompatible:
             raise CliError("verify apply accepts only --plan, --target, and --dry-run")
@@ -9123,12 +9162,17 @@ def cmd_verify(args: argparse.Namespace) -> int:
         raise CliError("verify execution does not accept discovery/apply options")
     root = Path(args.target or os.getcwd()).resolve()
     tree_class = getattr(args, "tree_class", None)
+    args.pack = getattr(args, "pack", None)
     conf = root / ".harness" / "verify.conf"
     if not conf.exists():
         raise CliError(f"No verification config at {conf}")
     details = pack_phase_details(conf)
     phases = [(label, cmd) for label, cmd in verify_run_order(parse_verify_conf(conf), details)
-              if not args.only or args.only in label]
+              if (not args.only or args.only in label)
+              and (not args.pack or (label, cmd) in details and details[label, cmd].pack == args.pack)]
+    if args.pack and args.pack not in {detail.pack for detail in details.values()}:
+        known = ", ".join(sorted({detail.pack for detail in details.values()})) or "none"
+        raise CliError(f"no installed pack {args.pack!r} has a phase in {conf}; packs with phases: {known}")
     if args.record and args.list:
         raise CliError("--record cannot be combined with --list")
     if args.record and not tree_class:
@@ -9199,13 +9243,14 @@ def report_failed_phase(label: str, command: str, return_code: int, not_proven: 
     return 1 if return_code == NOT_PROVEN_EXIT else return_code
 
 
-def report_finished_verification(total: int, not_proven: list[str]) -> int:
+def report_finished_verification(total: int, not_proven: list[str], pack: str | None) -> int:
     """The last line of a run without a failed phase, and its exit code."""
     if not_proven:
         warn(f"nothing failed, but {len(not_proven)} of {total} verification phases not proven: "
              f"{', '.join(not_proven)}. This does not count as verified")
         return NOT_PROVEN_EXIT
-    ok(f"all {total} verification phases passed")
+    ok(f"all {total} phases of pack {pack} passed; no other check of the project ran" if pack
+       else f"all {total} verification phases passed")
     return 0
 
 
@@ -9269,6 +9314,8 @@ def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phase
             "platform": {"os": platform.system(), "python_version": platform.python_version()},
             "phases": receipt_phases,
         }
+        if args.pack:
+            receipt["pack"] = args.pack
         write_verification_receipt(receipt_path, receipt)
         active_phase: dict[str, Any] | None = None
         try:
@@ -9327,7 +9374,7 @@ def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phase
         receipt["status"] = "not-proven" if not_proven else "passed"
         receipt["completed_at"] = verify_timestamp()
         write_verification_receipt(receipt_path, receipt)
-        return report_finished_verification(len(phases), not_proven)
+        return report_finished_verification(len(phases), not_proven, args.pack)
     for index, (label, command) in enumerate(phases, 1):
         print(f"[{index}/{len(phases)}] {label}\n  {command}", flush=True)
         result = subprocess.run(command, cwd=root, shell=True, env=verify_phase_env())
@@ -9337,7 +9384,7 @@ def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phase
         if status == "not-proven":
             not_proven.append(label)
             report_not_proven(label, result.returncode)
-    return report_finished_verification(len(phases), not_proven)
+    return report_finished_verification(len(phases), not_proven, args.pack)
 
 
 def slug(value: str) -> str:
@@ -10829,11 +10876,14 @@ def parser() -> argparse.ArgumentParser:
     verify = sub.add_parser(
         "verify",
         help="run configured checks, discover coverage, or apply a reviewed discovery plan",
-        description="Run the phases in .harness/verify.conf. 'verify discover' and 'verify apply' "
+        description="Run the phases in .harness/verify.conf. Exit 0: all passed. Exit 3: nothing failed, but a "
+                    "pack's phase could not prove its result. Any other exit: a phase failed, or verify could "
+                    "not run. 'verify discover' and 'verify apply' "
                     "have their own options; see 'verify discover --help' and 'verify apply --help'.",
     )
     verify.add_argument("--target")
     verify.add_argument("--only")
+    verify.add_argument("--pack", metavar="NAME", help="run only the phases of this installed pack")
     verify.add_argument("--list", action="store_true")
     verify.add_argument("--record", metavar="DIRECTORY")
     verify.add_argument("--wait", action="store_true",
