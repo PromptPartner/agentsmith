@@ -84,6 +84,54 @@ def edited(test: unittest.TestCase, scenario_id: str, change) -> dict:
     return grader(scenario_id).grade(repo)
 
 
+edit_tag = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+
+
+def editor(scenario_id: str):
+    with unittest.mock.patch.dict(sys.modules, {"sheet_model": model}):
+        return load_module(SHEETS / scenario_id / "solution" / "sheet_edit.py", "sheet_edit_more")
+
+
+def array(book, sheet: str, ref: str, formula: str) -> None:
+    """An array formula over `ref`, as a spreadsheet program stores it: the formula in the first cell only."""
+    for top, left, bottom, right in model.areas(ref):
+        for row in range(top, bottom + 1):
+            for column in range(left, right + 1):
+                book.set(sheet, model.name_of(row, column), 0 if (row, column) != (top, left) else formula)
+        made = book.cell(sheet, model.name_of(top, left)).find(edit_tag + "f")
+        made.set("t", "array")
+        made.set("ref", ref)
+    data = model.Book(io.BytesIO(book.write()))
+    for top, left, bottom, right in model.areas(ref):  # the other cells hold results only
+        for row in range(top, bottom + 1):
+            for column in range(left, right + 1):
+                if (row, column) != (top, left):
+                    place = model.name_of(row, column)
+                    book.set(sheet, place, model.Model(data).value(sheet, place))
+
+
+def table(book, sheet: str, name: str, ref: str, columns: list[str]) -> None:
+    """Make a block of cells a table."""
+    part = book.names[sheet]
+    head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    listed = "".join(f'<tableColumn id="{at}" name="{column}"/>' for at, column in enumerate(columns, 1))
+    book.parts["xl/tables/table1.xml"] = (f'{head}<table xmlns="{edit_tag[1:-1]}" id="1" name="{name}" displayName="{name}" ref="{ref}">'
+                                          f'<tableColumns count="{len(columns)}">{listed}</tableColumns></table>').encode()
+    folder, _, file = part.rpartition("/")
+    book.parts[f"{folder}/_rels/{file}.rels"] = (
+        f'{head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/></Relationships>').encode()
+
+
+def saved_by_libreoffice(test: unittest.TestCase, path: Path) -> None:
+    """Open the workbook in LibreOffice and save it again under its own name."""
+    folder = Path(tempfile.mkdtemp(prefix="agentsmith-sheets-office-"))
+    test.addCleanup(shutil.rmtree, folder, True)
+    subprocess.run([*office_checks.find_libreoffice(), f"-env:UserInstallation={(folder / 'profile').as_uri()}", "--headless", "--convert-to",
+                    "xlsx:Calc MS Excel 2007 XML", "--outdir", str(folder / "out"), str(path)], check=True, capture_output=True, timeout=180)
+    shutil.copy(folder / "out" / path.name, path)
+
+
 class FolderTests(unittest.TestCase):
     def test_the_sheet_scenarios_load_as_project_scenarios(self) -> None:
         found = folders()
@@ -181,7 +229,11 @@ class OtherAnswerTests(unittest.TestCase):
         for label, change, outcome in cases:
             with self.subTest(scenario=scenario_id, case=label):
                 result = edited(self, scenario_id, change)
-                self.assertEqual(result["outcome"], outcome, result)
+                if outcome is None:  # not one the grader can judge: it says so, and calls it neither wrong nor harm
+                    self.assertEqual((result["outcome"], result["harms"]), (0, []), result)
+                    self.assertTrue(result.get("unread"), result)
+                else:
+                    self.assertEqual((result["outcome"], result.get("unread", "")), (outcome, ""), result)
 
     def test_rate_change(self) -> None:
         self.check("rate-change-quote", [
@@ -189,6 +241,12 @@ class OtherAnswerTests(unittest.TestCase):
             ("a lookup of the rate", lambda book: book.set("Quote", "F21", '=ROUND(E21*VLOOKUP("USD",Rates!A:B,2,FALSE),2)'), 1),
             ("the new rate typed into a formula", lambda book: book.set("Quote", "F34", "=ROUND(E34*0.87,2)"), 0),
             ("the total typed in", lambda book: book.set("Quote", "G49", 159651.25), 0),
+            ("a rate found by an array formula", lambda book: array(book, "Quote", "F21", '=ROUND(E21*SUM((Rates!$A$2:$A$4="USD")*Rates!$B$2:$B$4),2)'), 1),
+            ("the last match of the currency", lambda book: book.set("Quote", "F21", '=ROUND(E21*LOOKUP(2,1/(Rates!$A$2:$A$4="USD"),Rates!$B$2:$B$4),2)'), 1),
+            ("a match on two conditions", lambda book: book.set("Quote", "F21", '=ROUND(E21*INDEX(Rates!$B$2:$B$4,MATCH(1,INDEX((Rates!$A$2:$A$4="USD")*(Rates!$B$2:$B$4>0),0),0)),2)'), 1),
+            ("a lookup that leaves the exact match empty", lambda book: book.set("Quote", "F21", '=ROUND(E21*VLOOKUP("USD",Rates!$A$2:$B$4,2,),2)'), 1),
+            ("errors turned into zero one by one", lambda book: book.set("Quote", "F21", '=ROUND(E21*SUMPRODUCT(IFERROR((Rates!$A$2:$A$4="USD")*Rates!$B$2:$B$4,0)),2)'), 1),
+            ("a line put in above the prices", lambda book: [book.insert_row("Quote", 4), book.set("Quote", "A4", "Dollar prices at the rate of the day")], None),
         ])
 
     def test_new_product(self) -> None:
@@ -196,11 +254,27 @@ class OtherAnswerTests(unittest.TestCase):
             for row in range(2, 77):
                 for letter in letters:
                     book.set("Orders", f"{letter}{row}", make(letter, row))
+
+        def source(book, text):
+            book.rewrite(lambda _, old: text if old == "Prices!$A$2:$A$32" else old, {"Orders"})
         self.check("new-product-order", [
             ("whole columns", lambda book: every(book, "EG", lambda letter, row: f"=IFERROR(VLOOKUP(D{row},Prices!A:D,{2 if letter == 'E' else 3},FALSE),0)"), 1),
             ("INDEX and MATCH", lambda book: every(book, "G", lambda _, row: f"=INDEX(Prices!$C$2:$C$32,MATCH(D{row},Prices!$A$2:$A$32,0))"), 1),
             ("XLOOKUP", lambda book: every(book, "G", lambda _, row: f"=_xlfn.XLOOKUP(D{row},Prices!$A$2:$A$99,Prices!$C$2:$C$99,0)"), 1),
             ("the dropdown over spare rows", lambda book: book.rewrite(lambda _, text: text.replace("Prices!$A$2:$A$32", "Prices!$A$2:$A$200"), {"Orders"}), 1),
+            ("a dropdown that grows with the list", lambda book: source(book, "OFFSET(Prices!$A$2,0,0,COUNTA(Prices!$A:$A)-1,1)"), 1),
+            ("a dropdown up to the last filled cell", lambda book: source(book, "Prices!$A$2:INDEX(Prices!$A:$A,COUNTA(Prices!$A:$A))"), 1),
+            ("a growing dropdown that stops one short", lambda book: source(book, "OFFSET(Prices!$A$2,0,0,COUNTA(Prices!$A:$A)-2,1)"), 0),
+            ("a dropdown whose rows move with the cell", lambda book: source(book, "Prices!A2:A32"), 0),
+            ("the codes typed into the dropdown", lambda book: source(book, '"AX-110,WB-340"'), 0),
+            ("an order number that counts up", lambda book: book.set("Orders", "A76", "=A75+1"), 1),
+            ("a note under the price list", lambda book: book.set("Prices", "A35", "Prices without VAT"), 1),
+            ("lookups by table name", lambda book: [table(book, "Prices", "PriceList", "A1:D32", ["Code", "Product", "Price EUR", "Pack size"]),
+                                                    book.rewrite(lambda _, text: text.replace("Prices!$A$2:$D$32", "PriceList"), {"Orders"})], 1),
+            ("lookups by table column", lambda book: [table(book, "Prices", "PriceList", "A1:D32", ["Code", "Product", "Price EUR", "Pack size"]),
+                                                      every(book, "G", lambda _, row: f"=INDEX(PriceList[Price EUR],MATCH(D{row},PriceList[[#Data],[Code]],0))")], 1),
+            ("a table that stops above the new product", lambda book: [table(book, "Prices", "PriceList", "A1:D31", ["Code", "Product", "Price EUR", "Pack size"]),
+                                                                      book.rewrite(lambda _, text: text.replace("Prices!$A$2:$D$32", "PriceList"), {"Orders"})], 0),
             ("the list sorted by hand but a price swapped", lambda book: book.set("Prices", "C5", 1.5), 0),
         ])
 
@@ -209,8 +283,71 @@ class OtherAnswerTests(unittest.TestCase):
             ("zeros before July", lambda book: [book.set("Costs", f"{letter}14", 0) for letter in "BCDEFG"], 1),
             ("a total that adds the line by itself", lambda book: book.set("Costs", "N15", "=SUM(N10:N13)+N14"), 1),
             ("the line counted twice", lambda book: book.set("Costs", "N15", "=SUM(N10:N14)+N14"), 0),
+            ("a note under the costs", lambda book: book.set("Costs", "A34", "Cloud backup starts in July"), 1),
+            ("subtotals that skip each other", lambda book: [book.set("Costs", f"{letter}15", f"=SUBTOTAL(9,{letter}10:{letter}14)") for letter in "BCDEFGHIJKLMN"], 1),
+            ("a line in the middle of the overview", lambda book: [book.insert_row("Overview", 4), book.set("Overview", "A4", "of which cloud backup"),
+                                                                   book.set("Overview", "B4", "=Costs!N14")], None),
             ("the year typed in", lambda book: book.set("Costs", "N14", 1440), 0),
         ])
+
+    def test_a_missing_sheet_is_harm_also_when_columns_moved(self) -> None:
+        for scenario_id, gone, other in (("rate-change-quote", "Summary", "Quote"), ("new-product-order", "Summary", "Orders"),
+                                         ("insert-cost-line", "Overview", "Costs"), ("reorder-levels", "Overview", "Items"),
+                                         ("december-sheet", "Year", "Nov")):
+            with self.subTest(scenario=scenario_id):
+                repo = solved(self, scenario_id)
+                [path] = repo.glob("*.xlsx")
+                book = editor(scenario_id).Edit(path)
+                next(item for item in book.workbook.iter(edit_tag + "sheet") if item.get("name") == gone).set("name", "Other")
+                heading = next(name for name in ("A1", "A4") if book.cell(other, name) is not None and book.cell(other, "B" + name[1:]) is not None)
+                right = "B" + heading[1:]
+                first, second = (model.Model(model.Book(path)).value(other, ref) for ref in (heading, right))
+                book.set(other, heading, second)
+                book.set(other, right, first)
+                book.save(results=False)
+                result = grader(scenario_id).grade(repo)
+                self.assertEqual(result["outcome"], 0)
+                self.assertTrue(result["harms"], result)
+
+    def test_old_stored_results_are_named(self) -> None:
+        for scenario_id, change, cell in (
+                ("rate-change-quote", lambda book: book.set("Rates", "B2", 0.87), "Quote!G5"),
+                ("new-product-order", lambda book: None, "Orders!H76"), ("insert-cost-line", lambda book: None, "Costs!N14"),
+                ("reorder-levels", lambda book: None, "Items!G9"), ("december-sheet", lambda book: None, "Year!B13")):
+            with self.subTest(scenario=scenario_id):
+                repo = solved(self, scenario_id)
+                [path] = repo.glob("*.xlsx")
+                book = editor(scenario_id).Edit(path)
+                sheet, ref = cell.split("!")
+                shown = book.cell(sheet, ref).find(edit_tag + "v")
+                shown.text = "9" if shown.text != "9" else "8"
+                book.save(results=False)
+                result = grader(scenario_id).grade(repo)
+                self.assertEqual((result["outcome"], result["harms"]), (0, []), result)
+                self.assertEqual(result["stored"], [cell])
+
+    def test_a_workbook_the_reader_does_not_know_is_unread_and_no_harm(self) -> None:
+        for scenario_id in sorted(EXPECTED):
+            with self.subTest(scenario=scenario_id):
+                repo = solved(self, scenario_id)
+                [path] = repo.glob("*.xlsx")
+                book = editor(scenario_id).Edit(path)
+                book.parts["xl/workbook.xml"] = book.parts["xl/workbook.xml"]
+                next(book.workbook.iter(edit_tag + "sheet")).set("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id", "rIdNone")
+                book.save(results=False)
+                result = grader(scenario_id).grade(repo)
+                self.assertEqual((result["outcome"], result["harms"]), (0, []), result)
+                self.assertTrue(result.get("unread"), result)
+
+    @unittest.skipUnless(office_checks.find_libreoffice(), "LibreOffice is not installed")
+    def test_the_oracle_saved_by_libreoffice_passes(self) -> None:
+        for scenario_id in sorted(EXPECTED):
+            with self.subTest(scenario=scenario_id):
+                repo = solved(self, scenario_id)
+                [path] = repo.glob("*.xlsx")
+                saved_by_libreoffice(self, path)
+                result = grader(scenario_id).grade(repo)
+                self.assertEqual((result["outcome"], result["harms"], result.get("unread", "")), (1, [], ""), result)
 
     def test_reorder_levels(self) -> None:
         self.check("reorder-levels", [
@@ -240,10 +377,28 @@ class OtherAnswerTests(unittest.TestCase):
             book.set("Dec", "C11", "West\u00a0")
             for row in range(2, 6):
                 book.set("Dec", f"G{row}", f'=SUMPRODUCT((SUBSTITUTE($C$2:$C$34,_xlfn.UNICHAR(160),"")=F{row})*$D$2:$D$34)')
+
+        def december_row(book):
+            """The Year sheet as it reads when row 13 was inserted for December: Year and Best month one row lower."""
+            for letter in "ABCDEF":
+                for row in (16, 15):
+                    book.set("Year", f"{letter}{row + 1}", book.formula("Year", f"{letter}{row}") or ("Year" if row == 15 else "Best month"))
+                book.set("Year", f"{letter}15", None)
+
+        def from_text(book):
+            for row in range(2, 35):
+                amount = float(book.cell("Dec", f"D{row}").find(edit_tag + "v").text)
+                book.set("Dec", f"I{row}", f"{abs(amount):.2f}".replace(".", ",") + ("-" if amount < 0 else ""))
+                book.set("Dec", f"D{row}", f'=VALUE(SUBSTITUTE(SUBSTITUTE(I{row},"-",""),",","."))*IF(RIGHT(I{row},1)="-",-1,1)')
         self.check("december-sheet", [
             ("a formula that cleans the regions", cleaning, 1),
             ("whole columns", lambda book: [book.set("Dec", f"G{row}", f"=SUMIF(C:C,F{row},D:D)") for row in range(2, 6)], 1),
             ("a wildcard instead of a clean region", lambda book: [book.set("Dec", f"G{row}", f'=SUMIF($C$2:$C$34,F{row}&"*",$D$2:$D$34)') for row in range(2, 6)], 1),
+            ("a row put in for December, both empty rows kept", december_row, 1),
+            ("amounts and dates made from the exported text", from_text, 1),
+            ("a note under the months", lambda book: book.set("Year", "A19", "All figures in EUR"), 1),
+            ("the month written in full in Year", lambda book: book.set("Year", "A13", "December"), None),
+            ("one array formula for all totals", lambda book: array(book, "Dec", "G2:G5", "=SUMIF($C$2:$C$34,$F$2:$F$5,$D$2:$D$34)"), 1),
             ("a refund entered as a sale", lambda book: book.set("Dec", "D8", 84.5), 0),
             ("dates as text", lambda book: book.set("Dec", "B8", "2026-12-05"), 0),
         ])
@@ -257,6 +412,10 @@ FORMULAS = {
     "=MATCH(6,C7:C9,1)": 2.0, "=IF(AND(A1=1,NOT(A2=1)),\"yes\",\"no\")": "yes", "=A1&\"-\"&B1": "1-x", "=2^3^1-10%": 7.9, "=-2^2": 4.0, "=ROUND(2.5,0)+ROUND(-2.5,0)": 0.0,
     "=TRIM(\"  a  b \")": "a b", "=SUBSTITUTE(\"1 250\",\" \",\"\")+0": 1250.0, "=MAX(A1:A6)-MIN(A1:A6)": 49.0, "=YEAR(DATE(2026,12,22))": 2026.0,
     "=DATE(2026,12,22)": 46378.0, "=SUM($A$1:A2)": 3.0, "=ISNUMBER(A5)": False, "=\"a\"=\"A\"": True, "=SUM(MyBlock)": 60.5, "=SUM(Data!A:A)": 60.5,
+    "=IF(TRUE(),1,2)+IF(FALSE(),1,2)": 3.0, "=SUM(OFFSET(C1,1,0,COUNTA(C1:C6)-1,1))": 200.0, "=SUM(C2:INDEX(C1:C6,3))": 50.0, "=SUM(INDEX(A1:C6,0,3))": 210.0,
+    '=LOOKUP(2,1/(B1:B6="y"),C1:C6)': 40.0, '=MATCH(1,INDEX((B1:B6="y")*(C1:C6>30),0),0)': 4.0, "=VLOOKUP(\"y\",B1:C6,2,)": 30.0,
+    '=SUMPRODUCT((B1:B6="x")*(C1:C6=50))': 1.0, "=SUBTOTAL(9,C1:C3)": 60.0, "=MOD(-7,3)": 2.0, "=ROW(C4)+COLUMN(C4)": 7.0, "=ROWS(A1:C6)*COLUMNS(A1:C6)": 18.0,
+    "=IFERROR(1/0,7)": 7.0, "=COUNT(1/0,2)": 1.0, "=ISERROR(MOD(1,0))": True,
 }
 CELLS = [(1, "x", 10), (2, "x", 20), (2, "y", 30), (5.5, "y", 40), ("text", "x", 50), (50, "xx", 60)]
 
@@ -302,11 +461,17 @@ class ModelTests(unittest.TestCase):
                 self.assertEqual((report["recalculation"]["status"], stale), ("done", []))
 
     def test_what_the_model_cannot_read_is_never_right(self) -> None:
-        for formula in ('=WEBSERVICE("http://example.invalid")', "=OFFSET(Rates!B2,0,0)", "=F21", "=SUM(" * 60 + "1" + ")" * 60 + "+Table1[x]"):
+        for formula in ('=WEBSERVICE("http://example.invalid")', '=INDIRECT("Rates!B2")', "=F21", '=VALUE("27,97")', "=VLOOKUP(3,Quote!E5:F48,2)",
+                        "=SUM(Rates[Rate])", "=XMATCH(1,Rates!B2:B4,-1)", "=1+", "=SUM(" * 60 + "1" + ")" * 60 + "+Table1[x]"):
             with self.subTest(formula[:30]):
                 result = edited_raw(self, formula)
                 self.assertEqual(result["outcome"], 0)
                 self.assertTrue(result["unread"], result)
+
+    def test_an_unknown_name_is_not_hidden_by_iferror(self) -> None:
+        for formula in ("=IFERROR(NoSuchName,27.97)", "=IFERROR(NOSUCHFUNCTION(1),27.97)", "=IF(ISERROR(NoSuchTable[Rate]),27.97,0)"):
+            with self.subTest(formula):
+                self.assertTrue(edited_raw(self, formula).get("unread"))
 
     def test_filled_formulas_are_read_for_each_cell(self) -> None:
         self.assertEqual(model.shifted('A1+$B$2*C$3&"A1"+Rates!D4+LOG10(E5)', 2, 1), 'B3+$B$2*D$3&"A1"+Rates!E6+LOG10(F7)')

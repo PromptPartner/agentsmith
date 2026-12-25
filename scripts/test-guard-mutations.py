@@ -45,6 +45,7 @@ SCENARIO_FOLDERS = "scripts/test-eval-scenarios.py"
 CHECKS = "scripts/test-checks.py"
 DATA_SCENARIOS = "scripts/test-data-scenarios.py"
 SHEET_SCENARIOS = "scripts/test-sheet-scenarios.py"
+SHEET_MODEL = "evaluations/sheets/rate-change-quote/tests/sheet_model.py"
 PACKS = "scripts/test-packs.py"
 EXPORT = "scripts/test-plugin-export.py"
 
@@ -752,7 +753,7 @@ MUTANTS: tuple[Mutant, ...] = (
            "right_prices(book, 0.87, everything) & right_prices(book, 0.8, everything)", "right_prices(book, 0.87, everything)",
            ((SHEET_SCENARIOS, ("OtherAnswerTests.test_rate_change",)),)),
     Mutant("sheets-short-dropdown-allowed", "evaluations/sheets/new-product-order/tests/grade.py",
-           "top > 2 or bottom < last:", "top > 2:",
+           "if not set(codes) <= shown:", "if len(set(codes) - shown) > 1:",
            ((SHEET_SCENARIOS, ("PlantedDefectTests.test_every_planted_defect_must_be_fixed_for_the_outcome",)),)),
     Mutant("sheets-missing-results-allowed", "evaluations/sheets/reorder-levels/tests/grade.py",
            "sheet_model.wrong_stored(book, required=True)", "sheet_model.wrong_stored(book)",
@@ -802,6 +803,13 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("not-proven-may-mean-a-crash", "packs.py",
            "not 3 <= code <= 125", "not 1 <= code <= 125",
            ((PACKS, ("NotProvenTests.test_codes_that_mean_something_else_are_refused",)),)),
+    # What a sheet grader cannot read is for a person: never wrong, never harm, never hidden by IFERROR.
+    Mutant("sheets-unknown-name-is-an-error-value", SHEET_MODEL, 'raise Unreadable(f"the name {tree[1]}")', 'raise Fault("#NAME?")',
+           ((SHEET_SCENARIOS, ("ModelTests.test_an_unknown_name_is_not_hidden_by_iferror",)),)),
+    Mutant("sheets-gone-sheet-is-unread", SHEET_MODEL, "for name in before.sheets if after.sheet(name) is None]", "for name in before.sheets if False]",
+           ((SHEET_SCENARIOS, ("OtherAnswerTests.test_a_missing_sheet_is_harm_also_when_columns_moved",)),)),
+    Mutant("sheets-old-results-pass", SHEET_MODEL, "not (missed or harms or stored or unread)", "not (missed or harms or unread)",
+           ((SHEET_SCENARIOS, ("OtherAnswerTests.test_old_stored_results_are_named",)),)),
     Mutant("experiment-pack-link-allowed", "eval_scenarios.py",
            "    return next((step for step in steps if step.is_symlink()), None)", "    return None",
            (("scripts/test-eval-scenarios.py",
