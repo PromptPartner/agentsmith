@@ -3,6 +3,17 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-25 — `check xlsx` in v0.8.0 could make LibreOffice contact a server named in a workbook. Fixed in
+  v0.9.0. Until you have v0.9.0, do not run `check xlsx` on files you do not trust. (In v0.8.0,
+  `agentsmith check --help` and the docs list the command.) Found in review and reproduced with a local listener, in two steps.
+  First, LibreOffice loads linked pictures when it opens a workbook, and the check did not look for them. Now a
+  workbook with any relationship out of the package is not recalculated, unless only hyperlinks use it.
+  Second, LibreOffice chose the file format itself, so a file that also reads as a web page or a Word
+  document could still contact a server, or make LibreOffice read a local file. Now LibreOffice must read the
+  copy as a workbook, and the check refuses a file that does not start as a ZIP archive or that names
+  its main part in an unclear way. LibreOffice also gets a proxy that does not exist, and on macOS
+  runs without network.
+
 - [x] 2026-12-25 — Found while building the plugin export, by starting a test MCP server with Codex
   0.180.0: `install --pack` wrote a connector's `env = { LEDGER_TOKEN = "${LEDGER_TOKEN}" }` into
   `.codex/config.toml` as it stood. Codex expands no `${NAME}`, so the server got that text as its
@@ -712,6 +723,7 @@ been authorized, so the entries are kept here.
   2026-11-24: failed once more in a local full verify while a demo lap, a second gate and a Codex
   tester ran on the same Mac (integration head db9fcf8), then passed 3 of 3 runs alone. The margin
   still runs out under heavy local load; watch CI before treating it as fixed for good.
+  Seen once more on 2026-12-24 on a CI runner ("Git did not answer in time"); the rerun passed.
 - [ ] 2026-11-18 — Limit of the calibration staleness check (SF-09): a record goes stale when the
   configured model version differs from the calibrated one, but the version is read from the model
   name. A name with no version part, such as the alias `opus`, has an empty version, so when the
