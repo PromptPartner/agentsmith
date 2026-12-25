@@ -928,17 +928,27 @@ CHANGES = {
 FALSE_VALUES = frozenset({"0", "false", "off"})
 
 # What Word (and LibreOffice) store as the result of a field that no longer resolves. The text follows the
-# program's language; these are English, German, French, Spanish and Italian.
+# program's language; these are English, German, French, Spanish and Italian, as Word's own language files have them.
 FIELD_ERRORS = re.compile(
     r"Error[!:] (?:Reference source not found|Bookmark not defined|No text of specified style in document"
-    r"|Hyperlink reference not valid|Not a valid link|No bookmark name given)"
-    r"|No table of (?:contents|figures) entries found"
-    r"|Fehler! (?:Verweisquelle konnte nicht gefunden werden|Textmarke nicht definiert)"
-    r"|Erreur ?! (?:Source du renvoi introuvable|Signet non d\u00e9fini)"
-    r"|\u00a1Error! (?:No se encuentra el origen de la referencia|Marcador no definido)"
-    r"|Errore\. (?:L.origine riferimento non \u00e8 stata trovata|Il segnalibro non \u00e8 definito)", re.IGNORECASE)
-PROMPT = re.compile(r"Click (?:(?:here )?to (?:add|edit) .{1,60}|icon to add .{1,40})|Click or tap .{0,20}to enter .{1,20}"
-                    r"|Click or tap to (?:add|edit) .{1,40}", re.IGNORECASE)
+    r"|Hyperlink reference not valid|Not a valid link|No bookmark name given|Not a valid bookmark self-reference)"
+    r"|No table of (?:contents|figures|authorities) entries found"
+    r"|Fehler! (?:Verweisquelle konnte nicht gefunden werden|Textmarke nicht definiert"
+    r"|Kein Text mit angegebener Formatvorlage im Dokument|Ung\u00fcltiger Eigenverweis auf Textmarke)"
+    r"|Erreur ?! (?:Source du renvoi introuvable|Signet non d\u00e9fini|R\u00e9f\u00e9rence de lien hypertexte non valide"
+    r"|R\u00e9f\u00e9rence non valide pour un signet)"
+    r"|\u00a1Error! (?:No se encuentra el origen de la referencia|Marcador no definido"
+    r"|Referencia de hiperv\u00ednculo no v\u00e1lida|No hay texto con el estilo especificado en el documento)"
+    r"|Errore\. (?:L.origine riferimento non \u00e8 stata trovata|Il segnalibro non \u00e8 definito"
+    r"|Riferimento a collegamento ipertestuale non valido|Nel documento non esiste testo dello stile specificato)", re.IGNORECASE)
+# The prompts of PowerPoint, Word and LibreOffice, word for word: "Click to add a user" is an ordinary sentence.
+PROMPT = re.compile(
+    r"(?:(?:Click|Tap|Click or tap) to add (?:title|subtitle|text|notes|meeting notes|statement|quote)"
+    r"|(?:Click|Tap) icon to add (?:picture|online image|chart|table|SmartArt graphic|media|cameo)"
+    r"|Click to edit (?:Master (?:title|subtitle) style|Master text styles|statement|quote)"
+    r"|Click to edit the (?:title text|outline text|notes) format"
+    r"|Double-click to add (?:an Image|a Chart|a Spreadsheet|an Object|an Organization Chart)"
+    r"|(?:Click here|Click or tap here) to enter text|(?:Click here|Click or tap) to enter a date)\.?", re.IGNORECASE)
 LOREM = re.compile(r"\blorem ipsum\b", re.IGNORECASE)
 MARKER = re.compile(r"(?<![\w/.#-])(TODO|TBD|TBC|FIXME|TKTK)(?![\w/-])")
 FIELD_TOKEN = re.compile(r'"[^"]*"|\S+')
@@ -1024,8 +1034,8 @@ def check_links(package: Package, report: Report, place: Callable[[str], str]) -
         if posixpath.basename(folder) != "_rels" or not base.endswith(".rels"):
             continue
         owner = posixpath.join(posixpath.dirname(folder), base[:-len(".rels")])
-        outside = {rid: (kind.rpartition("/")[2], target) for rid, (kind, target, external)
-                   in package.relationships(owner).items() if external}
+        rels = package.relationships(owner)
+        outside = {rid: (kind.rpartition("/")[2], target) for rid, (kind, target, external) in rels.items() if external}
         if not outside:
             continue
         uses: dict[str, list[ET.Element]] = {}
@@ -1037,13 +1047,22 @@ def check_links(package: Package, report: Report, place: Callable[[str], str]) -
         for rid, (kind, target) in outside.items():
             if owner and rid not in uses:
                 continue
-            finding = _link_finding(kind, target, uses.get(rid, []))
+            elements = uses.get(rid, [])
+            stored = bool(elements) and all(_stored_copy(element, rels) for element in elements)
+            finding = _link_finding(kind, target, stored)
             if finding and (owner, finding[0], target) not in seen:
                 seen.add((owner, finding[0], target))
                 report.add(finding[0], finding[1], place(owner), f"{finding[2]}: {shown(target)}")
 
 
-def _link_finding(kind: str, target: str, elements: list[ET.Element]) -> tuple[str, str, str] | None:
+def _stored_copy(element: ET.Element, rels: dict[str, tuple[str, str, bool]]) -> bool:
+    """Whether an element that names an outside picture also names one inside the file: r:embed beside
+    r:link in a drawing, r:id beside r:href in the older VML."""
+    return any(key.startswith("{") and local(key) in ("embed", "id") and value in rels and not rels[value][2]
+               for key, value in element.attrib.items())
+
+
+def _link_finding(kind: str, target: str, stored: bool) -> tuple[str, str, str] | None:
     local_only = leaves_the_file_behind(target)
     if kind == "hyperlink":
         if not local_only:
@@ -1058,7 +1077,7 @@ def _link_finding(kind: str, target: str, elements: list[ET.Element]) -> tuple[s
             return "attached-template", GATING, "opening the document loads a template from another machine"
         return "attached-template", ADVISORY, "the document names a template on the author's machine; it opens without it"
     if kind in ("image", "video", "audio", "media"):
-        if elements and all(_attribute(element.attrib, "embed") for element in elements):
+        if stored:
             return "linked-media", ADVISORY, f"the {kind} is linked, and a copy is stored in the file"
         if kind == "video" and not local_only:
             return "linked-media", ADVISORY, "the video plays from the web, so it needs a connection"

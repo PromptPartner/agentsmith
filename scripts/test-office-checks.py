@@ -831,7 +831,7 @@ class DocxTests(DocumentBase):
                     f"<w:r><w:instrText>{instruction[:half]}</w:instrText></w:r><w:r><w:instrText>{instruction[half:]}</w:instrText></w:r>"
                     '<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Table 2</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>')
         body = ("<w:p><w:r><w:t>See Error! Reference </w:t></w:r><w:r><w:t>source not found.</w:t></w:r></w:p>"
-                + para("Fehler! Verweisquelle konnte nicht gefunden werden.") + field(" REF _RefGone \\h ") + field(" PAGE ")
+                + para("No table of authorities entries found.") + field(" REF _RefGone \\h ") + field(" PAGE ")
                 + field(" PAGEREF Kept \\h ") + para("Error! Try again."))
         report = self.report(docx(self.tmp / "refs.docx", body,
                                   stories={"footnotes": '<w:p><w:bookmarkStart w:id="4" w:name="Kept"/></w:p>'}))
@@ -844,7 +844,8 @@ class DocxTests(DocumentBase):
             return f"<w:sdt><w:sdtPr>{flag}</w:sdtPr><w:sdtContent>{para('Enter the client name')}</w:sdtContent></w:sdt>"
         body = (control("<w:showingPlcHdr/>") + control('<w:showingPlcHdr w:val="0"/>') + control("")
                 + para("Lorem ipsum dolor sit amet") + para("Launch date: TBD") + para("TODO LO QUE NECESITAS")
-                + para("see src/TODO.md and MY_TODO") + para("Click to tap the card"))
+                + para("see src/TODO.md and MY_TODO") + para("Click to tap the card")
+                + para("Click to add a user to the group.") + para("Click here to edit your billing address."))
         report = self.report(docx(self.tmp / "placeholders.docx", body, stories={"footer": para("TODO: add the address")}))
         self.assertEqual(report["result"], "fail")
         self.assertEqual(self.where(report, "placeholder-text"), ["word/document.xml paragraph 1", "word/document.xml paragraph 4"])
@@ -860,7 +861,7 @@ class DocxTests(DocumentBase):
                    "host": "http://localhost:3000/", "bare": "www.example.com", "web": "https://example.com", "mail": "mailto:a@example.com",
                    "unused": "file:///gone.docx"}
         links = [(rid, REL_NS + "/hyperlink", target, OUTSIDE) for rid, target in targets.items()]
-        links += [("pic", REL_NS + "/image", "file:///tmp/logo.png", OUTSIDE), ("both", REL_NS + "/image", "file:///tmp/two.png", OUTSIDE),
+        links += [("stored", REL_NS + "/image", "media/two.png", ""), ("pic", REL_NS + "/image", "file:///tmp/logo.png", OUTSIDE), ("both", REL_NS + "/image", "file:///tmp/two.png", OUTSIDE),
                   ("ole", REL_NS + "/oleObject", "https://share.example.com/book.xlsx", OUTSIDE)]
         body = ("".join(f'<w:p><w:hyperlink r:id="{rid}"/></w:p>' for rid in targets if rid != "unused")
                 + '<a:blip r:link="pic"/><a:blip r:embed="stored" r:link="both"/><w:object r:id="ole"/>'
@@ -870,6 +871,23 @@ class DocxTests(DocumentBase):
         self.assertEqual(self.codes(report, "advisory"), ["linked-field", "linked-media"])
         self.assertNotIn("gone.docx", json.dumps(report))
         self.assertIn("no https://", next(f["message"] for f in report["findings"] if "www.example" in f["message"]))
+
+    def test_a_linked_picture_with_a_stored_copy_is_advice(self) -> None:
+        def picture(stored: str) -> dict:
+            body = f'<w:p><w:pict><v:imagedata xmlns:v="urn:schemas-microsoft-com:vml" r:id="{stored}" r:href="web"/></w:pict></w:p>'
+            return self.report(docx(self.tmp / "vml.docx", body, links=(
+                ("web", REL_NS + "/image", "https://example.com/a.png", OUTSIDE), ("own", REL_NS + "/image", "media/a.png", ""))))
+        report = picture("own")
+        self.assertEqual((report["result"], self.codes(report)), ("pass", ["linked-media"]))
+        self.assertEqual(picture("web")["result"], "fail")  # both names lead outside, so nothing is stored
+
+    def test_word_field_errors_in_five_languages(self) -> None:
+        # The texts Word itself stores (taken from its language files, Word for Mac).
+        for text in ("Error! Not a valid bookmark self-reference.", "Fehler! Verweisquelle konnte nicht gefunden werden.",
+                     "Fehler! Kein Text mit angegebener Formatvorlage im Dokument.", "Erreur ! Signet non d\u00e9fini.",
+                     "\u00a1Error! Referencia de hiperv\u00ednculo no v\u00e1lida.", "Errore. Il segnalibro non \u00e8 definito."):
+            with self.subTest(text=text):
+                self.assertEqual(self.codes(self.report(docx(self.tmp / "field.docx", para(text)))), ["broken-reference"])
 
     def test_a_template_on_another_machine_fails(self) -> None:
         for target, severity in (("file:///C:\\Templates\\Normal.dotm", "advisory"), ("https://example.com/t.dotm", "gating"),
@@ -949,6 +967,9 @@ class PptxTests(DocumentBase):
 
     def test_placeholder_text_on_slides_and_in_notes_fails(self) -> None:
         split = "<p:sp><p:txBody><a:p><a:r><a:t>Price: T</a:t></a:r><a:r><a:t>BD</a:t></a:r></a:p></p:txBody></p:sp>"
+        for prompt in ("Click to edit Master title style", "Click icon to add picture", "Tap to add text", "Click or tap here to enter text."):
+            report = self.report(pptx(self.tmp / "prompt.pptx", [shape(None, prompt)]))
+            self.assertEqual(self.codes(report), ["placeholder-text"], prompt)
         body = shape('type="title"', "Click to add title") + shape(None, "Lorem ipsum dolor") + split
         report = self.report(pptx(self.tmp / "text.pptx", [body], notes=shape('type="body"', "TODO: check the figure")))
         self.assertEqual(self.where(report, "placeholder-text"), ["slide 1", "slide 1"])

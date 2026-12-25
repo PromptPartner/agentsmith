@@ -388,6 +388,8 @@ MUTANTS: tuple[Mutant, ...] = (
            ((OFFICE, ("CliTests.test_register_adds_xlsx_kind_and_redacts_what_it_prints",)),)),
     Mutant("xlsx-json-unredacted", XLSX, '"message": redact(finding["message"])', '"message": finding["message"]',
            ((OFFICE, ("CliTests.test_register_adds_xlsx_kind_and_redacts_what_it_prints",)),)),
+    Mutant("office-linked-picture-counts-as-stored", XLSX, "and value in rels and not rels[value][2]", "",
+           ((OFFICE, ("DocxTests.test_a_linked_picture_with_a_stored_copy_is_advice",)),)),
     Mutant("xlsx-text-number", XLSX, "if not header and len(value) <= 64 and NUMBER_TEXT.fullmatch(value.strip()):", "if False:",
            ((OFFICE, ("TotalsTests.test_text_amounts_inside_a_total_fail",)),)),
     Mutant("xlsx-range-stops-early", XLSX, "if location != where(cell.sheet, cell.ref):", "if False:",
