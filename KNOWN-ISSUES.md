@@ -3,6 +3,24 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-25 — Found in the real Hermes 1.1.1 run: Hermes replaces a whole `AGENTS.md` with a
+  "blocked" note when an HTML comment in it holds the word "system", "secret", "hidden", "ignore" or
+  "override". The first comment of `core/` says "system-evolution mindset", so Hermes reads none of the
+  rules in a project that was installed for coding agents. The block written by
+  `install --agent hermes` leaves the source comments out, and doctor reports
+  `assistant-rules-blocked`. Fix direction: reword that comment in `core/`.
+
+- [ ] 2026-12-25 — Found while writing guard vectors for the assistants: `secret-exposure` blocks a read
+  of a file in `~/.ssh/`, but not a search over the folder itself (`grep -r x ~/.ssh`, `rg x ~/.aws`, or
+  a search tool with that folder as its path). All clients are affected. Fix direction: treat a
+  recursive read of a folder that holds secrets as a read of the files in it.
+
+- [ ] 2026-12-25 — Known limits of the OpenClaw and Hermes support (experimental): both tools run every
+  call when the guard plugin is not loaded, and doctor reads files, so it cannot see that; `update` and
+  `status` do not cover the assistants; one OpenClaw workspace is managed at a time; only macOS was
+  tried with the real tools. Fix direction: have the plugin write a "loaded" note that doctor can read,
+  and add the assistants to the update plan.
+
 - [x] 2026-12-23 — Found in the review of packs: `install --without-pack` leaves the empty
   `.agents/`, `.agents/skills/` and `.claude/skills/` folders that the pack install created. Fixed:
   a pack install records the skill folders it created (`pack_folders` in the install state), and

@@ -116,6 +116,10 @@ its own working directory.
 - FreeHand runs on macOS and Linux (and Linux under WSL2). Its certification is pending: the evidence
   so far is fixture tests, not a recorded FreeHand session.
 
+**OpenClaw and Hermes (experimental)** are personal assistants, not coding agents. They have their own
+group, `--agent assistant`, and stay outside `--agent all`. See
+[personal assistants](37-personal-assistants.md).
+
 ## Operating systems and evidence
 
 Conformance runs natively on Ubuntu, macOS, and Windows, including spaces/Unicode, CRLF foreign

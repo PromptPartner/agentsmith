@@ -32,6 +32,11 @@ OpenCode, JetBrains Junie, Zed, Jules, Pi, and FreeHand. Tabby and LM Studio are
 model backends. LM Studio, Ollama, and other local providers are reported only as part of a
 client-plus-model scenario.
 
+OpenClaw and Hermes are personal assistants. The registry lists them apart, under `assistants`, with
+certification pending: real runs used a local stub model, not a real one
+([personal assistants](37-personal-assistants.md)). `agentsmith compatibility --agent assistant` prints
+their entries.
+
 ## Canonical instructions and adapters
 
 `AGENTS.md` is the one portable, independently editable instruction artifact. Direct consumers

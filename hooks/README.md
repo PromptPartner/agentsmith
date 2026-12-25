@@ -184,6 +184,8 @@ How the guard is wired:
 | Claude Code | `.claude/settings.local.json` (`~/.claude/settings.json` for `--global`) | `PreToolUse`, no matcher, so every tool including MCP tools; `"onFailure": "block"` |
 | Codex | `.codex/hooks.json` (`$CODEX_HOME/hooks.json` for `--global`) | `PreToolUse`, matcher `*`: shell, `apply_patch` and MCP tools |
 | FreeHand | `$FREEHAND_HOME/config.json`, `--global` only | `pre_bash`; FreeHand's only tool is bash |
+| OpenClaw (experimental) | a plugin named in `openclaw.json` | `before_tool_call`, every tool ([setup](../docs/37-personal-assistants.md)) |
+| Hermes (experimental) | a plugin in `~/.hermes/plugins`, enabled in `config.yaml` | `pre_tool_call`, every tool |
 
 The hook command holds paths on this machine, so a project's Claude guard goes in
 `.claude/settings.local.json`, the file Claude Code keeps for one person. Codex has no such file
