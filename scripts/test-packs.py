@@ -15,6 +15,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tomllib
 import textwrap
 import unittest
 
@@ -212,6 +213,27 @@ class InstallTests(PackTestCase):
         self.assert_ok(self.install("--without-pack", "data-checks"))
         self.assertFalse((self.target / ".mcp.json").exists())
         self.assertFalse((self.target / ".codex").exists())
+
+    def test_removal_deletes_the_empty_skill_folders_the_pack_created(self) -> None:
+        def folders() -> set[str]:
+            return {path.relative_to(self.target).as_posix() for path in self.target.rglob("*") if path.is_dir()}
+
+        self.assert_ok(self.install())
+        before = folders()
+        self.assert_ok(self.install("--pack", str(self.make_pack())))
+        self.assertTrue((self.target / ".agents" / "skills" / "reconcile").is_dir())
+        self.assert_ok(self.install("--without-pack", "data-checks"))
+        self.assertEqual(folders(), before)
+        self.assertNotIn("pack_folders", self.state())
+
+    def test_removal_keeps_a_skill_folder_that_existed_before(self) -> None:
+        self.assert_ok(self.install())
+        (self.target / ".claude" / "skills").mkdir(parents=True)
+        self.assert_ok(self.install("--pack", str(self.make_pack())))
+        self.assert_ok(self.install("--without-pack", "data-checks"))
+        self.assertTrue((self.target / ".claude" / "skills").is_dir())
+        self.assertEqual(list((self.target / ".claude" / "skills").iterdir()), [])
+        self.assertFalse((self.target / ".agents").exists())
 
     def test_a_shared_file_changed_after_install_keeps_the_change(self) -> None:
         self.assert_ok(self.install("--pack", str(self.make_pack())))
@@ -457,6 +479,51 @@ class RefusalTests(PackTestCase):
                 codex.write_text(text, encoding="utf-8")
                 self.assert_refused_without_writes("--pack", str(self.make_pack(f"quoted-{index}")),
                                                    message="already exists in .codex/config.toml")
+
+    def connector_pack(self, name: str, body: str) -> Path:
+        start, end = BASE_MANIFEST.index("[connectors.ledger]"), BASE_MANIFEST.index("[[verify]]")
+        return self.make_pack(name, BASE_MANIFEST[:start] + body + "\n" + BASE_MANIFEST[end:])
+
+    def test_codex_gets_variable_references_in_its_own_fields(self) -> None:
+        """Codex does not expand ${NAME}: it names the variables a server needs in other fields."""
+        source = self.connector_pack("references", """[connectors.ledger]
+command = "npx"
+args = ["-y", "ledger-mcp@1.2.3"]
+env = { LEDGER_TOKEN = "${LEDGER_TOKEN}", LEDGER_MODE = "read" }
+
+[connectors.books]
+type = "http"
+url = "https://books.example/mcp"
+headers = { Authorization = "Bearer ${BOOKS_TOKEN}", X-Team = "${TEAM_ID}", X-Client = "agentsmith" }
+""")
+        self.assert_ok(self.install("--pack", str(source)))
+        codex = tomllib.loads((self.target / ".codex" / "config.toml").read_text(encoding="utf-8"))["mcp_servers"]
+        self.assertEqual(codex, {
+            "ledger": {"command": "npx", "args": ["-y", "ledger-mcp@1.2.3"], "env_vars": ["LEDGER_TOKEN"],
+                       "env": {"LEDGER_MODE": "read"}},
+            "books": {"url": "https://books.example/mcp", "bearer_token_env_var": "BOOKS_TOKEN",
+                      "env_http_headers": {"X-Team": "TEAM_ID"}, "http_headers": {"X-Client": "agentsmith"}}})
+        servers = json.loads((self.target / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+        self.assertEqual(servers["ledger"]["env"]["LEDGER_TOKEN"], "${LEDGER_TOKEN}")  # Claude expands it
+        self.assertEqual(servers["books"]["headers"]["Authorization"], "Bearer ${BOOKS_TOKEN}")
+
+    def test_a_reference_codex_cannot_take_is_refused_for_codex_only(self) -> None:
+        stdio = '[connectors.ledger]\ncommand = "npx"\nargs = ["-y", "ledger-mcp@1.2.3"{}]\nenv = {{ {} }}\n'
+        remote = '[connectors.ledger]\ntype = "{}"\nurl = "https://books.example/{}"\nheaders = {{ {} }}\n'
+        cases = {
+            "renamed": stdio.format("", 'TEAM = "${LEDGER_TEAM}"'),
+            "part": stdio.format("", 'LABEL = "id:${TEAM_ID}"'),
+            "fallback": stdio.format("", 'LABEL = "${LABEL:-none}"'),
+            "argument": stdio.format(', "--team=${TEAM_ID}"', ""),
+            "address": remote.format("http", "${TEAM_ID}", ""),
+            "header": remote.format("http", "mcp", 'X-Key = "key ${TOKEN}"'),
+            "sse": remote.format("sse", "mcp", ""),
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                source = self.connector_pack(name, body)
+                self.assert_refused_without_writes("--pack", str(source), message="--agent claude")
+        self.assert_ok(self.install("--pack", str(self.root / "renamed"), agents="claude"))
 
     def test_every_line_break_python_splits_on_is_refused_in_line_based_fields(self) -> None:
         breaks = ("\\u000b", "\\u000c", "\\u001c", "\\u001d", "\\u001e", "\\u0085", "\\u2028", "\\u2029")

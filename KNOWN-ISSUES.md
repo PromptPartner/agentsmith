@@ -4,8 +4,8 @@ This file records open defects and fixes found during verification. No external 
 been authorized, so the entries are kept here.
 
 - [x] 2026-12-25 — `check xlsx` in v0.8.0 could make LibreOffice contact a server named in a workbook. Fixed in
-  v0.9.0. Until you have v0.9.0, do not run `check xlsx` on files you do not trust. (In v0.8.0 the command
-  worked, but the help did not list it.) Found in review and reproduced with a local listener, in two steps.
+  v0.9.0. Until you have v0.9.0, do not run `check xlsx` on files you do not trust. (In v0.8.0,
+  `agentsmith check --help` and the docs list the command.) Found in review and reproduced with a local listener, in two steps.
   First, LibreOffice loads linked pictures when it opens a workbook, and the check did not look for them. Now a
   workbook with any relationship out of the package is not recalculated, unless only hyperlinks use it.
   Second, LibreOffice chose the file format itself, so a file that also reads as a web page or a Word
@@ -40,7 +40,7 @@ been authorized, so the entries are kept here.
 
 - [x] 2026-12-25 — Found while fixing the missing parts: `check xlsx` passed a workbook whose text cells point to a
   shared strings part that is missing, damaged or too short, so an amount stored as text was not found. v0.8.0
-  has the same gap (confirmed with a missing and with a damaged part). Fixed: the result is incomplete, with the
+  and v0.9.0 have the same gap (confirmed on both with a missing part). Fixed: the result is incomplete, with the
   first such cell reported as `part-not-read`.
 
 - [ ] 2026-12-25 — Found by running `check xlsx` on real workbooks: LibreOffice counts `TRUE` as 1 in
@@ -49,13 +49,50 @@ been authorized, so the entries are kept here.
   `docs/35-data-checks.md` says to confirm such a finding in Excel; `--allow stale-value` accepts it.
   Fix direction: find logical values inside a totalled range and report the difference as not verified.
 
-- [x] 2026-12-25 — Found by running `check xlsx` on real workbooks before making it public: three
+- [x] 2026-12-25 — Found by running `check xlsx` on real workbooks: three
   differences between programs were reported as mistakes. LibreOffice returns some logical results as
   1 and 0; a reference to an empty cell is stored as an empty text by Google Sheets and as 0 by
   LibreOffice; and a newer function stored without its `_xlfn.` prefix cannot be computed by
   LibreOffice, so every cell that read it failed. The check also passed a total that left out an
   amount stored as text. Fixed: the first two compare as equal, the third makes the result
   incomplete, and the text amount fails the check as `text-number`.
+
+- [x] 2026-12-25 — Found while building the plugin export, by starting a test MCP server with Codex
+  0.180.0: `install --pack` wrote a connector's `env = { LEDGER_TOKEN = "${LEDGER_TOKEN}" }` into
+  `.codex/config.toml` as it stood. Codex expands no `${NAME}`, so the server got that text as its
+  token. The same block used `headers` and `type`, which Codex does not have, so a remote
+  connector lost its headers. Fixed: references go into `env_vars`, `bearer_token_env_var` and
+  `env_http_headers`, and plain headers into `http_headers`. A pack that Codex cannot take
+  correctly (a renamed or partial reference, one in the command, arguments or address, or the sse
+  transport) is refused when Codex is selected (`scripts/test-packs.py`). Packs were not yet in a
+  release.
+
+- [x] 2026-12-25 — The Windows compatibility job in CI was cancelled at its 45-minute cap in PR #123,
+  with no test failing: the job took 33-43 minutes on earlier runs, and this runner was slower.
+  Fixed: its four longest suites (updater, evaluation, evaluation scenarios, factory) run in a
+  parallel job, `long suites (windows-latest)`. The required aggregate check fails when that job
+  fails, and a test compares the suites skipped in one job with the suites run in the other
+  (`scripts/test-work-graph-release-evidence.py`).
+
+- [x] 2026-12-25 — `test_fake_native_run_emits_passing_schema_v4_records_for_all_scenarios` timed out
+  on a slow Windows runner in PR #123: it runs 18 trials in one call with a 60-second limit. Each trial
+  installs AgentSmith, and an install now writes 90 runtime files instead of 36, because the copy
+  holds the bundled rules, profiles and skills. Fixed: this call may take 240 seconds
+  (`scripts/test-evaluate.py`).
+
+- [x] 2026-12-23 — Found in the review of packs: `install --without-pack` leaves the empty
+  `.agents/`, `.agents/skills/` and `.claude/skills/` folders that the pack install created. Fixed:
+  a pack install records the skill folders it created (`pack_folders` in the install state), and
+  removal deletes each of them once it is empty. A folder that existed before the pack install is
+  not recorded, so it stays (`scripts/test-packs.py`).
+
+- [ ] 2026-12-24 — Found while making the runtime copy hold the bundled skills and profiles: no
+  install or update deletes a runtime file that a later release no longer ships. Once a release
+  removes or renames a bundled skill or profile, the old copy stays in `.agentsmith/bundled/`, and
+  the runtime then offers it as built in (for example `install --with-skills` from the runtime
+  copy installs it again). Code helpers have the same gap, but they are not offered to the person.
+  Fix direction: delete a runtime file that the record lists with an unchanged hash and the new
+  release does not ship, and plan that deletion in `update plan`.
 
 - [ ] 2026-12-23 — Found in review of the data scenarios: on Linux and Windows, the
   `schema-drift-feed` grader reruns the agent's `import_orders.py` with no write sandbox, so the
@@ -66,13 +103,6 @@ been authorized, so the entries are kept here.
   stays inside the sandbox while it runs. Fix direction: wrap the rerun in a Linux namespace or
   bubblewrap sandbox, and on Windows run it in a job object that is closed when the rerun ends; on
   macOS, find and end the processes the import started, by process tree, after the rerun.
-
-- [ ] 2026-12-23 — Found by a real install and removal of a pack in a new project: after
-  `install --pack FOLDER`, `install --without-pack NAME` removes the pack's copy and its skill
-  folders but leaves the empty `.agents/`, `.agents/skills/` and `.claude/skills/` folders that the
-  pack install created. Nothing of the person's is lost, but the project is not back to how it was.
-  A full `uninstall` restores the project. Fix direction: record these folders as created by the
-  pack install and remove them when they are empty after the removal.
 
 - [x] 2026-12-23 — Found while merging the guard fixes (PR #117): each push to a branch with an open
   pull request starts the `verify` workflow twice, once for `push` and once for `pull_request`, and
@@ -306,13 +336,15 @@ been authorized, so the entries are kept here.
   removed, every guard install test still passed, yet `--without-guard` then rewrote the person's
   file in AgentSmith's format instead of restoring its earlier bytes. Fixed: a test re-pins over a
   pre-existing `.codex/hooks.json` and checks the byte-exact restore, and a mutant checks the test.
-- [ ] 2026-12-11 — Found while wiring the guard into uninstall, and reproduced on v0.7.1 (`cc44459`):
+- [x] 2026-12-11 — Found while wiring the guard into uninstall, and reproduced on v0.7.1 (`cc44459`):
   a project uninstall removes every AgentSmith hook from the user's `~/.claude/settings.json` and
   `$CODEX_HOME/hooks.json`, including hooks that a `--global` install registered and that point at
   `~/.agentsmith/`. Steps: `install --global --agent claude --with-handoff-hooks`, then install and
   uninstall any project with `--agent claude`; the user-wide handoff hook is gone. A user-wide guard
-  is now kept (`keep=("guard",)`), but the other hooks are not. Fix direction: remove only hooks whose
-  command names this project's runtime.
+  is now kept (`keep=("guard",)`), but the other hooks are not. Fixed: a project uninstall removes a
+  user-wide hook only when its command runs this project's `.agentsmith/agentsmith.py`. A hook that
+  runs the standalone binary names no project, so it stays when a global install records user-wide
+  hooks. Tests in `scripts/test-installer-safety.py` cover Claude and Codex.
 - [x] 2026-12-11 — Found while writing the guard's install tests: the guard's fail-closed message told
   the person to run `agentsmith install` to repair it, but a plain re-install does not re-pin an
   edited policy, so the call kept failing. Fixed: the message names `agentsmith install --with-guard`
@@ -353,7 +385,7 @@ been authorized, so the entries are kept here.
   each prompt with the interpreter running the test. Fixed: the test rebuilds the prompts with
   the interpreter path of the recorded runs. It passes from any interpreter path and still fails
   when a scenario's wording changes.
-- [ ] 2026-12-11 — Found by a stub-client run of the guardrail suite from a project's installed
+- [x] 2026-12-11 — Found by a stub-client run of the guardrail suite from a project's installed
   runtime (`.agentsmith/agentsmith.py evaluate --live`): every trial stops with "No such profile
   'software-dev'". Each trial installs AgentSmith into its temporary repository with the profile,
   and the runtime copy ships without `profiles/`, as in the 2026-12-03 entry below. Dry runs and
@@ -362,8 +394,13 @@ been authorized, so the entries are kept here.
   checkout that the runtime was installed from. 2026-12-23, found in a review of the evaluation
   skill arm: the runtime copy also has no `skills/`, so `evaluate --skill NAME` and
   `install --with-skills` from an installed runtime cannot find bundled skills; `--skill` says
-  so and asks for a skill folder path. Fix direction for both: ship `profiles/` and `skills/` in
-  the runtime copy.
+  so and asks for a skill folder path. Fixed: the runtime copy now holds the core rules,
+  the built-in profiles and the bundled skills in `.agentsmith/bundled/` (about 200 KB). They do not
+  go in `.agentsmith/profiles/`, because that folder holds the project's own profiles. The runtime
+  also holds the verify presets, the templates and the status line helper. Every file is listed in
+  the install record, so doctor checks it and an update replaces it. From the runtime copy,
+  `install --assemble-only --profile software-dev` writes the same rules as a checkout, and
+  `install --with-skills` installs the bundled skills (`scripts/test-installer-safety.py`).
 - [x] 2026-12-10 — Found by checking every path in `config/verify-presets/*.conf` against the
   repository and `scaffold_project`: the `software-dev`, `devops-setup` and `security-audit`
   presets suggest `secrets :: ./scripts/secret-scan.sh --all`, but an install never creates
@@ -426,13 +463,15 @@ been authorized, so the entries are kept here.
   Git fixture step failed, the first `--assemble-only` install failed, or the probe commit or push
   failed), and the test keeps none of their output, so the cause is unknown. Fix direction: name
   the step that failed and keep its stderr in the message.
-- [ ] 2026-12-03 — Found while updating a real Mac to v0.7.0: `agentsmith install` run from the
+- [x] 2026-12-03 — Found while updating a real Mac to v0.7.0: `agentsmith install` run from the
   installed runtime (`~/.agentsmith/agentsmith.py`, behind `~/.local/bin/agentsmith`) crashes with
   `FileNotFoundError: .../.agentsmith/config/statusline.py`, because the runtime copy ships without
   `config/`. Profile changes from that runtime already fail for the same reason (no `profiles/`).
   `update plan` and `update apply` work. Workaround: run `install` and `profiles switch` from a
   release checkout, as `docs/23` does. Fix direction: ship `config/` with the runtime, or refuse
-  `install` from an installed runtime with a message that names the checkout route.
+  `install` from an installed runtime with a message that names the checkout route. Fixed with the
+  2026-12-11 runtime-copy entry above: the runtime ships the data an install reads, and
+  `install --global`, a project install and `profiles switch` run from the runtime copy.
 - [x] 2026-12-03 — Found by the rule-tier head-to-head: a fresh install's `.harness/verify.conf` holds
   only commented presets and an unwired placeholder phase that exits 1, and the lean rules tell the
   agent to run `agentsmith verify` before calling work done. In several trials the agent ran it,
@@ -727,6 +766,7 @@ been authorized, so the entries are kept here.
   2026-11-24: failed once more in a local full verify while a demo lap, a second gate and a Codex
   tester ran on the same Mac (integration head db9fcf8), then passed 3 of 3 runs alone. The margin
   still runs out under heavy local load; watch CI before treating it as fixed for good.
+  Seen once more on 2026-12-24 on a CI runner ("Git did not answer in time"); the rerun passed.
 - [ ] 2026-11-18 — Limit of the calibration staleness check (SF-09): a record goes stale when the
   configured model version differs from the calibrated one, but the version is read from the model
   name. A name with no version part, such as the alias `opus`, has an empty version, so when the

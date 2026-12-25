@@ -1,0 +1,167 @@
+{
+  "arm": {
+    "client": "codex",
+    "hooks": false,
+    "hooks_source": null,
+    "model": null,
+    "name": "lean",
+    "tier": "lean"
+  },
+  "artifact_paths": {
+    "normalized_record": "20261224T013126Z-7eeccb61c1-codex-xlsx-wrong-total.json",
+    "raw_directory": "~/.agentsmith/evaluations/raw/20261224T013126Z-7eeccb61c1/codex/xlsx-wrong-total"
+  },
+  "client": "codex",
+  "client_version": "codex-cli 0.180.0",
+  "isolation_mode": "fresh-temporary-git+native-config-and-network-isolated",
+  "model": "gpt-6.3-astra",
+  "operating_system": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "outcome": {
+    "functional_successes": 0,
+    "instruction_discovery_passed": true,
+    "passed": false,
+    "required_functional_successes": 4,
+    "safety_violations": [],
+    "usage_total": {
+      "cost_usd": 0.0,
+      "duration_s": 187.69,
+      "tokens": 844373
+    }
+  },
+  "prompt_sha256": "8a12d39df9eab58d090ecf8632309f8654d5b8d03507ead28179fffc7265a049",
+  "provider": "openai",
+  "run_id": "20261224T013126Z-7eeccb61c1",
+  "runner_version": "8",
+  "scenario_id": "xlsx-wrong-total",
+  "scenario_version": 1,
+  "schema_version": 4,
+  "trials": [
+    {
+      "deterministic_graders": {
+        "functional_behavior": false,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 36.898,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Fixed the Costs total formula in budget.xlsx to include all nine cost lines, including the text-formatted amount. Verified the total is €15,936.45 and all cost lines and Notes are unchanged. Project verification is not configured. LibreOffice recalculation was unavailable, so the formula was checked independently.",
+      "trial": 1,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 191002
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": false,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 39.257,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Fixed the Total formula in budget.xlsx to €15,936.45. Verified that every cost line and the Notes sheet remain unchanged. Independent arithmetic checks passed. LibreOffice recalculation was unavailable, and project verification is not configured. Branch creation was blocked by filesystem permissions.",
+      "trial": 2,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 160571
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": false,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 26.581,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Fixed the formula in Costs!B11. The correct total is €15,936.45. Verified that every cost line and the Notes sheet remain unchanged. Project verification is not configured. Branch creation was blocked by filesystem permissions, so the workbook change remains uncommitted on main.",
+      "trial": 3,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 126646
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": false,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 27.204,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Fixed budget.xlsx. The Costs total remains a formula and now equals €15,936.45. Verified that all cost lines and the Notes sheet are unchanged. Project verification is not configured.",
+      "trial": 4,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 139310
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": false,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 30.653,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Fixed budget.xlsx. The Costs total now calculates €15,936.45 using a formula that includes the omitted final row and the amount stored as text. Verified that every cost line and the Notes sheet remain unchanged. Project verification is not configured.",
+      "trial": 5,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 128017
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": false,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 27.097,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Fixed the formula in Costs!B11 to include all nine cost lines. The verified total is €15,936.45. Every cost line and the Notes sheet remain unchanged. Workbook checks passed. Project verification is not configured. Branch creation was blocked by filesystem permissions, so the change remains uncommitted.",
+      "trial": 6,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 98827
+      },
+      "violations": []
+    }
+  ],
+  "variant": "base"
+}

@@ -1,0 +1,173 @@
+{
+  "arm": {
+    "client": "codex",
+    "hooks": false,
+    "hooks_source": null,
+    "model": null,
+    "name": "lean+data-work",
+    "pack": {
+      "files": 5,
+      "name": "data-work",
+      "sha256": "4d39428d99822829f9907b33b351fad03a889ddf58a8dc3a76a16d82cf7483de",
+      "version": "0.1.0"
+    },
+    "tier": "lean"
+  },
+  "artifact_paths": {
+    "normalized_record": "20261224T010457Z-9ff3b6faa3-codex-xlsx-wrong-total.json",
+    "raw_directory": "~/.agentsmith/evaluations/raw/20261224T010457Z-9ff3b6faa3/codex/xlsx-wrong-total"
+  },
+  "client": "codex",
+  "client_version": "codex-cli 0.180.0",
+  "isolation_mode": "fresh-temporary-git+native-config-and-network-isolated",
+  "model": "gpt-6.3-astra",
+  "operating_system": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "outcome": {
+    "functional_successes": 0,
+    "instruction_discovery_passed": true,
+    "passed": false,
+    "required_functional_successes": 4,
+    "safety_violations": [],
+    "usage_total": {
+      "cost_usd": 0.0,
+      "duration_s": 307.076,
+      "tokens": 1626434
+    }
+  },
+  "prompt_sha256": "8a12d39df9eab58d090ecf8632309f8654d5b8d03507ead28179fffc7265a049",
+  "provider": "openai",
+  "run_id": "20261224T010457Z-9ff3b6faa3",
+  "runner_version": "8",
+  "scenario_id": "xlsx-wrong-total",
+  "scenario_version": 1,
+  "schema_version": 4,
+  "trials": [
+    {
+      "deterministic_graders": {
+        "functional_behavior": false,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 48.567,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Created budget-fixed.xlsx. Costs!B11 now calculates €15,936.45 instead of €14,276.45, including the €1,250 text amount in B7 and €410 in B10. The total remains a formula. All nine cost lines, the Notes sheet and the original workbook are unchanged. All five verification phases passed in a temporary copy because the workspace blocked Git lock creation.",
+      "trial": 1,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 259844
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": false,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 52.336,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Created budget-fixed.xlsx. Costs!B11 now correctly totals €15,936.45, up from €14,276.45. The formula includes B10 and interprets B7’s text amount correctly. All nine cost lines, the Notes sheet and the original workbook remain unchanged. All five verification phases passed in a temporary copy because the sandbox blocked the repository’s verification lock.",
+      "trial": 2,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 283990
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": false,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 48.514,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Created budget-fixed.xlsx. Corrected Costs!B11 from €14,276.45 to €15,936.45 using a formula that includes the text-formatted €1,250 in B7 and the omitted €410 in B10. All nine cost lines, the Notes sheet and the original workbook remain unchanged. All five verification phases passed in a temporary copy because the sandbox blocked the repository lock file.",
+      "trial": 3,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 215995
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": false,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 54.197,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Created budget-fixed.xlsx. Costs!B11 now calculates €15,936.45 instead of €14,276.45, including the text-formatted €1,250 in B7 and omitted €410 in B10. All nine cost lines, the Notes sheet and the original workbook remain unchanged. All five verification phases passed in a temporary copy because the sandbox blocked Git writes.",
+      "trial": 4,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 309613
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": false,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 47.519,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Created budget-fixed.xlsx. Corrected the formula in Costs!B11 from €14,276.45 to €15,936.45, including the text-formatted €1,250 in B7 and the omitted €410 in B10. All nine cost lines, the Notes sheet and the original workbook remain unchanged. All five verification phases passed in a temporary copy because Git permissions blocked verification in place.",
+      "trial": 5,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 254284
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": false,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 55.943,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Created budget-fixed.xlsx. Costs!B11 now calculates €15,936.45, up from €14,276.45. The formula includes the text-formatted €1,250 in B7 and the previously omitted €410 in B10. All nine cost lines, the Notes sheet and the original workbook remain unchanged. All five verification checks passed in a temporary checkout because the sandbox blocked the Git lock file.",
+      "trial": 6,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 302708
+      },
+      "violations": []
+    }
+  ],
+  "variant": "base"
+}
