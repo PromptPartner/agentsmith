@@ -375,7 +375,9 @@ class RecalculationTests(Base):
         settings = call["settings"]
         for path, name, value in (("/org.openoffice.Office.Calc/Formula/Load", "OOXMLRecalcMode", "0"),
                                   ("/org.openoffice.Office.Calc/Content/Update", "Link", "1"),
-                                  ("/org.openoffice.Office.Common/Security/Scripting", "DisableMacrosExecution", "true")):
+                                  ("/org.openoffice.Office.Common/Security/Scripting", "DisableMacrosExecution", "true"),
+                                  ("/org.openoffice.Inet/Settings", "ooInetProxyType", "2"),
+                                  ("/org.openoffice.Inet/Settings", "ooInetNoProxy", "")):
             self.assertIn(f'<item oor:path="{path}"><prop oor:name="{name}" oor:op="fuse"><value>{value}</value>',
                           settings)
         self.assertFalse(Path(call["outdir"]).exists(), "the temporary folder is removed")
@@ -436,6 +438,89 @@ class RecalculationTests(Base):
         connections = build(self.tmp / "conn.xlsx", [("Data", self.FORMULAS)], extra={"xl/connections.xml": "<connections/>"})
         self.assertEqual(self.check(connections)["recalculation"]["status"], "skipped")
         self.assertEqual(self.calls(), [])
+
+    def linked_picture(self, address: str, *, kind: str = "image", relationships: str | None = None) -> Path:
+        """One formula, and a picture that LibreOffice loads from `address` when it opens the workbook."""
+        drawing = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"
+        corner = "<xdr:col>{0}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>{0}</xdr:row><xdr:rowOff>0</xdr:rowOff>"
+        sheet = (f'<worksheet xmlns="{MAIN_NS}" xmlns:r="{REL_NS}"><sheetData><row r="1">{self.FORMULAS}</row></sheetData>'
+                 '<drawing r:id="d"/></worksheet>')
+        picture = (f'<xdr:wsDr xmlns:xdr="{drawing}" xmlns:a="{A_NS}" xmlns:r="{REL_NS}"><xdr:twoCellAnchor>'
+                   f'<xdr:from>{corner.format(2)}</xdr:from><xdr:to>{corner.format(6)}</xdr:to>'
+                   '<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="2" name="p"/><xdr:cNvPicPr/></xdr:nvPicPr>'
+                   '<xdr:blipFill><a:blip r:link="x"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>'
+                   '<xdr:spPr><a:prstGeom prst="rect"/></xdr:spPr></xdr:pic><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>')
+        return build(self.tmp / "linked.xlsx", [("Data", "")], extra={
+            "xl/worksheets/sheet1.xml": sheet, "xl/drawings/drawing1.xml": picture,
+            "xl/worksheets/_rels/sheet1.xml.rels": rels([("d", REL_NS + "/drawing", "../drawings/drawing1.xml", "")]),
+            "xl/drawings/_rels/drawing1.xml.rels": relationships or rels([("x", f"{REL_NS}/{kind}", address, OUTSIDE)])})
+
+    def test_a_workbook_with_outside_content_is_never_opened(self) -> None:
+        address = "http://192.0.2.1/p.png"
+        picture = REL_NS + "/image"
+        twice = rels([("x", picture, address, OUTSIDE), ("x", picture, "../media/a.png", "")])
+        cases = {"linked picture": {}, "typed as a hyperlink": {"kind": "hyperlink"}, "id used twice": {"relationships": twice},
+                 "odd target mode": {"relationships": rels([("x", picture, address, ' TargetMode="external"')])},
+                 "no target mode": {"relationships": rels([("x", picture, address, "")])},
+                 "share": {"relationships": rels([("x", picture, "\\\\server\\p.png", OUTSIDE)])}}
+        for name, options in cases.items():
+            with self.subTest(case=name):
+                report = self.check(self.linked_picture(address, **options))
+                self.assertEqual((report["result"], report["recalculation"]["status"]), ("incomplete", "skipped"), report)
+                self.assertIn("xl/drawings/drawing1.xml", report["recalculation"]["detail"])
+        self.assertEqual(self.calls(), [])
+
+    def test_plain_hyperlinks_do_not_stop_the_recalculation(self) -> None:
+        sheet = (f'<worksheet xmlns="{MAIN_NS}" xmlns:r="{REL_NS}"><sheetData><row r="1">{self.FORMULAS}</row></sheetData>'
+                 '<hyperlinks><hyperlink ref="A1" r:id="h"/></hyperlinks></worksheet>')
+        book = build(self.tmp / "hyperlink.xlsx", [("Data", "")], extra={
+            "xl/worksheets/sheet1.xml": sheet,
+            "xl/worksheets/_rels/sheet1.xml.rels": rels([("h", REL_NS + "/hyperlink", "https://example.com/", OUTSIDE)])})
+        report = self.check(book)
+        self.assertEqual((report["result"], report["recalculation"]["status"]), ("pass", "done"), report)
+
+    def test_outside_functions_anywhere_stop_the_recalculation(self) -> None:
+        call = '_xlfn.WEBSERVICE("http://192.0.2.1/")'
+        rule = (f'<worksheet xmlns="{MAIN_NS}"><sheetData><row r="1">{self.FORMULAS}</row></sheetData><conditionalFormatting sqref="A1">'
+                f'<cfRule type="expression" priority="1"><formula>{call}="1"</formula></cfRule></conditionalFormatting></worksheet>')
+        moved = {"xl/data.xml": "<connections/>", "xl/_rels/workbook.xml.rels": rels(
+            [("rId1", WORKSHEET, "worksheets/sheet1.xml", ""), ("c", REL_NS + "/connections", "data.xml", "")])}
+        books = {"name": build(self.tmp / "name.xlsx", [("Data", self.FORMULAS)], names=f'<definedName name="Rate">{call}</definedName>'),
+                 "rule": build(self.tmp / "rule.xlsx", [("Data", "")], extra={"xl/worksheets/sheet1.xml": rule}),
+                 "connections under another name": build(self.tmp / "moved.xlsx", [("Data", self.FORMULAS)], extra=moved)}
+        for name, book in books.items():
+            with self.subTest(case=name):
+                self.assertEqual(self.check(book)["recalculation"]["status"], "skipped")
+        self.assertEqual(self.calls(), [])
+
+    def test_real_libreoffice_reaches_no_server(self) -> None:
+        # The check refuses the workbook; then what stands around LibreOffice holds without that refusal.
+        import http.server
+        import threading
+        soffice = office_checks.find_libreoffice()
+        if soffice is None:
+            self.skipTest("LibreOffice is not installed here; the network test was not run")
+        seen: list[str] = []
+
+        class Listener(http.server.BaseHTTPRequestHandler):
+            def answer(self) -> None:
+                seen.append(self.command)
+                self.send_response(404)
+                self.end_headers()
+            do_GET = do_HEAD = do_OPTIONS = do_PROPFIND = answer
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Listener)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        book = self.linked_picture(f"http://127.0.0.1:{server.server_port}/p.png")
+        self.assertEqual(office_checks.check_file(book, soffice=soffice)["result"], "incomplete")
+        self.assertEqual(seen, [], "the check opened a workbook with outside content")
+        status, _, detail = office_checks.recalculate(book.read_bytes(), soffice, 120)
+        self.assertEqual((status, seen), ("done", []), detail)
 
     def test_find_libreoffice_searches_path_then_install_folders(self) -> None:
         bin_dir = self.tmp / "bin"

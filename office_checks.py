@@ -7,9 +7,10 @@ office program, and no link is followed.
 `xlsx` reads an .xlsx package with zipfile and ElementTree. Gating findings fail the check; advisory
 findings are printed and do not. Formula results are trusted only after LibreOffice has recalculated
 a copy, so a workbook with formulas is "incomplete", never a pass, when LibreOffice is missing.
-LibreOffice never opens the original file. It is not cut off from the network, so a workbook that
-would read from outside (links to other workbooks, data connections, WEBSERVICE, RTD, DDE) is not
-recalculated.
+LibreOffice never opens the original file. It loads linked pictures and other outside content when it opens
+a workbook, so a workbook with anything of that kind (any relationship out of the package that is not a plain
+hyperlink, data connections, WEBSERVICE, RTD, DDE) is not recalculated. A proxy that does not exist, and on
+macOS a sandbox without network, stand behind that rule.
 
 Exit codes: 0 pass, 1 fail, 2 error (unreadable or refused input), 3 incomplete.
 """
@@ -72,6 +73,13 @@ PROFILE_SETTINGS = (
     ("/org.openoffice.Office.Calc/Content/Update", "Link", "1"),  # 1: never update links
     ("/org.openoffice.Office.Common/Security/Scripting", "DisableMacrosExecution", "true"),
     ("/org.openoffice.Office.Common/Security/Scripting", "MacroSecurityLevel", "3"),
+    # A second layer behind outside_content(): web requests go to a proxy that does not exist (port 9, discard).
+    ("/org.openoffice.Inet/Settings", "ooInetProxyType", "2"),
+    ("/org.openoffice.Inet/Settings", "ooInetNoProxy", ""),
+    ("/org.openoffice.Inet/Settings", "ooInetHTTPProxyName", "127.0.0.1"),
+    ("/org.openoffice.Inet/Settings", "ooInetHTTPProxyPort", "9"),
+    ("/org.openoffice.Inet/Settings", "ooInetHTTPSProxyName", "127.0.0.1"),
+    ("/org.openoffice.Inet/Settings", "ooInetHTTPSProxyPort", "9"),
 )
 
 DESCRIPTION = (
@@ -389,11 +397,15 @@ def column_letters(number: int) -> str:
     return letters
 
 
+# Formulas outside the cells: conditional formats and data validation, and their newer x14 forms (xm:f).
+RULE_FORMULAS = frozenset({"f", "formula", "formula1", "formula2"})
+
+
 class _SheetTarget:
     """Streams one worksheet and hands each cell on; no tree is built. Any DTD is refused."""
 
-    def __init__(self, sheet: str, on_cell: Callable[[Cell], None]) -> None:
-        self.sheet, self.on_cell = sheet, on_cell
+    def __init__(self, sheet: str, on_cell: Callable[[Cell], None], on_rule: Callable[[str, str], None] | None = None) -> None:
+        self.sheet, self.on_cell, self.on_rule = sheet, on_cell, on_rule
         self.row, self.column = 0, 0
         self.in_cell = False
         self.capture: list[str] | None = None
@@ -424,6 +436,9 @@ class _SheetTarget:
             self.phonetic = True
         elif self.in_cell and name == "t" and not self.phonetic:
             self.capture = self.inline_parts
+        elif not self.in_cell and self.on_rule and name in RULE_FORMULAS:
+            self.rule_parts: list[str] = []
+            self.capture = self.rule_parts
 
     def data(self, text: str) -> None:
         if self.capture is not None:
@@ -431,7 +446,10 @@ class _SheetTarget:
 
     def end(self, tag: str) -> None:
         name = local(tag)
-        if name in ("f", "v", "t"):
+        if not self.in_cell and self.on_rule and name in RULE_FORMULAS and self.capture is not None:
+            self.capture = None
+            self.on_rule(self.sheet, "".join(self.rule_parts))
+        elif name in ("f", "v", "t"):
             self.capture = None
         elif name == "rPh":
             self.phonetic = False
@@ -479,13 +497,13 @@ class Workbook:
         self.sheet_names = {sheet["name"].casefold() for sheet in self.sheets}
         self._shared: list[str] | None = None
 
-    def cells(self, on_cell: Callable[[Cell], None]) -> None:
+    def cells(self, on_cell: Callable[[Cell], None], on_rule: Callable[[str, str], None] | None = None) -> None:
         for sheet in self.sheets:
             if sheet["kind"] != "worksheet":
                 continue  # chart and dialog sheets hold no cells
             if not sheet["part"] or not self.package.has(sheet["part"]):
                 raise WorkbookError(f"the sheet {shown(sheet['name'])} has no part in the package")
-            parser = ET.XMLParser(target=_SheetTarget(sheet["name"], on_cell))
+            parser = ET.XMLParser(target=_SheetTarget(sheet["name"], on_cell, on_rule))
             try:
                 parser.feed(self.package.read(sheet["part"]))
                 parser.close()
@@ -579,6 +597,69 @@ def where(sheet: str, ref: str) -> str:
     return f"{shown(quoted)}!{ref}"
 
 
+# --- Outside content ---------------------------------------------------------------------------------
+
+HYPERLINKS = frozenset({"hyperlink", "hlinkClick", "hlinkHover", "hlinkMouseOver"})
+OUTSIDE_TARGET = re.compile(r"\s*(?:[A-Za-z][A-Za-z0-9+.\-]*:|\\\\|//)")
+
+
+class _UsesTarget:
+    """Whether any element but a hyperlink names one of these relationship ids."""
+
+    def __init__(self, ids: set[str]) -> None:
+        self.ids, self.loaded = ids, False
+
+    def start(self, tag: str, attrib: dict[str, str]) -> None:
+        if local(tag) not in HYPERLINKS and not self.ids.isdisjoint(attrib.values()):
+            self.loaded = True
+
+    def doctype(self, name: str, pubid: str, system: str) -> None:
+        raise _DoctypeRefused()
+
+    def close(self) -> None:
+        return None
+
+
+def outside_content(package: Package) -> str | None:
+    """Why LibreOffice might reach outside the package when it opens this workbook, or None.
+
+    Every .rels part is read entry by entry, not through relationships(): LibreOffice takes the first of two
+    entries with one id, loads a linked picture whatever type the entry claims, and accepts any TargetMode
+    spelling (all observed). So only an entry that is typed as a hyperlink and used by hyperlinks alone is
+    let through.
+    """
+    for info in list(package.names.values()):
+        name = info.filename
+        if not name.casefold().endswith(".rels"):
+            continue
+        folder, base = posixpath.split(name)
+        owner = posixpath.join(posixpath.dirname(folder), base[:-len(".rels")])
+        hyperlinks = set()
+        for item in package.xml(name).iter():
+            if local(item.tag) != "Relationship":
+                continue
+            kind = item.get("Type", "").rpartition("/")[2]
+            target = item.get("Target", "")
+            if kind in ("connections", "queryTable"):
+                return "it has data connections"
+            if item.get("TargetMode", "Internal") == "Internal" and not OUTSIDE_TARGET.match(target):
+                continue
+            if kind != "hyperlink":
+                return f"{shown(owner) or 'the package'} loads outside content ({shown(kind, 40)}): {shown(target)}"
+            hyperlinks.add(item.get("Id", ""))
+        if hyperlinks:
+            uses = _UsesTarget(hyperlinks)
+            parser = ET.XMLParser(target=uses)
+            try:
+                parser.feed(package.read(owner) if package.has(owner) else b"")
+                parser.close()
+            except (_DoctypeRefused, ET.ParseError):
+                uses.loaded = True  # not readable, so not known to be harmless
+            if uses.loaded:
+                return f"{shown(owner)} loads outside content through a link typed as a hyperlink"
+    return None
+
+
 # --- The check -------------------------------------------------------------------------------------
 
 class Report:
@@ -658,6 +739,9 @@ def _check(path: Path, data: bytes, soffice: list[str] | None, timeout: int, all
         blocked.append("it links to another workbook")
     if book.package.has("xl/connections.xml"):
         blocked.append("it has data connections (xl/connections.xml)")
+    outside_part = outside_content(book.package)
+    if outside_part:
+        blocked.append(outside_part)
 
     for name in book.names:
         label = shown(name["name"])
@@ -665,6 +749,8 @@ def _check(path: Path, data: bytes, soffice: list[str] | None, timeout: int, all
         problems = []
         if not text:
             problems.append("it is empty")
+        if OUTSIDE.search(without_strings(text)) or is_dde(text):
+            blocked.append(f"the defined name {label} reads from outside the file")
         if name["local"] is not None and not (name["local"].isdigit() and int(name["local"]) < len(book.sheets)):
             problems.append(f"it belongs to sheet number {shown(name['local'])}, which does not exist")
         if "#REF!" in without_strings(text).upper():
@@ -728,7 +814,11 @@ def _check(path: Path, data: bytes, soffice: list[str] | None, timeout: int, all
         if outside:
             blocked.append(f"{location} calls {outside.group(1).upper()}(), which reads from outside the file")
 
-    book.cells(on_cell)
+    def on_rule(sheet: str, text: str) -> None:
+        if OUTSIDE.search(without_strings(text)) or is_dde(text):
+            blocked.append(f"a conditional format or validation rule on {shown(sheet)} reads from outside the file")
+
+    book.cells(on_cell, on_rule)
     if totals.columns:
         check_totals(book, totals, report)
 
@@ -1196,6 +1286,10 @@ def check_document(path: Path, kind: str, *, allow: frozenset[str] = frozenset()
 
 # --- LibreOffice ------------------------------------------------------------------------------------
 
+SANDBOX = "/usr/bin/sandbox-exec"
+NO_NETWORK = "(version 1)(allow default)(deny network* (remote ip))(deny network* (local ip))"
+
+
 def install_candidates() -> list[Path]:
     """Where LibreOffice is usually installed, when it is not on PATH."""
     paths = [Path("/Applications/LibreOffice.app/Contents/MacOS/soffice"),
@@ -1278,8 +1372,13 @@ def recalculate(data: bytes, soffice: list[str], timeout: int) -> tuple[str, byt
         (profile / "user" / "registrymodifications.xcu").write_text(profile_settings(), encoding="utf-8")
         command = [*soffice, "--headless", "--norestore", "--nolockcheck", "--nodefault", "--nologo",
                    f"-env:UserInstallation={profile.as_uri()}", "--convert-to", "xlsx", "--outdir", str(out), str(source)]
+        # The last layer, where it costs nothing: macOS can take the network away from one program. When the
+        # sandbox cannot start (inside another sandbox, for example), LibreOffice runs without it.
+        sandboxed = sys.platform == "darwin" and os.access(SANDBOX, os.X_OK)
         try:
-            code, output = _run(command, timeout, root)
+            code, output = _run([SANDBOX, "-p", NO_NETWORK, *command] if sandboxed else command, timeout, root)
+            if sandboxed and code and "sandbox-exec:" in output:
+                code, output = _run(command, timeout, root)
         except OSError as exc:
             return "failed", None, f"LibreOffice could not start: {shown(str(exc))}. {INSTALL_HINT}"
         result = out / "workbook.xlsx"

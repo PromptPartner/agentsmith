@@ -60,7 +60,10 @@ an office file, damaged, password-protected, or refused as unsafe), and for `xls
 
 The files are treated as untrusted. They are read in memory under size limits, entity declarations are
 refused, and no link is followed. `docx` and `pptx` files are never opened in an office program. For `xlsx`,
-LibreOffice opens a temporary copy with macros switched off.
+LibreOffice opens a temporary copy with macros switched off, and only when the workbook holds nothing that
+could make it contact another machine: a linked picture or object, a data connection, or a function such as
+`WEBSERVICE`. Such a workbook is not recalculated, so its formulas stay unverified and the result is at best
+incomplete. Plain hyperlinks are fine.
 
 ### Workbooks: `check xlsx`
 

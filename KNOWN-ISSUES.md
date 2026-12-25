@@ -3,6 +3,14 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-25 — Found in review of the office checks and reproduced with a local listener: `check xlsx`
+  let a workbook contact a server. LibreOffice loads linked pictures when it opens a workbook, and the
+  check looked only for links to other workbooks, `xl/connections.xml` and three functions in cells.
+  A picture typed as a hyperlink, an id used twice and an odd `TargetMode` were loaded as well. Fixed: a
+  workbook with any relationship out of the package is not recalculated, unless only hyperlinks use it;
+  defined names, conditional formats and validation rules are searched too. LibreOffice also gets a
+  proxy that does not exist, and on macOS runs without network. The check ran but was not yet listed in the help.
+
 - [ ] 2026-12-25 — Found by running `check xlsx` on real workbooks: LibreOffice counts `TRUE` as 1 in
   `SUBTOTAL(109, Table[Column])` over a column of logical values, and Excel skips it, so a correct
   workbook gets a `stale-value` finding. One of 98 real workbooks with formulas showed it.
