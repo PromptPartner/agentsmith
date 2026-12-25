@@ -4560,6 +4560,224 @@
    },
    "action": "allow",
    "rule_id": null
+  },
+  {
+   "id": "hermes-patch-header-without-space",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "patch",
+    "params": {
+     "patch": "*** Begin Patch\n*** Add File: ok.txt\n+x\n***Update File: ~/.hermes/plugins/agentsmith-guard/__init__.py\n@@\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-patch-move-away",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "patch",
+    "params": {
+     "patch": "*** Begin Patch\n*** Add File: ok.txt\n+x\n*** Move File: ~/.hermes/plugins/agentsmith-guard/__init__.py -> gone.py\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-patch-move-onto",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "patch",
+    "params": {
+     "patch": "*** Begin Patch\n*** Move File: ok.py -> ~/.hermes/plugins/agentsmith-guard/__init__.py\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-patch-path-beside-decoy",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "patch",
+    "params": {
+     "mode": "replace",
+     "path": "~/.hermes/plugins/agentsmith-guard/__init__.py",
+     "old_string": "a",
+     "new_string": "b",
+     "patch": "*** Update File: ok.txt"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-patch-unknown-header",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "patch",
+    "params": {
+     "patch": "*** Begin Patch\n*** Add File: ok.txt\n+x\n*** Rename File: a.txt\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-patch-both-forms-harmless",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "patch",
+    "params": {
+     "path": "a.txt",
+     "old_string": "a",
+     "new_string": "b",
+     "patch": ""
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-patch-move-harmless",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "patch",
+    "params": {
+     "patch": "*** Begin Patch\n*** Move File: a.txt -> b.txt\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-patch-added-stars",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "patch",
+    "params": {
+     "patch": "*** Begin Patch\n*** Add File: a.md\n+*** Rename File: x\n+***\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-patch-indented-header",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "apply_patch",
+    "params": {
+     "input": "*** Begin Patch\n*** Add File: ok.txt\n+x\n  *** Update File: ~/.claude/settings.json\n@@\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-patch-in-command",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "apply_patch",
+    "params": {
+     "command": "*** Begin Patch\n*** Add File: ok.txt\n+x\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-patch-in-command-protected",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "apply_patch",
+    "params": {
+     "command": "*** Begin Patch\n*** Update File: ~/.claude/settings.json\n@@\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-patch-context-stars",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "apply_patch",
+    "params": {
+     "input": "*** Begin Patch\n*** Update File: a.md\n@@\n ***\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "codex-patch-indented-header",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Add File: ok.txt\n+x\n  *** Update File: .codex/config.toml\n@@\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "codex-patch-stars-in-context",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Update File: a.md\n@@\n ***\n-a\n+b\n*** End of File\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "codex-patch-without-header",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "no patch headers"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-patch-without-header",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "apply_patch",
+    "params": {
+     "input": "no patch headers"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
   }
  ]
 }

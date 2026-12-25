@@ -57,9 +57,12 @@ CODEX_SHELL_TOOLS = ("Bash", "shell", "local_shell", "exec_command", "unified_ex
 # How assistants name a file argument. When a call carries several of these, each one is checked.
 ASSISTANT_PATH_KEYS = ("path", "file_path", "filePath")
 ASSISTANT_COMMAND_KEYS = ("command", "cmd", "argv", "script")
-PATCH_PATH = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)[ \t\r]*$", re.MULTILINE)
+# A file header of a patch. Codex and OpenClaw trim the line first, and Hermes needs no space after the
+# stars and has "Move File: a -> b", so a header counts wherever it stands in a line that adds or removes nothing.
+PATCH_HEADER = re.compile(r"\*\*\*\s*(?:(?:Add|Update|Delete)\s+File|Move\s+(to|File))\s*:(.*)", re.IGNORECASE)
+PATCH_FRAME = re.compile(r"\*\*\*\s*(?:Begin Patch|End Patch|End of File|Environment ID:.*)\s*", re.IGNORECASE)
 
-
+UNREAD_PATCH = "its patch names no file, or has a line with *** that the guard cannot read"
 ASSISTANTS = ("openclaw", "hermes")
 
 
@@ -140,6 +143,26 @@ def parse_claude(payload: Any) -> list[dict[str, Any]]:
     return _unknown_tool(tool_input, cwd)
 
 
+def _patch_paths(patch: str) -> list[str]:
+    """Every file a patch names. Empty when it names none or has a "***" line this check does not know:
+    the tool may read a file name there that this check would miss, so the call is then refused."""
+    paths: list[str] = []
+    for line in patch.split("\n"):
+        if line[:1] in ("+", "-"):
+            continue
+        header = PATCH_HEADER.search(line)
+        if header:
+            move, rest = (header.group(1) or "").casefold(), header.group(2)
+            names = rest.split("->") if move == "file" else [rest]
+            if len(names) != (2 if move == "file" else 1) or not all(name.strip() for name in names):
+                return []
+            for name in names:  # one tool trims the name, another cuts only the one space after the colon
+                paths += dict.fromkeys((name.strip().strip("\ufeff"), name.removeprefix(" ").rstrip()))
+        elif line.startswith("***") and not PATCH_FRAME.fullmatch(line):
+            return []
+    return paths
+
+
 def parse_codex(payload: Any) -> list[dict[str, Any]]:
     """Codex PreToolUse (developers.openai.com/codex/hooks, read 2026-12-10): tool_name "Bash",
     "apply_patch" or mcp__server__tool; Bash and apply_patch carry tool_input.command as text.
@@ -153,9 +176,8 @@ def parse_codex(payload: Any) -> list[dict[str, Any]]:
         _need(isinstance(command, str))
         return [{"kind": "shell", "command": command, "cwd": cwd}]
     if tool == "apply_patch":
-        paths = PATCH_PATH.findall(_text(tool_input, "command"))
-        _need(paths)  # a patch that names no file is not one this adapter understands
-        return [{"kind": "write", "path": path, "cwd": cwd} for path in paths]
+        paths = _patch_paths(_text(tool_input, "command"))
+        return [{"kind": "write", "path": path, "cwd": cwd} for path in paths] or _refused(UNREAD_PATCH, cwd)
     if tool.startswith("mcp__"):
         return [_mcp_event(tool, None, cwd)]
     return _unknown_tool(tool_input, cwd)
@@ -187,9 +209,8 @@ def _path_events(kind: str, params: dict[str, Any], cwd: str | None) -> list[dic
 
 
 def _patch_events(patch: Any, cwd: str | None) -> list[dict[str, Any]]:
-    paths = PATCH_PATH.findall(patch) if isinstance(patch, str) else []
-    _need(paths)
-    return [{"kind": "write", "path": path, "cwd": cwd} for path in paths]
+    _need(isinstance(patch, str))
+    return [{"kind": "write", "path": path, "cwd": cwd} for path in _patch_paths(patch)] or _refused(UNREAD_PATCH, cwd)
 
 
 def _shell_event(command: str, cwd: str | None) -> list[dict[str, Any]]:
@@ -282,7 +303,10 @@ def parse_openclaw(payload: Any) -> list[dict[str, Any]]:
     if tool in ("read", "write", "edit"):
         return _path_events(tool, params, cwd)
     if tool == "apply_patch":
-        return _patch_events(params.get("input"), cwd)
+        # Codex inside OpenClaw sends the patch as "command", OpenClaw's own tool as "input".
+        patches = [params[key] for key in ("input", "command") if params.get(key) is not None]
+        _need(patches)
+        return [event for patch in patches for event in _patch_events(patch, cwd)]
     if "__" in tool:
         return _mcp_events(tool, cwd) or [{"kind": "other", "cwd": cwd}]
     return _other_assistant_tool(params, cwd)
@@ -304,9 +328,12 @@ def parse_hermes(payload: Any) -> list[dict[str, Any]]:
     if tool == "write_file":
         return _path_events("write", params, cwd)
     if tool == "patch":
-        if params.get("patch") is not None:
-            return _patch_events(params["patch"], cwd)
-        return _path_events("edit", params, cwd)
+        # A call may carry both forms, and Hermes picks one: check both.
+        patch = params.get("patch")
+        events = _patch_events(patch, cwd) if patch is not None and patch != "" else []
+        if not events or any(params.get(key) for key in ASSISTANT_PATH_KEYS):
+            events += _path_events("edit", params, cwd)
+        return events
     if tool.startswith("mcp__"):
         events = _mcp_events(tool[len("mcp__"):], cwd)
         _need(events)

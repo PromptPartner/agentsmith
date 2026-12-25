@@ -3,6 +3,14 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-25 — Found in review: the guard missed a file header with spaces in front of it in a Codex
+  patch. Codex trims the line before it reads it, so a patch with one harmless header and one indented
+  `*** Update File: .codex/config.toml` changed a file the guard protects, or a file outside the project
+  (reproduced with the patch program of Codex 0.180.0). Affected: Codex in v0.8.0 and v0.9.0; the other
+  released clients send no patch text. Fixed: a header counts wherever it stands in a line that adds or
+  removes nothing, and a patch with an unknown `***` line is refused (`scripts/test-guard.py`, vector
+  `codex-patch-indented-header`).
+
 - [x] 2026-12-25 — Found in review: the guard read a relative path from the folder the call started in,
   also after a `cd` in the same command. `cd .claude && echo x > settings.json`, `D=.claude; echo x >
   $D/settings.json` and `cd ~/.ssh && cat config` were allowed, so a session could rewrite its own hook
