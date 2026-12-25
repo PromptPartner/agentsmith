@@ -169,13 +169,15 @@ The rules live in `.agentsmith/guard-policy.json` (`~/.agentsmith/` for `--globa
 |---|---|---|
 | `destructive-git` | deny | `reset --hard`, `clean`, forced or deleting pushes, `branch -D`, history rewrites, checkouts that throw work away |
 | `outside-write` | deny in a project, off for `--global` | edits and shell writes outside the project folder and the temporary folder: redirections, and the paths that `rm`, `rmdir`, `unlink`, `shred`, `mv` (every operand), `cp`, `install`, `ln` and `rsync` (the destination, or the `-t` folder), `touch`, `mkdir`, `truncate`, `chmod`, `chown`, `chgrp`, `tee`, `dd of=`, `sed -i`, `perl -i` and `find` with `-delete` or `-exec rm` change. `~`, `$HOME`, `$TMPDIR`, `$PWD`, a variable set from `$(mktemp)` and a `for` variable over plain words are resolved; any other variable or command output in such a path is blocked, since the guard cannot check it. A `cd` or `pushd` earlier in the same command moves where relative paths point; after one the guard cannot follow, a relative path is blocked. `xargs` running one of these commands is blocked, because its paths come from input the guard cannot see, unless a copy names a fixed destination |
-| `secret-exposure` | deny | reading `.env` files, private keys, `~/.ssh/`, cloud and GitHub credentials; dumping the environment |
+| `secret-exposure` | deny | reading `.env` files, private keys, `~/.ssh/`, cloud and GitHub credentials, the OpenClaw and Hermes configuration and its backups; dumping the environment |
 | `mcp-write` | ask | MCP tools the policy marks as write tools (Claude asks the person, Codex blocks); tools marked destructive are blocked |
 | `guard-integrity` | always on | changes to the policy, the hook files and the guard, and agent calls of `--with-guard`, `--without-guard`, uninstall, `update apply` and `update rollback` |
 
 The hook files include the Codex and FreeHand files in `CODEX_HOME` and `FREEHAND_HOME`. The install
 writes the ones it found into the policy's `protected_paths` list, so they stay protected when a
-client starts the hook without those variables. Add your own files to that list if you want.
+client starts the hook without those variables. Add your own files to that list if you want. A
+`secret_paths` list in the policy does the same for `secret-exposure`: each file in it, and a copy next
+to it such as `name.bak`, cannot be read.
 
 How the guard is wired:
 

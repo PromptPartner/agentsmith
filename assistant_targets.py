@@ -652,20 +652,22 @@ def plan_guard(host: Host, place: Place, target: Path) -> tuple[list[Change], di
     protected = [str(place.config), str(place.home / ".env")]
     if place.agent == "hermes":
         protected += [str(place.home / "plugins"), str(place.home / "active_profile")]
+    listed = {"protected_paths": protected, "secret_paths": [str(place.config)]}  # the config holds tokens
     before = _read(policy)
     if before is None:
-        data = guard_install.render_policy(guard_install.default_policy("global", None, protected_paths=protected))
+        data = guard_install.render_policy({**guard_install.default_policy("global", None), **listed})
     else:
         problem = guard_install.policy_problem(before, policy)
         if problem:
             raise AssistantError(f"The guard policy {policy} is not valid ({problem}). Fix it, or delete it so the "
                                  "install writes the default.")
         content = json.loads(before.decode("utf-8"))
-        missing = [path for path in protected if path not in content.get("protected_paths", [])]
         data = before
-        if missing:
-            content["protected_paths"] = [*content.get("protected_paths", []), *missing]
-            data = guard_install.render_policy(content)
+        for key, paths in listed.items():
+            missing = [path for path in paths if path not in content.get(key, [])]
+            if missing:
+                content[key] = [*content.get(key, []), *missing]
+                data = guard_install.render_policy(content)
         host.say(f"kept the existing guard policy {policy} and pinned its current contents")
     if data != before:
         changes.append(Change(policy, before, data, "policy", mode=0o600))

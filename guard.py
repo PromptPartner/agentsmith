@@ -196,11 +196,41 @@ def _shell_event(command: str, cwd: str | None) -> list[dict[str, Any]]:
     return [{"kind": "shell", "command": command, "cwd": cwd}]
 
 
+# What the process and terminal tools do without typing anything. submit and paste may come without
+# text: then they send Enter, or nothing.
+_NO_INPUT_ACTIONS = {None, "list", "poll", "log", "read", "wait", "kill", "clear", "remove", "close", "resize",
+                     "handoff", "submit", "paste"}
+
+
 def _typed_input(params: dict[str, Any], cwd: str | None) -> list[dict[str, Any]]:
-    """Text sent to a running process, which may be a shell: checked as a command."""
+    """Text sent to a running process, which may be a shell: checked as a command. Key presses and
+    bytes are refused, because a command spelled in them cannot be read."""
     typed = [params[key] for key in ("data", "text", "literal") if params.get(key) is not None]
     _need(all(isinstance(text, str) for text in typed))
+    if params.get("keys") or params.get("hex") or not (typed or params.get("action") in _NO_INPUT_ACTIONS):
+        return _refused("it sends input to a running process in a form the guard cannot read as a command; "
+                        "send it as text instead", cwd)
     return [event for text in typed for event in _shell_event(text, cwd)] or [{"kind": "other", "cwd": cwd}]
+
+
+def _refused(detail: str, cwd: str | None) -> list[dict[str, Any]]:
+    return [{"kind": "refused", "detail": detail, "cwd": cwd}]
+
+
+def _gateway_events(params: dict[str, Any], cwd: str | None) -> list[dict[str, Any]]:
+    """OpenClaw's gateway tool. In 2026.12.20 it reads the configuration, assigns roles, updates and
+    restarts; other versions also write the configuration. Only the known harmless actions pass."""
+    if params.get("action") in ("config.get", "config.schema", "config.schema.lookup", "users.getRole",
+                                "restart", "update.run", "update.cleanup"):
+        return [{"kind": "other", "cwd": cwd}]
+    return _refused("it would change the OpenClaw configuration, which loads the guard", cwd)
+
+
+def _plugin_events(params: dict[str, Any], cwd: str | None) -> list[dict[str, Any]]:
+    """OpenClaw's plugins tool, checked like the same command in a shell."""
+    action, name = params.get("action"), params.get("pluginId")
+    _need(isinstance(action, str) and (name is None or isinstance(name, str)))
+    return _shell_event(shlex.join(["openclaw", "plugins", action, *([name] if name else [])]), cwd)
 
 
 def _mcp_events(name: str, cwd: str | None) -> list[dict[str, Any]]:
@@ -243,8 +273,12 @@ def parse_openclaw(payload: Any) -> list[dict[str, Any]]:
             _need(isinstance(code, str))
             return _shell_event(shlex.join(["node", "-e", code]), cwd)
         return _shell_event(_text(params, "command"), cwd)
-    if tool == "process":
+    if tool == "process" or (tool == "terminal" and params.get("command") is None):
         return _typed_input(params, cwd)
+    if tool == "gateway":
+        return _gateway_events(params, cwd)
+    if tool == "plugins":
+        return _plugin_events(params, cwd)
     if tool in ("read", "write", "edit"):
         return _path_events(tool, params, cwd)
     if tool == "apply_patch":

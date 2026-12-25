@@ -521,6 +521,23 @@ class PluginTests(Fixture):
             with self.subTest(path=path):
                 self.assertEqual(self.hermes_call(module, "write_file", path=str(path), content="x")["action"], "block")
 
+    def test_hermes_blocks_reads_of_its_configuration_in_any_home(self):
+        module = self.hermes_plugin()
+        for path in (self.yaml, Path(f"{self.yaml}.bak"), self.home / ".agentsmith" / "assistant-backups" / "a.bak"):
+            with self.subTest(path=path):
+                blocked = self.hermes_call(module, "read_file", path=str(path))
+                self.assertIn("secret-exposure", (blocked or {}).get("message", ""))
+        self.assertIsNone(self.hermes_call(module, "read_file", path=str(self.project / "config.yaml")))
+
+    def test_an_older_policy_gets_the_secret_paths(self):
+        self.hermes_plugin()
+        policy = self.home / ".agentsmith" / "guard-policy-hermes.json"
+        content = json.loads(policy.read_text(encoding="utf-8"))
+        self.assertEqual(content.pop("secret_paths"), [str(self.yaml)])
+        policy.write_text(json.dumps(content), encoding="utf-8")
+        self.ok("install", "--agent", "hermes", "--with-guard")
+        self.assertEqual(json.loads(policy.read_text(encoding="utf-8"))["secret_paths"], [str(self.yaml)])
+
     def test_hermes_blocks_when_the_check_cannot_run(self):
         module = self.hermes_plugin()
         good = list(module.COMMAND)

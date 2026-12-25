@@ -50,8 +50,17 @@ stops the install.
 ## The guard
 
 The plugins send each tool call to the same policy as the
-[tool-call guard](../hooks/README.md#tool-call-guard) for coding agents. The call is blocked when the
-check finds a problem, crashes, takes too long, or cannot start.
+[tool-call guard](../hooks/README.md#tool-call-guard) for coding agents. A call runs only when the check
+says "allow". It is blocked when the check finds a problem, crashes, takes too long, cannot start, or
+ends without an answer.
+
+For the assistants, the guard also blocks:
+
+- reading `openclaw.json`, Hermes's `config.yaml` and `auth.json`, and AgentSmith's backups of them,
+  because they hold tokens;
+- changing the OpenClaw configuration or user roles with the `gateway` tool;
+- key presses and raw bytes sent to a running terminal. The guard cannot read a command in them, so the
+  assistant has to send text.
 
 The guard has limits that you should know:
 

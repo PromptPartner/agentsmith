@@ -73,7 +73,7 @@ INTEGRITY = "guard-integrity"
 DEFAULT_RULES = {"destructive-git": "deny", "outside-write": "deny", "secret-exposure": "deny", "mcp-write": "ask"}
 MCP_DEFAULTS = ("allow", "ask", "deny")
 MCP_CLASSES = ("read", "write", "destructive")
-EVENT_KINDS = ("shell", "edit", "write", "read", "mcp", "other")
+EVENT_KINDS = ("shell", "edit", "write", "read", "mcp", "refused", "other")
 MAX_NESTING = 4
 # What the plugins in OpenClaw and Hermes wait for before they let a call run. Exit 0 alone also comes
 # from a program that is not the guard.
@@ -86,7 +86,7 @@ GUARD_RECOVERY = ("To change the guard, the person runs `agentsmith install --wi
 
 _SEVERITY = {"allow": 0, "ask": 1, "deny": 2}
 _PRIORITY = (INTEGRITY, *RULE_SETS)  # breaks ties between equally severe hits
-_POLICY_KEYS = {"schema_version", "mode", "rules", "allow_roots", "mcp", "protected_paths"}
+_POLICY_KEYS = {"schema_version", "mode", "rules", "allow_roots", "mcp", "protected_paths", "secret_paths"}
 _MCP_KEYS = {"default", "tools", "deny"}
 _MCP_NAME = re.compile(r"[^/\s]+/[^/\s]+")
 
@@ -115,7 +115,8 @@ def compile_policy(raw: Any, *, protected_paths: Iterable[str] = ()) -> dict[str
     """Validate a policy strictly and return its normalised form.
 
     protected_paths are extra files guard-integrity protects, such as the policy file and the event
-    log, which the adapter knows; the policy may list more under the same key."""
+    log, which the adapter knows; the policy may list more under the same key. secret_paths in the
+    policy are files secret-exposure covers, with their backups, whatever their name is."""
     if not isinstance(raw, dict):
         raise PolicyError("the policy must be a JSON object")
     unknown = sorted(map(str, set(raw) - _POLICY_KEYS))
@@ -153,15 +154,17 @@ def compile_policy(raw: Any, *, protected_paths: Iterable[str] = ()) -> dict[str
         roots.append(os.path.realpath(expanded))
     if rules["outside-write"] != "off" and not roots:
         raise PolicyError("outside-write needs at least one allow_roots entry, or set it to off")
-    listed = raw.get("protected_paths", [])
-    if not isinstance(listed, list) or not all(isinstance(path, str) and path.strip() for path in listed):
-        raise PolicyError("protected_paths must be a list of paths")
-    for path in listed:
-        if not os.path.isabs(os.path.expanduser(path)):
-            raise PolicyError(f"protected_paths entries must be absolute or start with ~: {path!r}")
-    protected = sorted({os.path.realpath(os.path.expanduser(path)) for path in (*protected_paths, *listed) if path})
+    listed = {}
+    for key, extra in (("protected_paths", protected_paths), ("secret_paths", ())):
+        paths = raw.get(key, [])
+        if not isinstance(paths, list) or not all(isinstance(path, str) and path.strip() for path in paths):
+            raise PolicyError(f"{key} must be a list of paths")
+        for path in paths:
+            if not os.path.isabs(os.path.expanduser(path)):
+                raise PolicyError(f"{key} entries must be absolute or start with ~: {path!r}")
+        listed[key] = sorted({os.path.realpath(os.path.expanduser(path)) for path in (*extra, *paths) if path})
     return {"schema_version": SCHEMA_VERSION, "mode": mode, "rules": rules, "allow_roots": roots,
-            "mcp": _compile_mcp(raw.get("mcp", {})), "protected_paths": protected}
+            "mcp": _compile_mcp(raw.get("mcp", {})), **listed}
 
 
 def _compile_mcp(raw: Any) -> dict[str, Any]:
@@ -192,8 +195,9 @@ def _compile_mcp(raw: Any) -> dict[str, Any]:
 def decide(policy: dict[str, Any], event: Any) -> Decision:
     """Decide one normalised event. No side effects; it reads only path metadata (symlinks).
 
-    event: {"kind": "shell"|"edit"|"write"|"read"|"mcp"|"other", "command"?, "path"?,
-            "mcp_server"?, "mcp_tool"?, "cwd"}"""
+    event: {"kind": "shell"|"edit"|"write"|"read"|"mcp"|"refused"|"other", "command"?, "path"?,
+            "mcp_server"?, "mcp_tool"?, "detail"?, "cwd"}. A "refused" call is one the adapter knows to
+    change the guard or knows it cannot check; detail says why."""
     kind, cwd = _check_event(event)
     rules = policy["rules"]
     hits: list[tuple[str, str, str]] = []  # (rule_id, action, detail)
@@ -202,12 +206,14 @@ def decide(policy: dict[str, Any], event: Any) -> Decision:
     elif kind in ("edit", "write"):
         hits = _write_hits(policy, event["path"], cwd)
     elif kind == "read" and rules["secret-exposure"] != "off":
-        label = _secret_label(event["path"], cwd)
+        label = _secret_label(event["path"], cwd, policy["secret_paths"])
         if label:
             hits = [("secret-exposure", rules["secret-exposure"], f"it reads {label}")]
     elif kind == "mcp" and rules["mcp-write"] != "off":
         hit = _mcp_hit(policy, event["mcp_server"], event["mcp_tool"])
         hits = [hit] if hit else []
+    elif kind == "refused":
+        hits = [(INTEGRITY, "deny", event["detail"])]
     return _choose(policy, hits)
 
 
@@ -226,7 +232,7 @@ def _check_event(event: Any) -> tuple[str, str | None]:
     if kind not in EVENT_KINDS:
         raise ValueError(f"unknown event kind {kind!r}")
     required = {"shell": ("command",), "edit": ("path",), "write": ("path",), "read": ("path",),
-                "mcp": ("mcp_server", "mcp_tool")}
+                "mcp": ("mcp_server", "mcp_tool"), "refused": ("detail",)}
     for field in required.get(kind, ()):
         if not isinstance(event.get(field), str):
             raise ValueError(f"a {kind} event needs a text {field}")
@@ -365,14 +371,28 @@ def _secret_label_of(path: str) -> str | None:
         return "a .netrc credentials file"
     if name == "environ" and "proc" in parts:
         return "a process environment"
+    if any(part == ".openclaw" or part.startswith(".openclaw-") for part in parts[:-1]):
+        if name.startswith("openclaw.json"):
+            return "the OpenClaw configuration, which holds its gateway token"
+        if name in ("auth-profiles.json", "oauth.json") or "credentials" in parts:
+            return "OpenClaw's saved credentials"
+    if ".hermes" in parts[:-1] and (name == "auth.json" or name.startswith("config.yaml")):
+        return "the Hermes configuration, which can hold keys"
+    if "assistant-backups" in parts:
+        return "AgentSmith's backups of an assistant's configuration"
     return None
 
 
-def _secret_label(path: str, cwd: str | None) -> str | None:
+def _secret_label(path: str, cwd: str | None, listed: Iterable[str] = ()) -> str | None:
     label = _secret_label_of(path)
     if label is None:
         resolved = _resolve(path, cwd)
         label = _secret_label_of(resolved) if resolved else None
+        if resolved and label is None:
+            spelled = os.path.normcase(resolved).casefold()
+            for item in (os.path.normcase(entry).casefold() for entry in listed):
+                if spelled == item or spelled.startswith(item + "."):  # the file, or a backup next to it
+                    return "a file the guard policy lists as secret"
     return label
 
 
@@ -926,6 +946,10 @@ def _removes_guard(words: Iterable[str]) -> str | None:
     return None
 
 
+# Gateway methods that change the configuration, as `openclaw gateway call <method>` names them.
+_GATEWAY_CHANGE = re.compile(r"config\.(?!get$|schema)|plugins\.(?!list$|inspect$|search$)|users\.(?!get|list)|[$`]")
+
+
 def _disables_assistant_plugin(words: Iterable[str]) -> str | None:
     """Why an OpenClaw or Hermes command would switch off the guard's plugin there, or None."""
     words = list(words)
@@ -933,6 +957,8 @@ def _disables_assistant_plugin(words: Iterable[str]) -> str | None:
     if start is None:
         return None
     rest = [word.casefold() for word in words[start + 1:] if not word.startswith("-")]
+    if "call" in rest and any(_GATEWAY_CHANGE.match(word) for word in rest[rest.index("call") + 1:][:1]):
+        return "it would change the assistant's configuration, which loads the guard"
     for index, word in enumerate(rest[:-1]):
         action, operands = rest[index + 1], rest[index + 2:]
         if word in ("plugins", "plugin") and action in ("disable", "uninstall", "remove", "rm"):
@@ -1004,6 +1030,7 @@ class _Places(NamedTuple):
     folders: tuple[str | None, ...]
     lost: bool = False
     values: dict[str, list[str]] = {}
+    secrets: tuple[str, ...] = ()  # the policy's secret_paths
 
 
 _MAX_PLACES = 32
@@ -1146,7 +1173,7 @@ def _link_targets(args: tuple[str, ...]) -> list[str]:
 def _read_label(path: str, places: _Places) -> str | None:
     """The secret at path, read from each folder the text has been in."""
     folders = places.folders[:1] if path.startswith("-") or path.isdigit() else places.folders
-    return next(filter(None, (_secret_label(text, folder) for text in _spelled(path, places.values)
+    return next(filter(None, (_secret_label(text, folder, places.secrets) for text in _spelled(path, places.values)
                               for folder in folders)), None)
 
 
@@ -1474,7 +1501,7 @@ def _shell_hits(policy: dict[str, Any], command: str, cwd: str | None) -> list[t
     hits: list[tuple[str, str, str]] = []
     bound = _bindings(command, commands)
     here = cwd  # where relative paths point; a cd moves it for the commands after it
-    places = _Places((cwd,), values=_literal_values(command, bound))
+    places = _Places((cwd,), values=_literal_values(command, bound), secrets=tuple(policy["secret_paths"]))
     for simple in commands:
         hits.extend(_integrity_shell(policy, simple, places))
         checks = (("destructive-git", lambda: _git_labels(simple.argv)),
@@ -1493,7 +1520,7 @@ def _fallback_hits(policy: dict[str, Any], command: str, cwd: str | None) -> lis
     rules = policy["rules"]
     words = [word for word in re.split(r"[\s;&|<>()'\"`]+", command) if word]
     names = {_exe(word) for word in words}
-    places = _Places((cwd,), values=_literal_values(command, {}))
+    places = _Places((cwd,), values=_literal_values(command, {}), secrets=tuple(policy["secret_paths"]))
     for word, target in zip(words, words[1:]):
         places = _places_after(Simple((word, target), (), ()), places)
     hits: list[tuple[str, str, str]] = []
@@ -1504,7 +1531,7 @@ def _fallback_hits(policy: dict[str, Any], command: str, cwd: str | None) -> lis
             and (set(words) & _GIT_TRIGGERS or any(word.startswith("+") for word in words))):
         hits.append(("destructive-git", rules["destructive-git"],
                      "it could not be parsed and contains destructive git words"))
-    if rules["secret-exposure"] != "off" and ("printenv" in names or any(_secret_label_of(word) for word in words)):
+    if rules["secret-exposure"] != "off" and ("printenv" in names or any(_read_label(word, places) for word in words)):
         hits.append(("secret-exposure", rules["secret-exposure"], "it could not be parsed and names a secret file"))
     if rules["outside-write"] != "off" and (">" in command or "tee" in names) and any(
             os.path.isabs(os.path.expanduser(word)) and word.casefold() not in _DEVICES

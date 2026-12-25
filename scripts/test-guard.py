@@ -448,6 +448,7 @@ class PolicySchemaTests(GuardFixture):
             {"schema_version": 1, "rules": {"outside-write": "off"}, "protected_paths": "/one/file"},
             {"schema_version": 1, "rules": {"outside-write": "off"}, "protected_paths": ["relative/file"]},
             {"schema_version": 1, "rules": {"outside-write": "off"}, "protected_paths": [""]},
+            {"schema_version": 1, "rules": {"outside-write": "off"}, "secret_paths": ["relative/file"]},
         ]
         for raw in bad:
             with self.subTest(raw=raw), self.assertRaises(guard_core.PolicyError):
