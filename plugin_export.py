@@ -21,6 +21,7 @@ import os
 from pathlib import Path
 import posixpath
 import re
+import secrets
 import shutil
 import signal
 import tempfile
@@ -195,32 +196,60 @@ def write(plugin: Plugin, output: Path) -> None:
     either complete or absent and cleaning up touches only that temporary folder."""
     if not output.parent.is_dir():
         raise packs.PackError(f"{output.parent} does not exist or is not a folder; create it first")
-    staging: str | None = None
+    # The name is chosen first, so a signal cannot fall between making the folder and knowing its name.
+    staging = output.parent / f".agentsmith-export-{secrets.token_hex(8)}"
     try:
-        staging = tempfile.mkdtemp(prefix=".agentsmith-export-", dir=output.parent)
-        built = Path(staging) / "plugin"
-        built.mkdir()  # mkdtemp folders are private; this one gets the person's usual mode
+        staging.mkdir(mode=0o700)
+        built = staging / "plugin"
+        built.mkdir()  # the staging folder is private; this one gets the person's usual mode
         write_files(plugin.files, built)
-        put_in_place(built, output)
-    finally:
-        if staging is not None:
+        with signals_ignored():  # only a rename and the removal of an empty folder
+            put_in_place(built, output)
             shutil.rmtree(staging, ignore_errors=True)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def stop_signals() -> dict[int, Any]:
+    """The signals that ask this process to stop, with their handlers. One that the caller ignores, as nohup
+    does with SIGHUP, stays out, as does one handled outside Python. Only the main thread can set handlers."""
+    if threading.current_thread() is not threading.main_thread():
+        return {}
+    numbers = [getattr(signal, name) for name in ("SIGTERM", "SIGHUP", "SIGINT") if hasattr(signal, name)]
+    return {number: handler for number in numbers if (handler := signal.getsignal(number)) not in (None, signal.SIG_IGN)}
+
+
+@contextmanager
+def signals_ignored() -> Iterator[None]:
+    before = stop_signals()
+    try:
+        for number in before:
+            signal.signal(number, signal.SIG_IGN)
+        yield
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
 
 
 @contextmanager
 def termination_unwinds() -> Iterator[None]:
-    """Turn SIGTERM into SystemExit, so that the temporary folders are removed on the way out."""
-    if threading.current_thread() is not threading.main_thread():
-        yield
-        return
+    """Turn a stop signal into an exception, so that the temporary folders are removed on the way out. The
+    first one makes the process ignore the rest, which would otherwise interrupt that cleanup."""
+    before = stop_signals()
 
     def stop(number: int, _frame: Any) -> None:
+        for each in before:
+            signal.signal(each, signal.SIG_IGN)
+        if number == signal.SIGINT:
+            raise KeyboardInterrupt
         raise SystemExit(128 + number)
-    before = signal.signal(signal.SIGTERM, stop)
     try:
+        for number in before:
+            signal.signal(number, stop)
         yield
     finally:
-        signal.signal(signal.SIGTERM, before if before is not None else signal.SIG_DFL)
+        for number, handler in before.items():
+            signal.signal(number, handler)
 
 
 def inside(folder: Path, output: Path) -> bool:

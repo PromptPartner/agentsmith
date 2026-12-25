@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import _fixture_git  # first: keeps every Git fixture out of an inherited repository
 _fixture_git.isolate()
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -322,26 +323,80 @@ class ModuleTests(ExportTestCase):
                 plugin_export.write(plugin, self.output)
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["home", "pack-src"])
 
+    def interrupted_export(self, *replaced: tuple) -> None:
+        """Run export with these (object, name, function) replaced; an outer handler turns an unhandled signal into a failure."""
+        numbers = [getattr(signal, n) for n in ("SIGTERM", "SIGHUP") if hasattr(signal, n)]
+        before = {number: signal.getsignal(number) for number in numbers}
+        def unhandled(*_: object) -> None:
+            raise AssertionError("the signal was not handled")
+        plugin = self.build()
+        for number in numbers:
+            signal.signal(number, unhandled)
+        try:
+            with contextlib.ExitStack() as patches:
+                for target, name, function in ((plugin_export, "build", lambda *_: plugin), *replaced):
+                    patches.enter_context(mock.patch.object(target, name, function))
+                plugin_export.export(self.pack, self.output, audit_module=artifact_audit)
+            self.assertEqual({number: signal.getsignal(number) for number in numbers}, dict.fromkeys(numbers, unhandled))
+        finally:
+            for number, handler in before.items():
+                signal.signal(number, handler)
+
     @unittest.skipIf(os.name == "nt", "Windows ends a process without a signal it could handle")
     def test_a_termination_signal_leaves_nothing_behind(self) -> None:
         self.write()
-        before = signal.getsignal(signal.SIGTERM)
-        def stop(files: dict, root: Path) -> None:
-            (root / "partial.txt").write_bytes(b"x")
-            os.kill(os.getpid(), signal.SIGTERM)
-            threading.Event().wait(5)
-        plugin = self.build()
-        # Without a handler SIGTERM would end this test run, so the outer one turns that into a failure.
-        signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(AssertionError("SIGTERM was not handled")))
-        try:
-            with mock.patch.object(plugin_export, "build", return_value=plugin), \
-                    mock.patch.object(plugin_export, "write_files", stop):
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(number):
+                def stop(files: dict, root: Path) -> None:
+                    (root / "partial.txt").write_bytes(b"x")
+                    os.kill(os.getpid(), number)
+                    threading.Event().wait(5)
                 with self.assertRaises(SystemExit) as raised:
-                    plugin_export.export(self.pack, self.output, audit_module=artifact_audit)
+                    self.interrupted_export((plugin_export, "write_files", stop))
+                self.assertEqual(raised.exception.code, 128 + number)
+                self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["home", "pack-src"])
+
+    @unittest.skipIf(os.name == "nt", "Windows ends a process without a signal it could handle")
+    def test_a_second_signal_does_not_stop_the_cleanup(self) -> None:
+        self.write()
+        real = plugin_export.shutil.rmtree
+        for first in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(first):
+                def stop(files: dict, root: Path) -> None:
+                    os.kill(os.getpid(), first)
+                    threading.Event().wait(5)
+                def again(path: object, **options: object) -> None:
+                    if ".agentsmith-export-" in str(path):
+                        cleanups.append(path)
+                        for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+                            os.kill(os.getpid(), number)
+                    real(path, **options)
+                cleanups: list[object] = []
+                with self.assertRaises((SystemExit, KeyboardInterrupt)):
+                    self.interrupted_export((plugin_export, "write_files", stop), (plugin_export.shutil, "rmtree", again))
+                self.assertEqual(len(cleanups), 1)
+                self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["home", "pack-src"])
+
+    @unittest.skipIf(os.name == "nt", "Windows ends a process without a signal it could handle")
+    def test_a_signal_right_after_the_rename_still_removes_the_temporary_folder(self) -> None:
+        self.write()
+        real = os.rename
+        def renamed(source: object, target: object) -> None:
+            real(source, target)
+            os.kill(os.getpid(), signal.SIGTERM)
+        self.interrupted_export((plugin_export.os, "rename", renamed))
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["home", "pack-src", "plugin-out"])
+        self.assertTrue((self.output / "plugin.json").is_file())
+
+    @unittest.skipIf(not hasattr(signal, "SIGHUP"), "Windows has no SIGHUP")
+    def test_a_signal_the_caller_ignores_stays_ignored(self) -> None:
+        self.write()
+        before = signal.signal(signal.SIGHUP, signal.SIG_IGN)  # what nohup does
+        try:
+            with plugin_export.termination_unwinds():
+                self.assertEqual(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
         finally:
-            signal.signal(signal.SIGTERM, before)
-        self.assertEqual(raised.exception.code, 128 + signal.SIGTERM)
-        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["home", "pack-src"])
+            signal.signal(signal.SIGHUP, before)
 
     def test_a_failed_write_removes_only_the_new_folder(self) -> None:
         self.write()
