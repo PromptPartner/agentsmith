@@ -256,6 +256,8 @@ MUTANTS: tuple[Mutant, ...] = (
            "if self.steps > _MAX_STEPS:",
            "if self.steps > _MAX_STEPS * 20:",
            ((GUARD, (COST,)),)),
+    Mutant("guard-follow-long-text", "guard_core.py", "    if len(command) > _MAX_TEXT:\n", "    if False:\n",
+           ((GUARD, ("FollowingCostTests.test_a_very_long_text_is_not_split_a_second_time",)),)),
     Mutant("guard-follow-limit-denies", "guard_core.py",
            "except (ShellParseError, RecursionError, _TooMuch):\n            continue",
            'except (ShellParseError, RecursionError, _TooMuch):\n            hits.append((INTEGRITY, "deny", "it is too long"))',

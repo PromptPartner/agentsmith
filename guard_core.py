@@ -1427,6 +1427,7 @@ def _outside_shell(policy: dict[str, Any], simple: Simple, cwd: str | None,
 _UNKNOWN_NAME = "agentsmith-unknown"
 _UNKNOWN = f"/{_UNKNOWN_NAME}" * 8  # a folder the text does not name; deep, so that .. stays inside it
 _MAX_STEPS = 3000  # paths and texts looked at for one call; past it, only the checks above count
+_MAX_TEXT = 100_000  # characters; a longer text is not followed, since splitting it again costs too much
 _GUARD_ONLY = {"guard-policy.json", "guard-events.jsonl", "settings.local.json"}
 _COPY_LAST = {"copy", "copy-item", "cpi", "xcopy", "robocopy"}
 _REMOVERS = {"rm", "rmdir", "unlink", "shred", "srm", "trash", "remove-item", "ri", "del", "erase", "rd",
@@ -1742,6 +1743,8 @@ def _followed_hits(policy: dict[str, Any], command: str, cwd: str | None) -> lis
     """What following the text adds. The backslash reading of _shell_hits starts from the first folder
     again. Text that does not parse, or that costs too much, adds nothing."""
     hits: list[tuple[str, str, str]] = []
+    if len(command) > _MAX_TEXT:
+        return hits
     for escapes in (True, False) if "\\" in command else (True,):
         try:
             hits.extend(_Follower(policy, cwd).hits(parse_shell(command, escapes=escapes, whole_words=escapes)))

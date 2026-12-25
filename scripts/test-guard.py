@@ -733,6 +733,13 @@ class FollowingCostTests(GuardFixture):
                 event = {"kind": "shell", "command": long + ending, "cwd": str(self.root)}
                 self.assertEqual(guard_core.decide(policy, event).action, action)
 
+    def test_a_very_long_text_is_not_split_a_second_time(self):
+        policy = self.compiled({"rules": {"outside-write": "off"}})
+        event = {"kind": "shell", "command": "cd " + "a/" * guard_core._MAX_TEXT + "; rm x", "cwd": str(self.root)}
+        with mock.patch.object(guard_core, "parse_shell", wraps=guard_core.parse_shell) as parse:
+            self.assertEqual(guard_core.decide(policy, event).action, "allow")
+        self.assertEqual(parse.call_count, 1)
+
 
 class ContrastTests(unittest.TestCase):
     def test_the_existing_nudge_hooks_still_fail_open(self):
