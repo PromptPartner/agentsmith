@@ -3,6 +3,18 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-25 — Found while building a pack whose phase runs `check xlsx`: `agentsmith verify` counts
+  exit code 3 ("incomplete", nothing wrong found but not proven) as a failed phase, like exit code 1. In the
+  command sandboxes of Claude Code and Codex LibreOffice does not start, so such a phase can never pass
+  there, and an agent may look for a fault that does not exist. The phase's own text is the only place that
+  can say so. Fix direction: let verify report a phase that ends with 3 as "not proven", still not as
+  passed, and name it in the last line. This belongs in the pack format before it is frozen.
+
+- [ ] 2026-12-25 — Found while installing a pack into a project with the default `verify.conf`: `agentsmith
+  verify` stops at the first phase that fails. The default phase `unwired` always fails, so the phases a
+  pack adds never run until someone replaces it, and `install --pack` does not say so. Fix direction: say it
+  after the install, or run the remaining phases and report each one.
+
 - [ ] 2026-12-25 — `test_parallel_roots_and_dependent_checkpoint` failed once on Windows in CI (PR #125,
   run `51837058848`, job "work-graph lifecycle"). The graph controller process ended with exit code
   3221225477 (0xC0000005, a Windows access violation) while the third child was at `checking`, after that
