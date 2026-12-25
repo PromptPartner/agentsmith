@@ -112,8 +112,9 @@ when they update (`linked-field`), a template path on the author's machine, a li
 stored in the file, and a video that plays from the web. Ordinary web and mail links are not reported.
 
 `docx` covers the body, headers, footers, footnotes, endnotes and text boxes. `pptx` covers the slides, hidden
-ones included, and the speaker notes. Empty placeholders in the notes are not reported. Text inside charts,
-and text on slide layouts and masters, is not read.
+ones included, and the speaker notes. Empty placeholders in the notes are not reported.
+
+Text inside charts (in both kinds of file) and on slide layouts and masters is not read, so a `TODO` there is not found.
 
 Limits: the common stored field errors are recognised in English, German, French, Spanish and Italian. A missing
 bookmark is found in any language. Prompts are matched word for word, in English only, as Word, PowerPoint and

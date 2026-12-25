@@ -1023,6 +1023,15 @@ class DocxTests(DocumentBase):
         self.assertEqual((report["result"], self.codes(report)), ("pass", ["linked-media"]))
         self.assertEqual(picture("web")["result"], "fail")  # both names lead outside, so nothing is stored
 
+    def test_a_decoy_main_part_is_refused(self) -> None:
+        # A clean part under a made-up type must not be checked in place of the document that Word opens.
+        for kind in ("urn:x/officeDocument", REL_NS + "/officeDocument"):
+            with self.subTest(kind=kind):
+                path = docx(self.tmp / "decoy.docx", para("TODO"), extra={
+                    "_rels/.rels": rels([("r1", kind, "word/clean.xml", ""), ("r2", REL_NS + "/officeDocument", "word/document.xml", "")]),
+                    "word/clean.xml": word("document", f"<w:body>{para('Done')}</w:body>")})
+                self.assertEqual(self.report(path)["result"], "error")
+
     def test_word_field_errors_in_five_languages(self) -> None:
         # The texts Word itself stores (taken from its language files, Word for Mac).
         for text in ("Error! Not a valid bookmark self-reference.", "Fehler! Verweisquelle konnte nicht gefunden werden.",

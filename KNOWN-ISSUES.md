@@ -20,7 +20,8 @@ been authorized, so the entries are kept here.
   year stored as text; a secret that was cut in half when a message was shortened passed the redactor; small
   crafted files kept the checks busy for up to a minute; and `check docx` and `check pptx` failed linked
   pictures that also have a stored copy in the older VML form, and sentences such as "Click to add a
-  user to the group".
+  user to the group". A docx or pptx could also name a clean part under a made-up type, which was then checked
+  in place of the real document; such a package is now refused.
 
 - [ ] 2026-12-25 — Found by running `check xlsx` on real workbooks: LibreOffice counts `TRUE` as 1 in
   `SUBTOTAL(109, Table[Column])` over a column of logical values, and Excel skips it, so a correct

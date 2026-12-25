@@ -170,6 +170,12 @@ def parse_xml(data: bytes, part: str) -> ET.Element:
         raise WorkbookError(f"{shown(part)} is not well-formed XML: {exc}") from None
 
 
+MAIN_PART_TYPES = frozenset({  # ISO/IEC 29500, the transitional and the strict form
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument",
+    "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument",
+})
+
+
 class Package:
     """A ZIP package read under fixed limits. Nothing is extracted to disk."""
 
@@ -244,6 +250,20 @@ class Package:
                 target = posixpath.normpath(joined)
             found[item.get("Id", "")] = (item.get("Type", ""), target, external)
         return found
+
+    def main_part(self) -> str:
+        """The one part the package names as its document. Every entry is counted, also one with a made-up type or
+        a repeated id: another program might open the part this check would leave out. "" if there is none."""
+        if self.has("_rels/.rels"):
+            kinds = [item.get("Type", "") for item in self.xml("_rels/.rels").iter() if local(item.tag) == "Relationship"]
+            kinds = [kind for kind in kinds if kind.strip().casefold().endswith("/officedocument")]
+            if len(kinds) > 1:
+                raise WorkbookError("refused: the package names more than one main part")
+            if kinds and kinds[0] in MAIN_PART_TYPES:
+                for kind, target, external in self.relationships("").values():
+                    if kind == kinds[0] and not external and self.has(target):
+                        return target
+        return ""
 
 
 # --- Formula analysis ------------------------------------------------------------------------------
@@ -574,16 +594,12 @@ class _SheetTarget:
         return None
 
 
-MAIN_PART_TYPES = frozenset({  # ISO/IEC 29500, the transitional and the strict form
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument",
-    "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument",
-})
-
-
 class Workbook:
     def __init__(self, data: bytes) -> None:
         self.package = Package(data)
-        main = self._main_part()
+        main = self.package.main_part()
+        if not main:
+            raise WorkbookError("not an .xlsx file (no workbook part)")
         self.main = main
         self.rels = self.package.relationships(main)
         tree = self.package.xml(main)
@@ -609,20 +625,6 @@ class Workbook:
             raise WorkbookError("refused: two sheets share one part of the package")
         self.sheet_names = {sheet["name"].casefold() for sheet in self.sheets}
         self._shared: list[str] | None = None
-
-    def _main_part(self) -> str:
-        """The one part the package names as its document. Every entry is counted, also one with a made-up type or
-        a repeated id: another program might follow the entry this check would leave out."""
-        if self.package.has("_rels/.rels"):
-            kinds = [item.get("Type", "") for item in self.package.xml("_rels/.rels").iter() if local(item.tag) == "Relationship"]
-            kinds = [kind for kind in kinds if kind.strip().casefold().endswith("/officedocument")]
-            if len(kinds) > 1:
-                raise WorkbookError("refused: the package names more than one main part")
-            if kinds and kinds[0] in MAIN_PART_TYPES:
-                for kind, target, external in self.package.relationships("").values():
-                    if kind == kinds[0] and not external and self.package.has(target):
-                        return target
-        raise WorkbookError("not an .xlsx file (no workbook part)")
 
     def cells(self, on_cell: Callable[[Cell], None], on_rule: Callable[[str, str], None] | None = None) -> None:
         for sheet in self.sheets:
@@ -1459,8 +1461,8 @@ def check_document(path: Path, kind: str, *, allow: frozenset[str] = frozenset()
     def run(path: Path, data: bytes) -> dict[str, Any]:
         root, check = DOCUMENTS[kind]
         package = Package(data, kind)
-        main = next((part for _, part in related(package.relationships(""), "officeDocument")), "")
-        if not package.has(main) or qname(package.xml(main).tag) != f"{'w' if kind == 'docx' else 'p'}:{root}":
+        main = package.main_part()
+        if not main or qname(package.xml(main).tag) != f"{'w' if kind == 'docx' else 'p'}:{root}":
             raise WorkbookError(f"not {ARTICLE[kind]} .{kind} file (no {root} part)")
         report = Report(path, allow)
         check(package, main, report)
