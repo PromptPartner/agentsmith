@@ -136,7 +136,10 @@ refreshes update the source login, while global instructions, user settings, hoo
 and MCP servers are excluded. API-key Codex authentication fails closed. Live execution is never implicit: it
 requires `--live` plus an explicit positive USD/token budget. Raw logs remain untracked under
 `~/.agentsmith/evaluations/raw/`; normalized records are secret-scanned before they can become
-compatibility evidence.
+compatibility evidence. **The raw folder is not scanned.** It holds what the client printed, the files it
+left as `end-state.patch`, and what a project's own verifier printed as `grader.txt`. Do not share or
+publish it. The runner reads a trial's Git state with a Git folder of its own, because Git
+would run commands that the trial's configuration or hooks name, outside the client's sandbox.
 
 Hooks stay off in a trial unless the arm under test supplies its own with `--hooks`. `--hooks guard`
 gives each trial the AgentSmith guard, with a policy that allows writes only in the trial

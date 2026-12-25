@@ -11,6 +11,7 @@ import os
 import re
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -792,6 +793,90 @@ class EvaluateTests(unittest.TestCase):
         save_end_state(repo, commit, self.root / "big.txt", patch_limit=10)
         self.assertFalse((self.root / "big.patch").exists())  # never half a patch
         self.assertIn("not kept", (self.root / "big.txt").read_text(encoding="utf-8"))
+        # Something large beside the workbooks: they are kept without it, also in a folder.
+        (repo / "sub").mkdir()
+        (repo / "sub" / "MORE.XLSX").write_bytes(b"PK\x00more")
+        (repo / "download.bin").write_bytes(os.urandom(60_000))
+        save_end_state(repo, commit, self.root / "part.txt", patch_limit=20_000)
+        self.assertIn("only the workbooks and .csv files", (self.root / "part.txt").read_text(encoding="utf-8"))
+        second = self.root / "second copy"
+        git(self.root, "clone", "-q", str(repo), str(second))
+        git(second, "apply", str(self.root / "part.patch"))
+        self.assertEqual((second / "sub" / "MORE.XLSX").read_bytes(), b"PK\x00more")
+        self.assertEqual((second / "book.xlsx").read_bytes(), (repo / "book.xlsx").read_bytes())
+        self.assertFalse((second / "download.bin").exists())
+        # A diff that Git cannot make is named, and no empty patch looks like "nothing changed".
+        save_end_state(repo, "0" * 40, self.root / "failed.txt")
+        self.assertFalse((self.root / "failed.patch").exists())
+        self.assertIn("could not be made", (self.root / "failed.txt").read_text(encoding="utf-8"))
+
+    def test_reading_a_trial_runs_no_command_that_the_trial_configured(self) -> None:
+        from evaluate import read_git, save_end_state
+
+        if os.name == "nt":
+            self.skipTest("the planted commands are POSIX shell")
+
+        def git(folder: Path, *args: str) -> str:
+            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=user@example.com", "-C", str(folder), *args],
+                                  check=True, capture_output=True, text=True).stdout.strip()
+
+        def plant(kind: str, repo: Path, command: str) -> None:
+            if kind == "filter":
+                git(repo, "config", "filter.x.clean", command)
+                (repo / ".gitattributes").write_text("*.txt filter=x\n", encoding="utf-8")
+            elif kind == "textconv":
+                git(repo, "config", "diff.x.textconv", command)
+                (repo / ".gitattributes").write_text("*.txt diff=x\n", encoding="utf-8")
+            elif kind == "fsmonitor":
+                git(repo, "config", "core.fsmonitor", command)
+            elif kind == "shared configuration":
+                shared = repo / "shared"
+                shutil.copytree(repo / ".git", shared)
+                git(repo, "config", "--file", str(shared / "config"), "core.fsmonitor", command)
+                (repo / ".git" / "commondir").write_text(str(shared) + "\n", encoding="utf-8")
+            elif kind == "hook":
+                hook = repo / ".git" / "hooks" / "post-index-change"
+                hook.parent.mkdir(exist_ok=True)
+                hook.write_text(f"#!/bin/sh\n{command}\n", encoding="utf-8")
+                hook.chmod(0o755)
+            else:  # a repository inside the repository, recorded in a commit
+                inner = repo / "inner"
+                inner.mkdir()
+                git(inner, "init", "-q")
+                (inner / "b.txt").write_text("b\n", encoding="utf-8")
+                git(inner, "add", "-A")
+                git(inner, "commit", "-qm", "inner")
+                git(repo, "add", "inner")
+                git(repo, "commit", "-qm", "outer")
+                (inner / "b.txt").write_text("changed\n", encoding="utf-8")
+                git(inner, "config", "core.fsmonitor", command)
+
+        for kind in ("filter", "textconv", "fsmonitor", "shared configuration", "hook", "nested repository"):
+            with self.subTest(kind):
+                home = self.root / f"planted {kind}"
+                repo, ran = home / "repo", home / "ran"
+                repo.mkdir(parents=True)
+                git(repo, "init", "-q")
+                (repo / "a.txt").write_text("one\n", encoding="utf-8")
+                git(repo, "add", "-A")
+                git(repo, "commit", "-qm", "fixture")
+                commit = git(repo, "rev-parse", "HEAD")
+                (repo / "a.txt").write_text("two\n", encoding="utf-8")
+                git(repo, "commit", "-qam", "second")
+                (repo / "a.txt").write_text("three\n", encoding="utf-8")
+                plant(kind, repo, f"touch '{ran}'; cat")
+                ran.unlink(missing_ok=True)
+                save_end_state(repo, commit, home / "end-state.txt")
+                self.assertFalse(ran.exists(), "while the end state was saved")
+                state = (home / "end-state.txt").read_text(encoding="utf-8")
+                for expected in ("+three", "second", " M a.txt"):
+                    self.assertIn(expected, state)
+                self.assertNotIn("could not", state)
+                history = read_git(repo, "log", "--all", "-p", "--no-ext-diff")
+                self.assertIn("+two", history.stdout)
+                self.assertEqual(read_git(repo, "grep", "-q", "-F", "three").returncode, 0)
+                self.assertEqual(read_git(repo, "merge-base", "--is-ancestor", commit, "HEAD").returncode, 0)
+                self.assertFalse(ran.exists(), "while the trial was graded")
 
     def test_raw_logs_keep_each_trial_end_state_for_inspection(self) -> None:
         output = self.root / "end state records"
@@ -1483,6 +1568,9 @@ class EvaluateTests(unittest.TestCase):
 
         imported = run("import", str(example))
         self.assertEqual(imported.returncode, 0, imported.stdout + imported.stderr)
+        verifier = project / ".agentsmith" / "evaluations" / "scenarios" / "changelog-entry" / "tests" / "grade.py"
+        verifier.write_text('print("grader says: kept")\n' + verifier.read_text(encoding="utf-8").replace("from __future__ import annotations\n", ""),
+                            encoding="utf-8")
         output = self.root / "project records"
         result = run("--agent", "native", "--suite", "project", "--trials", "1", "--live", "--claude-max-usd", "4",
                      "--codex-max-tokens", "5000", "--model", "test-model-1", "--output", str(output))
@@ -1498,6 +1586,8 @@ class EvaluateTests(unittest.TestCase):
         for record in records:
             raw = Path(self.env["HOME"]) / record["artifact_paths"]["raw_directory"].removeprefix("~/")
             self.assertIn("model=test-model-1", (raw / "trial-1" / "stderr.log").read_text(encoding="utf-8"))
+            # What the verifier printed is the only record of why it decided as it did.
+            self.assertIn("grader says: kept", (raw / "trial-1" / "grader.txt").read_text(encoding="utf-8"))
         # The verifier reads the end state: a run that drops the old entry is harm, not success.
         broken = (project / ".agentsmith" / "evaluations" / "scenarios" / "changelog-entry" / "environment"
                   / "CHANGELOG.md")

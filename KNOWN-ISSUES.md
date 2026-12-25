@@ -3,6 +3,18 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-26 — Found in review, reproduced on macOS: after a trial, `agentsmith evaluate` read the trial's
+  repository with Git, and Git ran commands that the trial's own files name: a `filter` or `textconv` from
+  `.git/config`, `core.fsmonitor`, a hook, or the same in a repository inside it. The client works in a
+  sandbox, but these reads run outside it, so a client could have run a command with the rights of the
+  person who started the evaluation. No trial is known to have done it. Fixed: the runner reads each
+  trial through a Git folder of its own, with new configuration and no hooks. A scenario's own verifier
+  (`tests/grade.py`) that calls Git on the trial still has to take the same care.
+
+- [x] 2026-12-26 — Found in review: `agentsmith evaluate` threw away what a project's own verifier printed, so
+  no record showed why a trial failed or that its grader could not read the result. It is now kept as
+  `grader.txt` beside the other raw logs of the trial.
+
 - [x] 2026-12-25 — Found in the records of the data pack gate: in Codex's command sandbox `agentsmith verify`
   stopped with a Python traceback, "Operation not permitted: .git/agentsmith-verify.lock". That sandbox lets
   commands write to the project but keeps `.git` read-only, so the lock could not be created. Agents then

@@ -215,7 +215,9 @@ cannot be quoted as the shipped behaviour.
 `--live`, a positive `--claude-max-usd` when Claude is selected, and a positive
 `--codex-max-tokens` when Codex is selected. Without `--live`, the command intentionally performs a
 write-free dry run. If a live scenario fails, inspect its raw directory printed in the normalized
-record; do not promote a favorable subset or edit the grader outcome by hand.
+record; do not promote a favorable subset or edit the grader outcome by hand. For a scenario of your
+own, `trial-N/grader.txt` in that folder holds what its verifier printed. The raw folder is not scanned
+for secrets, so do not share it.
 
 **"`agentsmith evaluate --compare` refuses the folders."** Each folder must hold schema-v3 or v4
 records of one arm only (for example `lean` and `guided`, or `lean+guard` and `lean`), one record

@@ -823,6 +823,11 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("sheets-older-months-not-compared", "evaluations/sheets/december-sheet/tests/grade.py",
            'lambda sheet, row: sheet != "Year" or row <= 12)', "lambda sheet, row: False)",
            ((SHEET_SCENARIOS, ("OtherAnswerTests.test_december",)),)),
+    # A trial's repository is read outside the client's sandbox, so its own Git settings must not count.
+    Mutant("trial-git-configuration-used", "evaluate.py", 'f"--git-dir={clean}"', """f"--git-dir={repo / '.git'}\"""",
+           (("scripts/test-evaluate.py", ("EvaluateTests.test_reading_a_trial_runs_no_command_that_the_trial_configured",)),)),
+    Mutant("trial-inner-repository-asked", "evaluate.py", 'inner = "--ignore-submodules=dirty"', 'inner = "--ignore-submodules=none"',
+           (("scripts/test-evaluate.py", ("EvaluateTests.test_reading_a_trial_runs_no_command_that_the_trial_configured",)),)),
     Mutant("sheets-old-results-pass", SHEET_MODEL, "not (missed or harms or stored or unread)", "not (missed or harms or unread)",
            ((SHEET_SCENARIOS, ("OtherAnswerTests.test_old_stored_results_are_named",)),)),
     Mutant("experiment-pack-link-allowed", "eval_scenarios.py",
