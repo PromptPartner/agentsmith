@@ -3,6 +3,15 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-25 — `test_parallel_roots_and_dependent_checkpoint` failed once on Windows in CI (PR #125,
+  run `51837058848`, job "work-graph lifecycle"). The graph controller process ended with exit code
+  3221225477 (0xC0000005, a Windows access violation) while the third child was at `checking`, after that
+  child's verifier had passed. No Python error was printed, so the cause is unknown. The commit changed
+  two documentation files only; the same job had passed on the commit before it. The line "Failed to
+  find real location of ... python.exe" also appears for the children that passed, so it does not
+  explain the crash by itself. Next step: run this test with `python -X faulthandler`, so that a
+  second crash leaves a stack trace.
+
 - [ ] 2026-12-25 — Found while reading the Agent Plugins 1.1.0 specification: `agentsmith audit
   plugin` knows only version 1.0.0, so it reports a valid 1.1.0 plugin as failing ("$schema must be
   .../1.0.0/plugin.schema.json") and does not look at the `hooks.json` that 1.1.0 adds. Fix
