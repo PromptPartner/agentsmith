@@ -4570,15 +4570,19 @@ def cmd_install_assistants(args: argparse.Namespace, agents: list[str]) -> int:
     if (args.without_guard or args.uninstall) and writes:
         raise CliError("--without-guard and --uninstall only remove; run them without --profile and --with-... options")
     module, host, code = assistant_module(), assistant_host(args), 0
+
+    def run(host: Any, agent: str, dry_run: bool) -> int:
+        if args.uninstall or args.without_guard:
+            return module.uninstall(host, agent, target=args.target, guard_only=not args.uninstall, dry_run=dry_run)
+        return module.install(host, agent, target=args.target, profiles=csv(args.profile), with_skills=args.with_skills,
+                              mcp=csv(args.with_mcp), with_guard=args.with_guard, dry_run=dry_run)
     try:
+        if len(agents) > 1 and not args.dry_run:  # plan all of them first, so a refusal comes before any write
+            silent = host._replace(**dict.fromkeys(("say", "ok", "warn"), lambda message: None))
+            for agent in agents:
+                run(silent, agent, True)
         for agent in agents:
-            if args.uninstall or args.without_guard:
-                code |= module.uninstall(host, agent, target=args.target, guard_only=not args.uninstall,
-                                         dry_run=args.dry_run)
-            else:
-                code |= module.install(host, agent, target=args.target, profiles=csv(args.profile),
-                                       with_skills=args.with_skills, mcp=csv(args.with_mcp),
-                                       with_guard=args.with_guard, dry_run=args.dry_run)
+            code |= run(host, agent, args.dry_run)
     except (module.AssistantError, OSError) as exc:
         raise CliError(str(exc)) from exc
     return code

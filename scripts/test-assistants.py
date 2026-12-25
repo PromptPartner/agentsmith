@@ -729,6 +729,34 @@ class OwnershipTests(Fixture):
         self.assertIn("OPENCLAW_CONFIG_READONLY", result.stdout)
         self.assertEqual(self.config.read_bytes(), before)
 
+    def test_doctor_never_calls_a_guard_active_without_each_plugin_file(self):
+        for agent, extra in (("openclaw", ()), ("hermes", ())):
+            self.ok("install", "--agent", agent, "--with-guard", *extra)
+            folder = (self.home / ".agentsmith" / "guard" / "openclaw-plugin" if agent == "openclaw"
+                      else self.hermes / "plugins" / PLUGIN)
+            record = self.home / ".agentsmith" / "assistants.json"
+            saved = record.read_bytes()
+            for path in sorted(folder.iterdir()):
+                for recorded in (True, False):
+                    with self.subTest(file=path.name, recorded=recorded):
+                        data = path.read_bytes()
+                        path.unlink()
+                        if not recorded:
+                            content = json.loads(saved)
+                            content["assistants"][agent]["files"].pop(str(path))
+                            record.write_text(json.dumps(content), encoding="utf-8")
+                        report = self.doctor(agent)
+                        path.write_bytes(data)
+                        record.write_bytes(saved)
+                        self.assertEqual(report["guard"]["state"], "broken")
+                        self.assertIn("assistant-plugin-missing", {item["code"] for item in report["warnings"]})
+
+    def test_nothing_is_installed_when_the_second_assistant_cannot_be(self):
+        self.yaml.unlink()
+        self.hermes.joinpath("SOUL.md").unlink()
+        self.hermes.rmdir()
+        self.refused("install", "--agent", "assistant", "--with-guard", says=".hermes")
+
 
 class PluginTests(Fixture):
     """The written plugins, with the real guard process behind them."""
@@ -763,6 +791,13 @@ class PluginTests(Fixture):
                      self.home / ".agentsmith" / "guard-policy-hermes.json"):
             with self.subTest(path=path):
                 self.assertEqual(self.hermes_call(module, "write_file", path=str(path), content="x")["action"], "block")
+
+    def test_the_guard_logs_its_decisions(self):
+        module = self.hermes_plugin()
+        self.hermes_call(module, command="git reset --hard")
+        logs = [path.read_text(encoding="utf-8") for path in (self.home / ".agentsmith" / "logs").glob("*.jsonl")]
+        self.assertEqual(len(logs), 1)
+        self.assertIn("destructive-git", logs[0])
 
     def test_hermes_blocks_reads_of_its_configuration_in_any_home(self):
         module = self.hermes_plugin()

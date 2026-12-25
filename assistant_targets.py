@@ -804,6 +804,15 @@ def _private_folder(host: Host) -> Path:
     return folder
 
 
+def _log_folder(host: Host) -> None:
+    """The guard appends its decisions here and never creates the folder itself."""
+    folder = _agentsmith(host) / "logs"
+    if host.link_problem(host.home, folder):
+        host.warn(f"{folder} is a link that leaves your home, so the guard writes no log")
+    else:
+        folder.mkdir(parents=True, exist_ok=True)
+
+
 @contextlib.contextmanager
 def _locked(host: Host) -> Iterator[None]:
     """One writing run at a time. The operating system drops the lock when the process ends, however it
@@ -1102,6 +1111,8 @@ def install(host: Host, agent: str, *, target: str | None, profiles: list[str], 
                 now[partner]["files"][str(rules)] = dict(entry["files"][str(rules)])
             return {**now, agent: entry}
         backups = _commit(host, roots, known, agent, changes, record)
+        if guard:
+            _log_folder(host)
         _delete_backups(host, [name for path, name in backups.items() if path in untouched])
     _announce(host, changes, dry_run)
     if manual:
@@ -1347,16 +1358,16 @@ def _inspect_guard(host: Host, place: Place, entry: dict[str, Any], enabled: boo
     if agent == "hermes" and host.env.get("HERMES_SAFE_MODE"):
         finding("assistant-guard-safe-mode", "HERMES_SAFE_MODE is set, so Hermes loads no plugin and no guard.",
                 "Unset it for normal work.")
-    for path, item in entry["files"].items():
-        if item["kind"] != "plugin":
-            continue
+    expected = [str(plugin_folder(host, place) / part) for part in plugin_files(agent, [""], place.home)]
+    recorded = {path: item for path, item in entry["files"].items() if item["kind"] == "plugin"}
+    for path in dict.fromkeys([*expected, *recorded]):  # the record alone could miss a file
         try:
             current = _read(Path(path))
         except AssistantError:
             current = b""
         if current is None:
             finding("assistant-plugin-missing", f"The plugin file {path} is missing, so {name} runs without the guard.", repair)
-        elif _sha(current) != item["after"]:
+        elif _sha(current) != recorded.get(path, {}).get("after"):
             finding("assistant-plugin-altered", f"The plugin file {path} changed after AgentSmith wrote it.", repair)
     broken = guard_install._command_findings(entry["guard"])
     notes, _ = guard_install.runtime_findings(Path(entry["guard"]["script"]))

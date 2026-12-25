@@ -726,6 +726,8 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("assistant-server-ownership-forgotten", ASSISTANT, "unchanged = owned if guard_only else empty",
            "unchanged = empty",
            ((ASSISTANTS, ("OwnershipTests.test_removing_only_the_guard_keeps_the_ownership_of_servers",)),)),
+    Mutant("assistant-plugin-list-from-the-record", ASSISTANT, "dict.fromkeys([*expected, *recorded])", "recorded",
+           ((ASSISTANTS, ("OwnershipTests.test_doctor_never_calls_a_guard_active_without_each_plugin_file",)),)),
     Mutant("assistant-hermes-drops-rules", 'agentsmith.py', 'if not re.fullmatch(r"<!--.*-->", line.strip())]',
            'if True]',
            ((ASSISTANTS, ("HermesTests.test_no_rule_text_trips_the_filter_that_makes_hermes_drop_the_file",)),)),
