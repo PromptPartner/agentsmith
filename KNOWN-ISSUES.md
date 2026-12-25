@@ -30,6 +30,57 @@ been authorized, so the entries are kept here.
   its main part in an unclear way. LibreOffice also gets a proxy that does not exist, and on macOS
   runs without network.
 
+- [x] 2026-12-25 — Found in review of the office checks. Fixed, each with a test that failed first:
+  `check xlsx` missed amounts stored as text when the total was filled across or down, and stopped reading
+  totals at 100,000 columns without saying so; it failed a correct workbook whose column heading is a
+  year stored as text; a secret that was cut in half when a message was shortened passed the redactor; small
+  crafted files kept the checks busy for up to a minute; and `check docx` and `check pptx` failed linked
+  pictures that also have a stored copy in the older VML form, and sentences such as "Click to add a
+  user to the group". A docx or pptx could also name a clean part under a made-up type, which was then checked
+  in place of the real document; such a package is now refused.
+
+- [x] 2026-12-25 — Found in review: `check docx` and `check pptx` skipped a header, footer, note, comment or
+  diagram part without a word when the file named it but did not hold it, when its name was written with
+  percent codes (`header%31.xml` for `header1.xml`), or when two entries shared one id. A `TODO` in such a part
+  passed. Fixed: the percent codes are read, a missing part makes the result incomplete, and an id used
+  twice is refused.
+
+- [ ] 2026-12-25 — Found in review: `check xlsx` fails a correct workbook when years stored as text are row labels
+  inside a totalled block, for example `SUM(A1:B3)` with `2024` and `2025` as text in column A. Only the first
+  filled cell of a range counts as a heading. `--allow text-number` accepts it, but then accepts real
+  amounts stored as text too. Fix direction: treat a column of years beside numbers as labels.
+
+- [ ] 2026-12-25 — Found in review: a crafted workbook with 1,000 ranges in one formula, filled over 25,000 rows,
+  kept `check xlsx` busy for 29 seconds and used 620 MB before it ended as incomplete. Fix direction: count the
+  ranges of the whole filled group against the limit before working them out.
+
+- [x] 2026-12-25 — Found while fixing the missing parts: `check xlsx` passed a workbook whose text cells point to a
+  shared strings part that is missing, damaged or too short, so an amount stored as text was not found. v0.8.0
+  and v0.9.0 have the same gap (confirmed on both with a missing part). Fixed: the result is incomplete, with the
+  first such cell reported as `part-not-read`.
+
+- [x] 2026-12-25 — Found in review: `check xlsx` read the first shared strings table it met, also one with a
+  made-up type, while LibreOffice shows the text of the real one. The checks trusted types in other places
+  too: a sheet with an unknown type, or with no part at all, was skipped without a word; a made-up part
+  could mark open comments in a docx as resolved; and a linked picture typed as a hyperlink passed. With a
+  table that is missing or too short, the index in a cell was also taken for its text and reported as an amount.
+  Fixed: only the standard types count, more than one such part is refused, every sheet is read, a linked
+  picture is reported whatever its type, and an index is never taken for text.
+
+- [ ] 2026-12-25 — Found by running `check xlsx` on real workbooks: LibreOffice counts `TRUE` as 1 in
+  `SUBTOTAL(109, Table[Column])` over a column of logical values, and Excel skips it, so a correct
+  workbook gets a `stale-value` finding. One of 98 real workbooks with formulas showed it.
+  `docs/35-data-checks.md` says to confirm such a finding in Excel; `--allow stale-value` accepts it.
+  Fix direction: find logical values inside a totalled range and report the difference as not verified.
+
+- [x] 2026-12-25 — Found by running `check xlsx` on real workbooks: three
+  differences between programs were reported as mistakes. LibreOffice returns some logical results as
+  1 and 0; a reference to an empty cell is stored as an empty text by Google Sheets and as 0 by
+  LibreOffice; and a newer function stored without its `_xlfn.` prefix cannot be computed by
+  LibreOffice, so every cell that read it failed. The check also passed a total that left out an
+  amount stored as text. Fixed: the first two compare as equal, the third makes the result
+  incomplete, and the text amount fails the check as `text-number`.
+
 - [x] 2026-12-25 — Found while building the plugin export, by starting a test MCP server with Codex
   0.180.0: `install --pack` wrote a connector's `env = { LEDGER_TOKEN = "${LEDGER_TOKEN}" }` into
   `.codex/config.toml` as it stood. Codex expands no `${NAME}`, so the server got that text as its

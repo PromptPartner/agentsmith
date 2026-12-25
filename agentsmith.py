@@ -10691,8 +10691,8 @@ PUBLIC_COMMANDS = (
     "install", "update", "doctor", "status", "profiles", "verify", "demo", "resume",
     "handoff", "new-feedback", "new-research", "memory", "inbox", "audit", "check", "pack",
 )
-# Check kinds that run but are not public yet, so `agentsmith check --help` does not list them.
-INTERNAL_CHECK_KINDS = frozenset({"xlsx"})
+# Check kinds that run but are not public yet, so `agentsmith check --help` does not list them. None today.
+INTERNAL_CHECK_KINDS: frozenset[str] = frozenset()
 
 
 def parser() -> argparse.ArgumentParser:
@@ -10794,9 +10794,10 @@ def parser() -> argparse.ArgumentParser:
     verify_apply.add_argument("--target", default=argparse.SUPPRESS)
     verify_apply.add_argument("--dry-run", action="store_true", help="show the verification-config diff without writing")
     check = sub.add_parser(
-        "check", help="experimental: run one data check (counts, sums, schema, keys, one traced record) for a verify phase",
-        description="Experimental. Run one check on data files, for a verify phase. "
-                    "Exit 0 passed, 1 failed, 2 could not run. Each kind has its own --help.")
+        "check", help="experimental: run one check on data files, a workbook, a document or a presentation",
+        description="Experimental. Run one check on data files, a workbook, a document or a presentation, for a "
+                    "verify phase. Exit 0 passed, 1 failed, 2 could not run, 3 incomplete (office files only). "
+                    "Each kind has its own --help.")
     register_check_kinds(check)
     integration = sub.add_parser(
         "validate-integration",
