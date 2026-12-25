@@ -25,6 +25,12 @@ been authorized, so the entries are kept here.
   about 19,000 random diffs: no changed file was missed. GNU `patch` was not run. A diff from a file that
   the text does not show still passes.
 
+- [x] 2026-12-26 — Found in review: in Claude Code, a Grep with `glob: ".env"`, an Artifact upload
+  (`file_path`, `file_paths`) and a Projects upload (`local_path`) of a secret file were allowed, and so was
+  Artifact `out_dir` in a protected folder or outside the project. Affected: v0.8.0 to v0.9.1. Fixed: the
+  first three count as reads and `out_dir` as a write (field names from `sdk-tools.d.ts` of the Claude
+  Agent SDK, read 2026-12-26; vectors `claude-grep-glob-*`, `claude-artifact-*`, `claude-projects-*`).
+
 - [x] 2026-12-26 — Found while building the patch reader: the guard joined every line that ends in a
   backslash with the next one, also in a comment, in single quotes and in a here-document with a quoted
   delimiter, where the shell does not. The command after `# note \` or after a here-document whose last

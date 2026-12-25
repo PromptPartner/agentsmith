@@ -123,8 +123,22 @@ def parse_claude(payload: Any) -> list[dict[str, Any]]:
         return [{"kind": "read", "path": _text(tool_input, "file_path"), "cwd": cwd}]
     if tool == "NotebookRead":
         return [{"kind": "read", "path": _text(tool_input, "notebook_path"), "cwd": cwd}]
-    if tool == "Grep" and isinstance(tool_input.get("path"), str):
-        return [{"kind": "read", "path": tool_input["path"], "cwd": cwd}]
+    if tool == "Grep":
+        folder, glob = tool_input.get("path"), tool_input.get("glob")
+        folder = folder if isinstance(folder, str) else ""
+        # A glob names the files it reads: "*.ts {.env,a.md}"; one that starts with ! leaves them out.
+        names = [name for part in (glob.split() if isinstance(glob, str) else []) if not part.startswith("!")
+                 for name in re.split(r"[,{}]+", part) if name and not name.startswith("!")]
+        paths = [folder, *(os.path.join(folder, name) for name in names)]
+        return [{"kind": "read", "path": path, "cwd": cwd} for path in paths if path] or [{"kind": "other", "cwd": cwd}]
+    if tool in ("Artifact", "Projects"):  # they upload local files; Artifact read_asset saves into out_dir
+        several = tool_input.get("file_paths")
+        paths = [tool_input.get("file_path"), tool_input.get("local_path"),
+                 *(several if isinstance(several, list) else [])]
+        events = [{"kind": "read", "path": path, "cwd": cwd} for path in paths if isinstance(path, str)]
+        if isinstance(tool_input.get("out_dir"), str) and tool_input["out_dir"]:
+            events.append({"kind": "write", "path": tool_input["out_dir"], "cwd": cwd})
+        return events or [{"kind": "other", "cwd": cwd}]
     if tool.startswith("mcp__"):
         return [_mcp_event(tool, payload.get("mcp_server"), cwd)]
     return _unknown_tool(tool_input, cwd)
