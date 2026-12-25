@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fail-closed hook adapters for the AgentSmith guard (standard library only).
 
-    python3 guard.py <claude|codex|freehand> --policy PATH --policy-sha256 HEX [--log PATH]
+    python3 guard.py <claude|codex|freehand|openclaw|hermes> --policy PATH --policy-sha256 HEX [--log PATH]
 
 Reads one native hook payload on stdin, turns it into guard_core events, decides, and answers the
 way each runtime acts on:
@@ -13,11 +13,14 @@ way each runtime acts on:
 - Codex PreToolUse: deny is exit 2 with the reason on stderr. Codex does not support "ask" yet (it
   marks the hook failed and runs the tool), so ask becomes deny.
 - FreeHand pre_bash: any non-zero exit blocks and stderr goes to the model; ask becomes deny.
+- OpenClaw and Hermes: AgentSmith's plugin in each tool (assistant_targets.py) starts this process for
+  every tool call and passes {"tool_name", "params", "tool_kind", "cwd"}. Only exit 0 lets the call run;
+  ask becomes deny.
 
 Fail closed: every failure ends in exit 2 with a reason on stderr. That covers empty, non-JSON or
 oversized stdin; a missing, unreadable, symlinked, oversized or altered policy (sha256 mismatch); an
 unknown schema_version; an unknown payload shape; bad arguments; and any exception, including a
-missing guard_core. Exit 2 blocks in all three runtimes. Claude Code treats any other non-zero exit
+missing guard_core. Exit 2 blocks in every runtime. Claude Code treats any other non-zero exit
 and a timeout as non-blocking, so nothing here may end another way: main() leaves through os._exit
 after flushing, so a late flush error cannot turn the exit code into 120.
 
@@ -37,7 +40,7 @@ import stat
 import sys
 from typing import Any, Callable
 
-ADAPTERS = ("claude", "codex", "freehand")
+ADAPTERS = ("claude", "codex", "freehand", "openclaw", "hermes")
 ALLOW_EXIT = 0
 DENY_EXIT = 2
 MAX_STDIN_BYTES = 1024 * 1024
@@ -51,6 +54,9 @@ CLAUDE_SHELL_TOOLS = ("Bash", "PowerShell")
 # Codex reports shell and unified exec (exec_command) as "Bash" (developers.openai.com/codex/hooks,
 # read 2026-12-10); the other names are older or internal spellings, checked as shell to be safe.
 CODEX_SHELL_TOOLS = ("Bash", "shell", "local_shell", "exec_command", "unified_exec", "shell_command")
+# How assistants name a file argument. When a call carries several of these, each one is checked.
+ASSISTANT_PATH_KEYS = ("path", "file_path", "filePath")
+ASSISTANT_COMMAND_KEYS = ("command", "cmd", "argv", "script")
 PATCH_PATH = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)[ \t\r]*$", re.MULTILINE)
 
 
@@ -158,8 +164,122 @@ def parse_freehand(payload: Any) -> list[dict[str, Any]]:
     return [{"kind": "shell", "command": _text(payload, "command"), "cwd": _cwd(payload)}]
 
 
+def _assistant_call(payload: Any) -> tuple[str, dict[str, Any], str | None]:
+    """What AgentSmith's OpenClaw and Hermes plugins send. A call's own workdir is its working folder."""
+    _need(isinstance(payload, dict))
+    tool, params, cwd = payload.get("tool_name"), payload.get("params"), _cwd(payload)
+    _need(isinstance(tool, str) and tool and isinstance(params, dict))
+    workdir = params.get("workdir")
+    _need(workdir is None or isinstance(workdir, str))
+    if workdir and workdir.strip():
+        workdir = os.path.expanduser(workdir)
+        cwd = workdir if os.path.isabs(workdir) else (os.path.join(cwd, workdir) if cwd else None)
+    return tool, params, cwd
+
+
+def _path_events(kind: str, params: dict[str, Any], cwd: str | None) -> list[dict[str, Any]]:
+    named = [params[key] for key in ASSISTANT_PATH_KEYS if params.get(key) is not None]
+    _need(named and all(isinstance(path, str) for path in named))
+    return [{"kind": kind, "path": path, "cwd": cwd} for path in named]
+
+
+def _patch_events(patch: Any, cwd: str | None) -> list[dict[str, Any]]:
+    paths = PATCH_PATH.findall(patch) if isinstance(patch, str) else []
+    _need(paths)
+    return [{"kind": "write", "path": path, "cwd": cwd} for path in paths]
+
+
+def _shell_event(command: str, cwd: str | None) -> list[dict[str, Any]]:
+    return [{"kind": "shell", "command": command, "cwd": cwd}]
+
+
+def _typed_input(params: dict[str, Any], cwd: str | None) -> list[dict[str, Any]]:
+    """Text sent to a running process, which may be a shell: checked as a command."""
+    typed = [params[key] for key in ("data", "text", "literal") if params.get(key) is not None]
+    _need(all(isinstance(text, str) for text in typed))
+    return [event for text in typed for event in _shell_event(text, cwd)] or [{"kind": "other", "cwd": cwd}]
+
+
+def _mcp_events(name: str, cwd: str | None) -> list[dict[str, Any]]:
+    """<server>__<tool>. Either part may hold "__" itself, so every split is checked."""
+    splits = [(name[:match.start()], name[match.start() + 2:]) for match in re.finditer(r"(?=__)", name)]
+    return [{"kind": "mcp", "mcp_server": server, "mcp_tool": tool, "cwd": cwd}
+            for server, tool in splits if server and tool]
+
+
+def _nested_commands(value: Any, depth: int = 0) -> list[str]:
+    """Commands anywhere in a tool's arguments, such as the command of a scheduled job."""
+    _need(depth < 20)
+    if isinstance(value, list):
+        return [command for item in value for command in _nested_commands(item, depth + 1)]
+    if not isinstance(value, dict):
+        return []
+    found: list[str] = []
+    for key, item in value.items():
+        if key in ASSISTANT_COMMAND_KEYS and isinstance(item, str):
+            found.append(item)
+        elif key in ASSISTANT_COMMAND_KEYS and isinstance(item, list) and item and all(
+                isinstance(part, str) for part in item):
+            found.append(shlex.join(item))
+        else:
+            found += _nested_commands(item, depth + 1)
+    return found
+
+
+def _other_assistant_tool(params: dict[str, Any], cwd: str | None) -> list[dict[str, Any]]:
+    commands = _nested_commands(params)
+    return [event for command in commands for event in _shell_event(command, cwd)] or [{"kind": "other", "cwd": cwd}]
+
+
+def parse_openclaw(payload: Any) -> list[dict[str, Any]]:
+    """OpenClaw before_tool_call, observed in 2026.12.20. MCP tools are named <server>__<tool>."""
+    tool, params, cwd = _assistant_call(payload)
+    if tool in ("exec", "bash"):
+        if payload.get("tool_kind") == "code_mode_exec":  # JavaScript, not a shell command
+            code = params.get("code") if params.get("code") is not None else params.get("command")
+            _need(isinstance(code, str))
+            return _shell_event(shlex.join(["node", "-e", code]), cwd)
+        return _shell_event(_text(params, "command"), cwd)
+    if tool == "process":
+        return _typed_input(params, cwd)
+    if tool in ("read", "write", "edit"):
+        return _path_events(tool, params, cwd)
+    if tool == "apply_patch":
+        return _patch_events(params.get("input"), cwd)
+    if "__" in tool:
+        return _mcp_events(tool, cwd) or [{"kind": "other", "cwd": cwd}]
+    return _other_assistant_tool(params, cwd)
+
+
+def parse_hermes(payload: Any) -> list[dict[str, Any]]:
+    """Hermes pre_tool_call, observed in v1.1.1. MCP tools are named mcp__<server>__<tool>."""
+    tool, params, cwd = _assistant_call(payload)
+    if tool == "terminal":
+        return _shell_event(_text(params, "command"), cwd)
+    if tool == "execute_code":
+        return _shell_event(shlex.join(["python3", "-c", _text(params, "code")]), cwd)
+    if tool == "process_manage":
+        return _typed_input(params, cwd)
+    if tool == "read_file":
+        return _path_events("read", params, cwd)
+    if tool == "search_files":
+        return _path_events("read", params, cwd) if params.get("path") is not None else [{"kind": "other", "cwd": cwd}]
+    if tool == "write_file":
+        return _path_events("write", params, cwd)
+    if tool == "patch":
+        if params.get("patch") is not None:
+            return _patch_events(params["patch"], cwd)
+        return _path_events("edit", params, cwd)
+    if tool.startswith("mcp__"):
+        events = _mcp_events(tool[len("mcp__"):], cwd)
+        _need(events)
+        return events
+    return _other_assistant_tool(params, cwd)
+
+
 PARSERS: dict[str, Callable[[Any], list[dict[str, Any]]]] = {
     "claude": parse_claude, "codex": parse_codex, "freehand": parse_freehand,
+    "openclaw": parse_openclaw, "hermes": parse_hermes,
 }
 
 

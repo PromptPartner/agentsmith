@@ -3,8 +3,8 @@
 
 The guard (guard_core.py + guard.py) must fail CLOSED: every failure path ends in a deny. The golden
 vectors in tests/fixtures/guard/vectors.json run twice: in-process against the core decision, and as
-subprocesses against guard.py, where the exit code and output are what Claude Code, Codex and FreeHand
-act on.
+subprocesses against guard.py, where the exit code and output are what Claude Code, Codex, FreeHand and
+the OpenClaw and Hermes plugins act on.
 """
 import _fixture_git  # first: keeps every Git fixture out of an inherited repository
 _fixture_git.isolate()
@@ -29,7 +29,7 @@ import guard_core  # noqa: E402
 
 GUARD = ROOT / "guard.py"
 VECTORS = json.loads((ROOT / "tests" / "fixtures" / "guard" / "vectors.json").read_text(encoding="utf-8"))
-ADAPTERS = ("claude", "codex", "freehand")
+ADAPTERS = ("claude", "codex", "freehand", "openclaw", "hermes")
 
 
 def merge(base, override):
@@ -129,6 +129,9 @@ class GuardFixture(unittest.TestCase):
     def payload_for(self, adapter, command="git status"):
         if adapter == "freehand":
             return {"event": "pre_bash", "session": "s", "cwd": str(self.root), "command": command}
+        if adapter in ("openclaw", "hermes"):
+            return {"tool_name": "exec" if adapter == "openclaw" else "terminal", "params": {"command": command},
+                    "cwd": str(self.root)}
         return self.claude_payload(command)
 
 
@@ -267,6 +270,12 @@ class FailClosedTests(GuardFixture):
             "codex": [{"tool_name": 7, "tool_input": {}},
                       {"tool_name": "apply_patch", "tool_input": {"command": "no patch headers"}}],
             "freehand": [{"event": "post_bash", "command": "ls"}, {"event": "pre_bash"}],
+            "openclaw": [{"tool_name": "exec"}, {"tool_name": "exec", "params": {"command": 7}},
+                         {"tool_name": "", "params": {}}, {"tool_name": "write", "params": {"content": "x"}},
+                         {"tool_name": "apply_patch", "params": {"input": "no patch headers"}},
+                         {"tool_name": "exec", "params": {"command": "ls", "workdir": 7}}],
+            "hermes": [{"tool_name": "terminal", "params": {}}, {"tool_name": "write_file", "params": {"path": 1}},
+                       {"tool_name": "patch", "params": {}}, {"tool_name": "execute_code", "params": {"code": None}}],
         }
         for adapter, payloads in shapes.items():
             for payload in payloads:

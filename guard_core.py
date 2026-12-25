@@ -322,6 +322,8 @@ def _protected_label(path: str, cwd: str | None, policy: dict[str, Any]) -> str 
             return "the Codex configuration, which holds or switches off its hooks"
         if parent == ".freehand" and name == "config.json":
             return "the FreeHand configuration, which holds its hooks"
+        if any(pair == ("plugins", ASSISTANT_PLUGIN) for pair in zip(parts, parts[1:])):
+            return "the plugin that runs the guard in an assistant"
         if name in _HOOK_FOLDERS:
             return f"the {name} folder, which holds hook configuration"
     return None
@@ -431,6 +433,8 @@ _INTERPRETERS = ((re.compile(r"python[0-9.]*|py|pypy[0-9.]*"), "c", ()),
                  (re.compile(r"php[0-9.]*"), "r", ()))
 _CODE_SPLIT = re.compile(r"[\s'\"`(),;=+\[\]{}<>|&!*?$]+")
 _AGENTSMITH = {"agentsmith", "agentsmith.py", "setup.sh", "setup.ps1"}
+_ASSISTANTS = {"openclaw", "hermes"}
+ASSISTANT_PLUGIN = "agentsmith-guard"  # the folder and ID of the guard plugin in OpenClaw and Hermes
 _COPIERS = {"cp", "scp", "rsync"}  # the last operand is the destination, not something read
 _PATTERN_FIRST = {"grep", "egrep", "fgrep", "rg", "ag", "ack", "awk", "gawk", "mawk", "sed", "jq", "yq"}
 _PATTERN_OPTIONS = {"-e", "--regexp", "-f", "--file", "--expression"}
@@ -442,7 +446,7 @@ _EXCLUDE_GLOBS = {"--exclude", "--exclude-dir"}
 _SELECT_GLOBS = {"--include", "-g", "--glob", "--iglob"}
 _INTERESTING = ({"git", "git-filter-repo", "eval", "env", "printenv", "set", "export", "declare", "typeset", "tee",
                  "perl", "ruby", "python", "python3", "node", "deno", "bun", "php"} | _SHELLS | _READERS | _WRITERS
-                | _AGENTSMITH)
+                | _AGENTSMITH | _ASSISTANTS)
 _GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
 _DEFAULT_BRANCHES = {"main", "master", "trunk", "develop", "production"}
 _GIT_TRIGGERS = {"--hard", "clean", "--force", "-f", "--force-with-lease", "--mirror", "--delete", "filter-branch",
@@ -919,6 +923,24 @@ def _removes_guard(words: Iterable[str]) -> str | None:
     return None
 
 
+def _disables_assistant_plugin(words: Iterable[str]) -> str | None:
+    """Why an OpenClaw or Hermes command would switch off the guard's plugin there, or None."""
+    words = list(words)
+    start = next((index for index, word in enumerate(words) if _exe(word) in _ASSISTANTS), None)
+    if start is None:
+        return None
+    rest = [word.casefold() for word in words[start + 1:] if not word.startswith("-")]
+    for index, word in enumerate(rest[:-1]):
+        action, operands = rest[index + 1], rest[index + 2:]
+        if word in ("plugins", "plugin") and action in ("disable", "uninstall", "remove", "rm"):
+            if not operands or any(ASSISTANT_PLUGIN in item or item[:1] in ("$", "*", "`") for item in operands):
+                return "it would switch off the guard's plugin from inside the session"
+        if word == "config" and action not in ("get", "show", "path", "file", "schema", "validate", "check"):
+            if any("plugins" in item for item in operands):
+                return "it would change the plugin settings that load the guard"
+    return None
+
+
 def _word_prefix(word: str, name: str) -> bool:
     """True when word is name or a prefix of it (update plan and update check never match)."""
     return bool(word) and name.startswith(word.casefold())
@@ -975,7 +997,7 @@ def _integrity_shell(policy: dict[str, Any], simple: Simple, cwd: str | None) ->
     argv = simple.argv
     if "--without-guard" in argv:
         return [(INTEGRITY, "deny", "it would remove the guard from inside the session")]
-    removal = _removes_guard(argv)
+    removal = _removes_guard(argv) or _disables_assistant_plugin(argv)
     if removal:
         return [(INTEGRITY, "deny", removal)]
     targets = list(simple.writes)
