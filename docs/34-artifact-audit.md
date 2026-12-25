@@ -91,7 +91,7 @@ skills = ["skills/reconcile"]    # optional; by default every skills/<name>/SKIL
 profile = "profile.md"           # optional; selected with --profile pack:my-pack
 
 [requires]                       # optional; every key is optional
-agentsmith = "0.9.0"             # lowest version that works
+agentsmith = "0.10.0"            # lowest version that works
 python = "3.11"
 commands = ["soffice"]           # programs the pack starts
 
@@ -110,6 +110,10 @@ writes anything. If a program is missing, the install warns and goes on, because
 works without it. `agentsmith doctor` reports both. LibreOffice (`soffice`) counts as present when
 `check xlsx` can find it, also when it is not on `PATH`.
 
+Set `requires.agentsmith` to `"0.10.0"` or later when the pack uses `[requires]`, `{python}` or
+`not_proven`. AgentSmith 0.9 does not know them. It refuses `[requires]` and `not_proven` as unknown
+keys, but it would install a pack with only `{python}`, and that phase would then fail in every run.
+
 **Python.** `{python}` in a verify command is the Python that runs AgentSmith. Verify fills in its
 path when the phase starts and quotes it for the shell, also on Windows, where there is often no
 `python3`. Write it as a word of its own, without quotes. `verify.conf`, the printed output and the
@@ -121,6 +125,10 @@ from 3 to 125. `agentsmith verify` then prints `[not proven]` for the phase, run
 and names the phase in its last line. The run ends with exit 3 and never says that it passed. If any
 phase fails, the run fails. Without the declaration every exit code except 0 is a failure, also 3,
 because other tools use 3 for errors (pytest: internal error).
+
+**With `scripts/verify.sh`.** The shell runner does not fill in `{python}` and does not know the code
+for "not proven". If a pack phase uses either, it stops before the first phase with exit 2 and names
+`agentsmith verify`. `--only` still runs the project's own phases.
 
 **In a new project.** `.harness/verify.conf` starts with a phase named `unwired`, which always fails
 until you replace it with a check of your project. Verify runs the pack's phases before it, so you see

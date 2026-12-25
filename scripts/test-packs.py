@@ -12,6 +12,7 @@ _fixture_git.isolate()
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -963,6 +964,30 @@ class PythonPlaceholderTests(PhaseTestCase):
         result = subprocess.run([str(odd), str(CORE), "verify", "--target", str(self.target), "--pack", "phases"],
                                 text=True, capture_output=True, check=False, env=self.env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipIf(os.name == "nt", "verify.sh is the POSIX repository runner")
+    def test_verify_sh_names_the_runner_that_a_pack_phase_needs(self) -> None:
+        own = 'mine :: echo "ran mine"\nbraces :: echo {python}\n'
+        for index, (entry, able) in enumerate(((self.WHICH, False), (self.phase("ends", 0, "not_proven = 3"), False), (self.phase("ends", 0), True))):
+            with self.subTest(entry=entry):
+                source = self.phase_pack(entry, folder=f"sh-{index}")
+                (source / "checks" / "which.py").write_text("print('ran which')\n", encoding="utf-8", newline="")
+                self.assert_ok(self.install("--pack", str(source)))
+                text = self.conf.read_text(encoding="utf-8")
+                self.conf.write_text(own + text[text.index("# BEGIN AGENTSMITH PACK"):], encoding="utf-8", newline="")
+                (self.target / "scripts").mkdir(exist_ok=True)
+                shutil.copy(ROOT / "scripts" / "verify.sh", self.target / "scripts" / "verify.sh")
+
+                def gate(*extra: str) -> tuple[int, str]:
+                    result = subprocess.run(["bash", str(self.target / "scripts" / "verify.sh"), *extra], text=True,
+                                            capture_output=True, check=False, env=self.env)
+                    return result.returncode, result.stdout + result.stderr
+                code, output = gate()
+                self.assertEqual(code, 0 if able else 2, output)
+                self.assertEqual("ran mine" in output, able, output)  # it stops before the first phase
+                self.assertEqual("agentsmith verify" in output, not able, output)
+                self.assertEqual(gate("--only", "mine")[0], 0)  # the project's own phases still run alone
+                self.assertEqual(gate("--list")[0], 0)
 
     def test_the_path_is_quoted_for_each_shell(self) -> None:
         command = "{python} a.py {python}"
