@@ -13,6 +13,13 @@ been authorized, so the entries are kept here.
   transport) is refused when Codex is selected (`scripts/test-packs.py`). Packs were not yet in a
   release.
 
+- [x] 2026-12-25 — The Windows compatibility job in CI was cancelled at its 45-minute cap in PR #123,
+  with no test failing: the job took 33-43 minutes on earlier runs, and this runner was slower.
+  Fixed: its four longest suites (updater, evaluation, evaluation scenarios, factory) run in a
+  parallel job, `long suites (windows-latest)`. The required aggregate check fails when that job
+  fails, and a test compares the suites skipped in one job with the suites run in the other
+  (`scripts/test-work-graph-release-evidence.py`).
+
 - [x] 2026-12-23 — Found in the review of packs: `install --without-pack` leaves the empty
   `.agents/`, `.agents/skills/` and `.claude/skills/` folders that the pack install created. Fixed:
   a pack install records the skill folders it created (`pack_folders` in the install state), and
