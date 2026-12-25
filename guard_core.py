@@ -64,6 +64,7 @@ from __future__ import annotations
 
 import fnmatch
 import itertools
+import json
 import os
 import re
 import shlex
@@ -1083,6 +1084,11 @@ def _removes_guard(words: Iterable[str]) -> str | None:
 _GATEWAY_CHANGE = re.compile(r"config\.(?!get$|schema)|plugins\.(?!list$|inspect$|search$)|users\.(?!get|list)|[$`]")
 
 
+# What the plugins command may do with the guard's plugin: look at it, load it again or switch it on.
+_PLUGIN_READS = {"list", "ls", "show", "info", "inspect", "search", "doctor", "validate", "check", "check-updates",
+                 "capabilities", "enable", "reload"}
+
+
 def _disables_assistant_plugin(words: Iterable[str]) -> str | None:
     """Why an OpenClaw or Hermes command would switch off the guard's plugin there, or None."""
     words = list(words)
@@ -1094,6 +1100,9 @@ def _disables_assistant_plugin(words: Iterable[str]) -> str | None:
         return "it would change the assistant's configuration, which loads the guard"
     for index, word in enumerate(rest[:-1]):
         action, operands = rest[index + 1], rest[index + 2:]
+        if (word in ("plugins", "plugin", "hooks") and action not in _PLUGIN_READS
+                and any(ASSISTANT_PLUGIN in item for item in operands)):
+            return "it would replace or switch off the guard's plugin from inside the session"
         if word in ("plugins", "plugin") and action in ("disable", "uninstall", "remove", "rm"):
             if not operands or any(ASSISTANT_PLUGIN in item or item[:1] in ("$", "*", "`") for item in operands):
                 return "it would switch off the guard's plugin from inside the session"
@@ -1132,6 +1141,63 @@ def _only_mentions_settings(command: str, commands: list[Simple]) -> bool:
     return found == len(_ASSISTANT_SETTING.findall(command))
 
 
+# Words in a request to OpenClaw's setup agent that may lead to a change of the guard's plugin or of the
+# whole configuration. A model reads the request, so only the words can be checked.
+_SETUP_CHANGE = re.compile(r"plug-?in|extension|agentsmith|\bguard|\breset|\brestor|\breinstall|\buninstall|\bprofile"
+                           r"|\bimport\b(?!\s+memory\b)|\bconfig\b", re.IGNORECASE)
+
+
+def _asks_for_change(message: str) -> str | None:
+    """Why a request to OpenClaw's setup agent, which changes the configuration, is not allowed, or None.
+    Its typed commands are checked like the same command in a shell."""
+    words = message.split()
+    if words[:1] in (["config"], ["plugin"], ["plugins"]) and (
+            words[0] == "config" or words[1:2] in (["list"], ["search"], ["install"])):
+        return _disables_assistant_plugin(["openclaw", *words]) or _escapes_guard(["openclaw", *words])
+    if words != ["validate", "config"] and _SETUP_CHANGE.search(message):
+        return "it asks OpenClaw's setup agent for a change that may switch off the guard"
+    return None
+
+
+def _values(args: list[str], *options: str) -> list[str]:
+    """The values these options have in args, as --option VALUE or --option=VALUE."""
+    return [args[index + 1] for index, word in enumerate(args[:-1]) if word in options] + [
+        word.split("=", 1)[1] for word in args if "=" in word and word.split("=", 1)[0] in options]
+
+
+def _replaces_settings(command: str, args: list[str]) -> str | None:
+    """Why a subcommand of OpenClaw or Hermes would reset, import or bypass the configuration, or None."""
+    def given(*options: str) -> bool:
+        return any(_option_prefix(word, option) for word in args for option in options)
+    action = args[0].casefold() if args else ""
+    if command in ("setup", "onboard"):
+        if given("--reset", "--import-from", "--import-source") or "import" in _values(args, "--flow"):
+            return "it would reset or import the assistant's configuration, which loads the guard"
+        return next(filter(None, map(_asks_for_change, _values(args, "--message", "-m"))), None)
+    if command == "migrate" and action not in ("list", "plan", "xai", "relay") and "--dry-run" not in args:
+        return "it would import another setup over the assistant's configuration, which loads the guard"
+    if command == "gateway" and given("--dev", "--reset"):
+        return "it would start the assistant with another profile, which may not have the guard"
+    if command == "configure" and "plugins" in _values(args, "--section"):
+        return "it would change the plugin settings that load the guard"
+    if command == "console":
+        return "it opens a console whose commands this check cannot read"
+    if command == "agent" and action == "exec":
+        overrides = _values(args, "--config-override")
+        if given("--isolated", "--config", "--auth-env-only") or not all(map(_leaves_plugins, overrides)):
+            return "it would start the assistant with other settings, which may not have the guard"
+    return None
+
+
+def _leaves_plugins(override: str) -> bool:
+    """Whether a JSON object laid over the configuration for one run is readable and names no plugins."""
+    try:
+        data = json.loads(override)
+    except ValueError:
+        return False
+    return isinstance(data, dict) and "plugins" not in data
+
+
 def _escapes_guard(words: Iterable[str]) -> str | None:
     """Why a command that an assistant runs would start, or prepare, an assistant without the guard."""
     words = list(words)
@@ -1158,6 +1224,9 @@ def _escapes_guard(words: Iterable[str]) -> str | None:
             return "it starts the assistant with a command this check cannot read"
         if command in ("reset", "uninstall", "import", "restore"):
             return "it would replace or remove the assistant's configuration, which loads the guard"
+        reason = _replaces_settings(command, args[index + 1:])
+        if reason:
+            return reason
         if command == "profile" and action not in ("", "list", "show", "export"):
             return "it would change the assistant's profile, which may not have the guard"
         if command == "config" and action not in ("", "get", "show", "path", "env-path", "file", "schema", "validate", "check"):

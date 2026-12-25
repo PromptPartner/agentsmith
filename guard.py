@@ -377,6 +377,8 @@ def parse_openclaw(payload: Any) -> list[dict[str, Any]]:
         return _gateway_events(params, cwd)
     if tool == "plugins":
         return _plugin_events(params, cwd)
+    if tool == "openclaw":  # asks OpenClaw's setup agent, which can change the configuration
+        return _shell_event(shlex.join(["openclaw", "setup", "--message", _text(params, "message")]), cwd)
     if tool in ("read", "write", "edit"):
         return _path_events(tool, params, cwd)
     if tool == "apply_patch":

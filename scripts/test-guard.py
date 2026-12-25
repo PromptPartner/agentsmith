@@ -733,6 +733,56 @@ class EverydayCommandTests(GuardFixture):
                 decision = judge(command, True)
                 self.assertEqual(decision.action, "allow", decision.reason)
 
+    def judge_assistant(self, command, assistant=True):
+        return guard_core.decide(self.wide, {"kind": "shell", "command": command, "cwd": str(self.root),
+                                             "assistant": assistant})
+
+    def test_commands_that_reset_replace_or_import_the_settings_of_an_assistant(self):
+        # Found by reading the help of every subcommand of OpenClaw 2026.12.20 and Hermes 1.1.1.
+        for command in (
+                "hermes setup --non-interactive --reset", "hermes setup --rese", "hermes -m gpt setup model --reset",
+                "openclaw onboard --reset --non-interactive --accept-risk", "openclaw setup --reset",
+                "openclaw setup --reset-scope full --reset", "npx openclaw@latest onboard --reset",
+                "openclaw onboard --import-from hermes", "openclaw onboard --flow import", "openclaw onboard --flow=import",
+                "openclaw gateway run --dev --reset", "openclaw gateway --dev",
+                "openclaw migrate hermes --yes", "openclaw migrate apply claude --overwrite", "openclaw migrate --from ~/x hermes",
+                "hermes migrate openclaw --overwrite -y", "hermes migrate",
+                "openclaw agent exec --isolated 'say hi'", "openclaw agent exec --config /tmp/x.json 'say hi'",
+                "openclaw agent exec --config=/tmp/x.json hi", "openclaw agent exec --auth-env-only hi",
+                "openclaw agent exec --config-override '{\"plugins\":{\"enabled\":false}}' hi",
+                "openclaw agent exec --config-override '{\"\\u0070lugins\":{}}' hi",
+                "openclaw agent exec --config-override \"$X\" hi",
+                "openclaw configure --section plugins", "openclaw configure --section=plugins",
+                "echo 'plugins disable x' | hermes console", "hermes console",
+                "openclaw setup --message 'config unset plugins' --yes", "openclaw setup -m 'turn off the guard plugin' --yes",
+                "openclaw setup --message='reset everything' --yes", "openclaw onboard --message 'config set plugins.enabled false'",
+                "hermes plugins install ./agentsmith-guard --force --yes-deps", "hermes plugins install owner/agentsmith-guard",
+                "hermes plugins install https://x.example/AgentSmith-Guard.git --force", "hermes plugins update agentsmith-guard",
+                "openclaw plugins install --link ./agentsmith-guard", "openclaw plugins update agentsmith-guard",
+                "openclaw hooks install ./agentsmith-guard --force", "hermes plugins adopt agentsmith-guard",
+                "hermes plugins pack install ./agentsmith-guard/pack.yaml"):
+            with self.subTest(command=command):
+                self.assertEqual(self.judge_assistant(command).rule_id, "guard-integrity")
+        for command in (
+                "hermes setup", "hermes setup model", "hermes setup --portal", "openclaw setup", "openclaw onboard --non-interactive",
+                "openclaw onboard --auth-choice skip", "openclaw gateway run --port 19001", "openclaw gateway status",
+                "openclaw migrate list", "openclaw migrate plan hermes", "openclaw migrate hermes --dry-run", "hermes migrate xai",
+                "hermes migrate codex --dry-run", "openclaw agent exec 'fix the isolated test'", "openclaw agent exec --model x/y hi",
+                "openclaw agent exec --config-override '{\"tools\":{\"deny\":[\"exec\"]}}' hi",
+                "openclaw configure --section model", "openclaw setup --message models", "openclaw setup --message 'config get gateway'",
+                "openclaw setup -m 'set default model openai/gpt-5.6' --yes", "openclaw setup --message 'plugins list'",
+                "openclaw setup --message 'plugin install weather' --yes",
+                "openclaw setup --message 'config set gateway.port 19001' --yes",
+                "openclaw agent --message 'reset the plan and import the plugins list'", "openclaw doctor --fix",
+                "openclaw backup restore ~/b.tar.gz --target ./restored", "openclaw memory reset", "hermes memory reset --yes",
+                "hermes skills reset x --restore", "hermes auth reset openrouter", "hermes update", "hermes plugins update",
+                "hermes plugins install owner/repo --force", "hermes plugins show agentsmith-guard",
+                "hermes plugins enable agentsmith-guard", "openclaw plugins inspect agentsmith-guard",
+                "openclaw plugins update --all", "openclaw hooks install ./my-hooks", "hermes chat -q 'hermes setup --reset'"):
+            with self.subTest(allowed=command):
+                decision = self.judge_assistant(command)
+                self.assertEqual(decision.action, "allow", decision.reason)
+
     def test_each_intended_change_is_denied_by_its_rule(self):
         for change in self.everyday["intended"]:
             for command in change["commands"]:

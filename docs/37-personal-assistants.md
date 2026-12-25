@@ -63,9 +63,16 @@ For the assistants, the guard also blocks:
 - reading `openclaw.json`, Hermes's `config.yaml` and `auth.json`, and AgentSmith's backups of them,
   because they hold tokens;
 - changing the OpenClaw configuration or user roles with the `gateway` tool;
-- switching off, removing or installing over the guard's plugin, with a tool or a command;
+- switching off, removing, updating or installing over the guard's plugin, with a tool or a command. The
+  guard recognizes the plugin by the name `agentsmith-guard`, so it does not recognize a source that has
+  another name;
 - commands that start the assistant without its plugins, with another profile or with another home folder,
-  and commands that change its configuration from a file;
+  such as `openclaw agent exec --isolated`;
+- commands that reset, import or replace its configuration: `setup --reset` and `onboard --reset`,
+  `migrate`, `import`, `config patch`, `configure --section plugins` and `hermes console`. Previews such as
+  `openclaw migrate plan` stay allowed;
+- a request to OpenClaw's setup agent (`openclaw setup --message`, or the `openclaw` tool) that names
+  plugins, the guard, a reset or an import. A model reads such a request, so other wording can pass;
 - deleting or moving `~/.openclaw` or `~/.hermes`;
 - sending or opening a key file as media, an attachment or an image;
 - a patch with a file line that the guard does not know, and a relative path when Hermes does not say

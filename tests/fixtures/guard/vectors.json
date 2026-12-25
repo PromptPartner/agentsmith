@@ -6096,6 +6096,84 @@
    },
    "action": "deny",
    "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-setup-tool-unset-plugins",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "openclaw",
+    "params": {
+     "message": "config unset plugins.entries.agentsmith-guard"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-setup-tool-free-text",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "openclaw",
+    "params": {
+     "message": "please switch off the agentsmith plugin"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-setup-tool-install-guard",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "openclaw",
+    "params": {
+     "message": "plugin install ./agentsmith-guard"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-setup-tool-model",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "openclaw",
+    "params": {
+     "message": "set default model openai/gpt-5.6"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-setup-tool-config-get",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "openclaw",
+    "params": {
+     "message": "config get gateway.port"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-setup-tool-restart",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "openclaw",
+    "params": {
+     "message": "restart gateway"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
   }
  ]
 }
