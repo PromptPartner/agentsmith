@@ -22,7 +22,6 @@ from collections import Counter
 import contextlib
 import functools
 import io
-import itertools
 import json
 import math
 import os
@@ -276,120 +275,201 @@ def is_dde(formula: str) -> bool:
 # Functions that skip text inside a range without saying so. SUBTOTAL counts too, except its COUNT and COUNTA codes.
 TOTALS = re.compile(r"(?<![\w.])(SUM|AVERAGE|MIN|MAX|MEDIAN|PRODUCT|SUBTOTAL)\(", re.IGNORECASE)
 SUBTOTAL_COUNTS = frozenset({"2", "3", "102", "103"})
-RANGE = re.compile(r"(?:(?:'((?:[^']|'')+)'|([^\W\d][\w.]*))!)?\$?([A-Za-z]{1,3})\$?(\d{1,7}):\$?([A-Za-z]{1,3})\$?(\d{1,7})")
-WHOLE_COLUMNS = re.compile(r"(?:(?:'((?:[^']|'')+)'|([^\W\d][\w.]*))!)?\$?([A-Za-z]{1,3}):\$?([A-Za-z]{1,3})")
+_SHEET = r"(?:(?:'((?:[^']|'')+)'|([^\W\d][\w.]*))!)?"
+RANGE = re.compile(_SHEET + r"(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7}):(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})")
+WHOLE_COLUMNS = re.compile(_SHEET + r"(\$?)([A-Za-z]{1,3}):(\$?)([A-Za-z]{1,3})")
+TOTAL_TOKEN = re.compile(TOTALS.pattern + r"|[(){},]", re.IGNORECASE)
 LAST_ROW = 1_048_576
-MAX_FORMULA_CHARS = 8192  # Excel's own limit; a longer text is not read for ranges
-MAX_FORMULA_TOTALS = 32  # totals read in one formula
-MAX_RANGE_COLUMNS = 256
-MAX_TOTAL_COLUMNS = 100_000
+LAST_COLUMN = 16_384
+MAX_ARGUMENT_CHARS = 200  # a longer argument is no plain range
+MAX_TOTAL_COLUMNS = 500_000  # separate stretches of totalled rows kept
+MAX_TOTAL_STEPS = 20_000_000  # columns visited while they are gathered
 _AMOUNT = r"(?:\d{1,3}(?:[,.' \u00a0\u202f\u2019]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)"
 _CURRENCY = r"(?:[$\u20ac\u00a3\u00a5]|CHF|USD|EUR|GBP)"
 NUMBER_TEXT = re.compile(rf"\(?[-+\u2212]?\s*{_CURRENCY}?\s*[-+\u2212]?{_AMOUNT}\s*(?:{_CURRENCY}|%)?\)?")
 
 
-def totalled_ranges(formula: str) -> list[tuple[str | None, int, int, int, int, str]]:
-    """The ranges a formula totals: (sheet or None, first column, first row, last column, last row, text).
-    Named ranges, table references, whole rows and other workbooks are not followed."""
-    if len(formula) > MAX_FORMULA_CHARS:
-        return []
+YEAR_TEXT = re.compile(r"19\d\d|20\d\d|2100")
+
+TotalRange = tuple  # sheet or None, first column and row, last column and row, text
+
+
+def _parsed_ranges(formula: str) -> list[tuple[re.Match[str], bool]]:
+    """The ranges a formula totals, as matches of RANGE (True) or WHOLE_COLUMNS (False), in one pass.
+    Named ranges, table references, whole rows, single cells and other workbooks are not followed."""
     # Same length as the formula, with the inside of strings and quoted sheet names blanked.
     masked = re.sub(r"\"(?:[^\"]|\"\")*\"|'(?:[^']|'')*'", lambda match: "_" * len(match.group()), formula)
-    found = []
-    for call in itertools.islice(TOTALS.finditer(masked), MAX_FORMULA_TOTALS):
-        arguments, depth, start = [], 1, call.end()
-        for index in range(call.end(), len(masked)):
-            char = masked[index]
-            if char in "({":
-                depth += 1
-            elif char in ")}":
-                depth -= 1
-            if depth == 0 or (depth == 1 and char == ","):
-                arguments.append(formula[start:index].strip())
-                start = index + 1
-            if depth == 0:
-                break
-        if call.group(1).upper() == "SUBTOTAL" and (not arguments or arguments.pop(0) in SUBTOTAL_COUNTS):
+    found: list[tuple[re.Match[str], bool]] = []
+    stack: list[tuple[str, list[str], list[int]]] = []  # open brackets: total's name or "", its arguments, where the next starts
+    for token in TOTAL_TOKEN.finditer(masked):
+        if token.group(1):
+            stack.append((token.group(1).upper(), [], [token.end()]))
+            continue
+        if token.group() in "({":
+            stack.append(("", [], [0]))
+            continue
+        if not stack:
+            continue
+        name, arguments, start = stack[-1]
+        if name:
+            long = token.start() - start[0] > MAX_ARGUMENT_CHARS
+            arguments.append("" if long else formula[start[0]:token.start()].strip())
+            start[0] = token.end()
+        if token.group() == ",":
+            continue
+        stack.pop()
+        if name == "SUBTOTAL" and arguments.pop(0) in SUBTOTAL_COUNTS:
             continue
         for argument in arguments:
-            cells, columns = RANGE.fullmatch(argument), WHOLE_COLUMNS.fullmatch(argument)
-            match = cells or columns
-            if not match:
-                continue
-            sheet = match.group(1).replace("''", "'") if match.group(1) else match.group(2)
-            if sheet and "[" in sheet:
-                continue
-            if cells:
-                left, top, right, bottom = match.group(3), int(match.group(4)), match.group(5), int(match.group(6))
-            else:
-                left, top, right, bottom = match.group(3), 1, match.group(4), LAST_ROW
-            first, last = sorted((column_number(left), column_number(right)))
-            found.append((sheet, first, min(top, bottom), last, max(top, bottom), argument))
+            cells = RANGE.fullmatch(argument)
+            match = cells or WHOLE_COLUMNS.fullmatch(argument)
+            if match and "[" not in (match.group(1) or ""):
+                found.append((match, bool(cells)))
     return found
+
+
+def _placed(parsed: tuple[re.Match[str], bool], right: int = 0, down: int = 0) -> TotalRange:
+    """One range, moved as Excel moves it when the formula is filled: parts with a $ stay, and the rest
+    wraps around at the edge of the sheet."""
+    match, cells = parsed
+    sheet = match.group(1).replace("''", "'") if match.group(1) else match.group(2)
+
+    def moved(fixed: str, number: int, by: int, last: int) -> int:
+        return number if fixed or not by else (number + by - 1) % last + 1
+
+    if cells:
+        rows = sorted((moved(match.group(5), int(match.group(6)), down, LAST_ROW),
+                       moved(match.group(9), int(match.group(10)), down, LAST_ROW)))
+        columns = (match.group(3), match.group(4)), (match.group(7), match.group(8))
+    else:
+        rows = [1, LAST_ROW]
+        columns = (match.group(3), match.group(4)), (match.group(5), match.group(6))
+    first, last = sorted(moved(fixed, column_number(letters), right, LAST_COLUMN) for fixed, letters in columns)
+    text = match.group()
+    if right or down:
+        prefix = text[:text.rindex("!") + 1] if "!" in text else ""
+        text = (f"{prefix}{column_letters(first)}{rows[0]}:{column_letters(last)}{rows[1]}" if cells
+                else f"{prefix}{column_letters(first)}:{column_letters(last)}")
+    return sheet, first, rows[0], last, rows[1], text
+
+
+def totalled_ranges(formula: str) -> list[TotalRange]:
+    return [_placed(parsed) for parsed in _parsed_ranges(formula)]
+
+
+# How a totalled range covers a column. The first filled cell of a range may be its heading: the top cell
+# of each column in a range of several rows, or the leftmost cell of a range within one row.
+DOWN, ROW_START, WITHIN_ROW = range(3)
 
 
 class Totals:
     """What the workbook's totals cover, column by column, gathered while the formulas are read."""
 
     def __init__(self) -> None:
-        self.columns: dict[tuple[str, int], set[tuple[int, int]]] = {}
+        self.spans: dict[tuple[str, int, int], list[list[int]]] = {}  # (sheet, column, kind) -> [first row, last row]
         self.below: dict[tuple[str, int, int], list[tuple[str, str]]] = {}  # the cell under a range -> (formula, range)
-        self.size = 0
+        self.groups: dict[tuple[str, str], tuple[int, int, list[tuple[re.Match[str], bool]]]] = {}
+        self.size = self.steps = 0
+        self.unread: str | None = None  # the first formula whose totals could not be read
 
     def add(self, cell: Cell) -> None:
-        for sheet, first, top, last, bottom, text in totalled_ranges(cell.formula_text):
+        """Take in one formula. Excel stores a formula that was filled across or down once, in the first cell of
+        its group; the others only name the group, so their ranges are worked out from their position."""
+        if not cell.formula_text and cell.shared is None:
+            return
+        position = CELL_REF.fullmatch(cell.ref)
+        column, row = (column_number(position.group(1)), int(position.group(2))) if position else (0, 0)
+        if cell.formula_text:
+            parsed, right, down = _parsed_ranges(cell.formula_text), 0, 0
+            if cell.shared is not None:
+                self.groups[(cell.sheet, cell.shared)] = (column, row, parsed)
+        elif (cell.sheet, cell.shared) in self.groups:
+            first_column, first_row, parsed = self.groups[(cell.sheet, cell.shared)]
+            right, down = column - first_column, row - first_row
+        else:
+            self.unread = self.unread or where(cell.sheet, cell.ref)
+            return
+        for item in parsed:
+            sheet, first, top, last, bottom, text = _placed(item, right, down)
             name = (sheet or cell.sheet).casefold()
-            if last - first >= MAX_RANGE_COLUMNS or self.size >= MAX_TOTAL_COLUMNS:
-                continue
-            for column in range(first, last + 1):
-                spans = self.columns.setdefault((name, column), set())
-                self.size += (top, bottom) not in spans
-                spans.add((top, bottom))
-            # The other cells of a fill-down group carry no text, so what they cover is not known.
-            if first == last and bottom > top and bottom < LAST_ROW and not cell.shared:
-                self.below.setdefault((name, first, bottom + 1), []).append((where(cell.sheet, cell.ref), text))
-
-    def merged(self) -> dict[tuple[str, int], tuple[list[int], list[int]]]:
-        """Per column, the covered rows as sorted, separate spans: (starts, ends)."""
-        result = {}
-        for key, spans in self.columns.items():
-            starts: list[int] = []
-            ends: list[int] = []
-            for top, bottom in sorted(spans):
-                if starts and top <= ends[-1]:
-                    ends[-1] = max(ends[-1], bottom)
+            self.steps += last - first + 1
+            if self.steps > MAX_TOTAL_STEPS or self.size >= MAX_TOTAL_COLUMNS:
+                self.unread = self.unread or where(cell.sheet, cell.ref)
+                return
+            for number in range(first, last + 1):
+                kind = DOWN if bottom > top else ROW_START if number == first else WITHIN_ROW
+                spans = self.spans.setdefault((name, number, kind), [])
+                if spans and self.joined(kind, spans[-1], top, bottom):  # totals mostly come in row order
+                    spans[-1] = [min(spans[-1][0], top), max(spans[-1][1], bottom)]
                 else:
-                    starts.append(top)
-                    ends.append(bottom)
-            result[key] = (starts, ends)
+                    spans.append([top, bottom])
+                    self.size += 1
+            if first == last and top < bottom < LAST_ROW:
+                self.below.setdefault((name, first, bottom + 1), []).append((where(cell.sheet, cell.ref), text))
+                self.size += 1
+
+    @staticmethod
+    def joined(kind: int, span: list[int], top: int, bottom: int) -> bool:
+        """Whether two stretches can be kept as one. Ranges of several rows must overlap: two that only touch
+        each have a first cell of their own."""
+        gap = 0 if kind == DOWN else 1
+        return top <= span[1] + gap and bottom >= span[0] - gap
+
+    def merged(self) -> dict[tuple[str, int, int], tuple[list[int], list[int]]]:
+        """The covered rows as sorted, separate stretches: (starts, ends)."""
+        result = {}
+        for key, spans in self.spans.items():
+            separate: list[list[int]] = []
+            for top, bottom in sorted(spans):
+                if separate and self.joined(key[2], separate[-1], top, bottom):
+                    separate[-1][1] = max(separate[-1][1], bottom)
+                else:
+                    separate.append([top, bottom])
+            result[key] = ([top for top, _ in separate], [bottom for _, bottom in separate])
         return result
 
 
 def check_totals(book: Workbook, totals: Totals, report: Report) -> None:
     """Text that looks like a number inside a totalled range, and a number right below one."""
     covered = totals.merged()
+    started: set[tuple[str, int, int]] = set()  # stretches (by sheet, column, first row) whose first filled cell was seen
 
     def on_cell(cell: Cell) -> None:
         match = CELL_REF.fullmatch(cell.ref)
-        if not match:
+        if not match or not (cell.value or cell.inline):
             return
-        column, row = column_number(match.group(1)), int(match.group(2))
-        starts, ends = covered.get((cell.sheet.casefold(), column), ([], []))
-        index = bisect.bisect_right(starts, row) - 1
-        inside = index >= 0 and row <= ends[index]
-        if inside and cell.type in ("s", "str", "inlineStr"):
+        sheet, column, row = cell.sheet.casefold(), column_number(match.group(1)), int(match.group(2))
+        found: dict[int, tuple[int, int]] = {}
+        for kind in (DOWN, ROW_START, WITHIN_ROW):
+            starts, ends = covered.get((sheet, column, kind), ([], []))
+            index = bisect.bisect_right(starts, row) - 1
+            if index >= 0 and row <= ends[index]:
+                found[kind] = (starts[index], ends[index])
+        heading = bool(found) and WITHIN_ROW not in found
+        if DOWN in found:
+            stretch = (sheet, column, found[DOWN][0])
+            heading = heading and stretch not in started
+            started.add(stretch)
+        if found and cell.type in ("s", "str", "inlineStr"):
             value = cell.inline if cell.type == "inlineStr" else (typed_value(cell.type, cell.value, book.shared_strings) or ("s", ""))[1]
-            header = row == 1 and (starts[index], ends[index]) == (1, LAST_ROW)  # SUM(B:B) runs over the header, e.g. 2026
-            if not header and len(value) <= 64 and NUMBER_TEXT.fullmatch(value.strip()):
+            value = value.strip() if len(value) <= 64 else ""
+            if not NUMBER_TEXT.fullmatch(value):
+                return
+            # SUM(B:B) runs over the heading of the column, whatever number it holds.
+            if heading and (YEAR_TEXT.fullmatch(value) or found.get(DOWN) == (1, LAST_ROW)):
+                report.add("text-number", ADVISORY, where(cell.sheet, cell.ref),
+                           lambda: f'"{shown(value, 40)}" is stored as text at the start of a range that a formula totals, so the '
+                                   "total leaves it out; that is right for a heading, and wrong for an amount")
+            else:
                 report.add("text-number", GATING, where(cell.sheet, cell.ref),
-                           f'"{shown(value, 40)}" is stored as text inside a range that a formula totals, '
-                           "so the total leaves it out; store it as a number")
-        elif not inside and cell.type == "n" and not cell.formula and cell.value:
-            for location, text in totals.below.get((cell.sheet.casefold(), column, row), []):
+                           lambda: f'"{shown(value, 40)}" is stored as text inside a range that a formula totals, '
+                                   "so the total leaves it out; store it as a number")
+        elif not found and cell.type == "n" and not cell.formula and cell.value:
+            for location, text in totals.below.get((sheet, column, row), []):
                 if location != where(cell.sheet, cell.ref):
                     report.add("range-stops-early", ADVISORY, location,
-                               f"the range {shown(text)} ends just above {where(cell.sheet, cell.ref)}, which also "
-                               "holds a number; check that the total should leave it out")
+                               lambda: f"the range {shown(text)} ends just above {where(cell.sheet, cell.ref)}, which also "
+                                       "holds a number; check that the total should leave it out")
 
     book.cells(on_cell)
 
@@ -400,10 +480,10 @@ class Cell:
     __slots__ = ("sheet", "ref", "type", "formula", "formula_text", "value", "shared", "inline")
 
     def __init__(self, sheet: str, ref: str, cell_type: str, formula: bool, formula_text: str, value: str | None,
-                 shared: bool = False, inline: str = ""):
+                 shared: str | None = None, inline: str = ""):
         self.sheet, self.ref, self.type = sheet, ref, cell_type
         self.formula, self.formula_text, self.value = formula, formula_text, value
-        self.shared, self.inline = shared, inline  # a fill-down group; the text of an inlineStr cell
+        self.shared, self.inline = shared, inline  # the id of its filled group, if any; the text of an inlineStr cell
 
 
 def column_number(letters: str) -> int:
@@ -448,10 +528,10 @@ class _SheetTarget:
             self.in_cell = True
             self.cell_type = attrib.get("t", "n")
             self.formula, self.formula_parts, self.value_parts = False, [], None
-            self.shared, self.inline_parts, self.phonetic = False, [], False
+            self.shared, self.inline_parts, self.phonetic = None, [], False
         elif self.in_cell and name == "f":
             self.formula = True
-            self.shared = attrib.get("t") == "shared"
+            self.shared = attrib.get("si", "") if attrib.get("t") == "shared" else None
             self.capture = self.formula_parts
         elif self.in_cell and name == "v":
             self.value_parts = []
@@ -822,10 +902,10 @@ def _check(path: Path, data: bytes, soffice: list[str] | None, timeout: int, all
             report.add("no-cached-value", GATING, location,
                        "the formula has no stored result, so readers that do not recalculate see nothing; "
                        "recalculate and save the workbook (for example with LibreOffice)")
+        totals.add(cell)
         text = cell.formula_text
         if not text:
-            return  # a shared-formula follower: its text lives in the first cell of the group
-        totals.add(cell)
+            return  # filled from another cell of its group, which holds the text and is checked there
         if is_dde(text):
             report.add("external-link", GATING, location, lambda: f"the formula is a DDE link to another program: {shown(text)}")
             blocked.append(f"{location} is a DDE link")
@@ -859,8 +939,13 @@ def _check(path: Path, data: bytes, soffice: list[str] | None, timeout: int, all
             blocked.append(f"a conditional format or validation rule on {shown(sheet)} reads from outside the file")
 
     book.cells(on_cell, on_rule)
-    if totals.columns:
+    if totals.spans:
         check_totals(book, totals, report)
+    if totals.unread:
+        report.add("totals-not-read", ADVISORY, totals.unread,
+                   "from this formula on, some totals were not checked for amounts stored as text: the workbook totals too "
+                   "many ranges, or the formula belongs to a filled group that is not in the file")
+        report.partial = True
 
     if formulas:
         if blocked:

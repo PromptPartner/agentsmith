@@ -683,7 +683,8 @@ class TotalsTests(Base):
                                                 ("rId2", REL_NS + "/sharedStrings", "sharedStrings.xml", "")])})
         report = self.check(book)
         self.assertEqual(report["result"], "fail")
-        self.assertEqual(self.where(report, "text-number"), ["Data!B3", "Data!B5"])  # not the 2026 header of B:B
+        self.assertEqual([(f["where"], f["severity"]) for f in report["findings"]],
+                         [("Data!B1", "advisory"), ("Data!B3", "gating"), ("Data!B5", "gating")])  # B1 is the heading of B:B
 
     def test_text_numbers_outside_a_total_are_not_reported(self) -> None:
         rows = ('<row r="1"><c r="A1" t="inlineStr"><is><t>1001</t></is></c><c r="B1"><v>1</v></c>'
@@ -706,7 +707,59 @@ class TotalsTests(Base):
         report = self.check(build(self.tmp / "split.xlsx", [("Data", rows)]))
         self.assertEqual(report["findings"], [])
         shared = rows.replace("<f>SUM(A1:A2)</f>", '<f t="shared" ref="C1:C3" si="0">SUM(A$1:A2)</f>').replace("<f>SUM(A3:A4)</f>", "<f>1+6</f>")
+        for n in (2, 3):
+            shared = shared.replace(f'<c r="A{n}"><v>{n}</v></c>', f'<c r="A{n}"><v>{n}</v></c><c r="C{n}"><f t="shared" si="0"/><v>0</v></c>')
         self.assertEqual(self.check(build(self.tmp / "running.xlsx", [("Data", shared)]))["findings"], [])
+
+    @staticmethod
+    def text_cell(ref: str, text: str) -> str:
+        return f'<c r="{ref}" t="inlineStr"><is><t>{text}</t></is></c>'
+
+    def test_text_amounts_under_a_filled_formula_fail(self) -> None:
+        # Excel stores a formula filled across or down once; the other cells only name its group.
+        rows = ('<row r="2"><c r="B2"><v>1</v></c><c r="C2"><v>1</v></c><c r="D2"><v>1</v></c>'
+                '<c r="E2"><f t="shared" ref="E2:E3" si="1">SUM($B2:D2)</f><v>3</v></c></row>'
+                f'<row r="3"><c r="B3"><v>1</v></c>{self.text_cell("C3", "1,200")}<c r="D3"><v>1</v></c>'
+                '<c r="E3"><f t="shared" si="1"/><v>2</v></c></row>'
+                f'<row r="4"><c r="B4"><v>1</v></c><c r="C4"><v>1</v></c>{self.text_cell("D4", "30")}</row>'
+                '<row r="5"><c r="B5"><f t="shared" ref="B5:D5" si="0">SUM(B2:B4)</f><v>3</v></c>'
+                '<c r="C5"><f t="shared" si="0"/><v>2</v></c><c r="D5"><f t="shared" si="0"/><v>2</v></c></row>')
+        report = self.check(build(self.tmp / "filled.xlsx", [("Data", rows)]))
+        self.assertEqual((report["result"], self.where(report, "text-number")), ("fail", ["Data!C3", "Data!D4"]))
+        only_down = rows.replace("SUM(B2:B4)", "1+2")
+        report = self.check(build(self.tmp / "down.xlsx", [("Data", only_down)]))
+        self.assertEqual(self.where(report, "text-number"), ["Data!C3"])
+
+    def test_totals_that_were_not_read_are_never_a_silent_pass(self) -> None:
+        orphan = '<c r="A1"><v>1</v></c><c r="B1"><f t="shared" si="7"/><v>1</v></c>'
+        report = self.check(build(self.tmp / "orphan.xlsx", [("Data", orphan)]))
+        self.assertEqual((report["result"], self.codes(report)), ("incomplete", ["totals-not-read"]))
+        plain = '<c r="A1"><v>1</v></c><c r="B1"><f>SUM(A1:A9)</f><v>1</v></c><c r="C1"><f>SUM(D2:D3)</f><v>0</v></c>'
+        path = build(self.tmp / "many.xlsx", [("Data", plain)])
+        self.assertEqual(self.check(path)["result"], "pass")
+        with mock.patch.object(office_checks, "MAX_TOTAL_COLUMNS", 1):
+            report = self.check(path)
+        self.assertEqual((report["result"], self.codes(report)), ("incomplete", ["totals-not-read"]))
+
+    def test_a_large_sheet_of_row_totals_is_read_to_the_end(self) -> None:
+        rows = "".join(f'<row r="{n}"><c r="A{n}"><v>1</v></c><c r="AO{n}"><f>SUM(A{n}:AN{n})</f><v>1</v></c></row>' for n in range(1, 3001))
+        last = f'<row r="3001">{self.text_cell("B3001", "1,200")}<c r="AO3001"><f>SUM(A3001:AN3001)</f><v>0</v></c></row>'
+        report = self.check(build(self.tmp / "large.xlsx", [("Data", rows + last)]))
+        self.assertEqual((report["result"], self.where(report, "text-number")), ("fail", ["Data!B3001"]))
+
+    def test_a_year_above_the_amounts_is_advice(self) -> None:
+        def book(top: str, middle: str, total: str) -> dict:
+            rows = (f'<row r="1">{self.text_cell("B1", top)}</row><row r="2"><c r="B2"><v>5</v></c></row>'
+                    f'<row r="3">{middle}</row><row r="9"><c r="F9"><f>{total}</f><v>5</v></c></row>')
+            return self.check(build(self.tmp / "year.xlsx", [("Data", rows)]))
+        for total in ("SUM(B1:B3)", "SUM(A1:C3)", "SUM(B:B)", "SUM(B1:B3)+SUM(B1:B2)"):
+            with self.subTest(total=total):
+                report = book("2026", "", total)
+                self.assertEqual((report["result"], self.codes(report)), ("pass", ["text-number"]), report)
+        self.assertEqual(book("1200", "", "SUM(B1:B3)")["result"], "fail")  # not a year
+        self.assertEqual(book("Year", self.text_cell("B3", "2026"), "SUM(B1:B3)")["result"], "fail")  # not the first cell
+        self.assertEqual(book("2026", "", "SUM(A1:C1)")["result"], "fail")  # an amount within a row
+        self.assertEqual(book("2026", "", "SUM(B1:C1)")["result"], "pass")  # the label of a row
 
     def test_ranges_are_read_past_quotes_and_nesting(self) -> None:
         found = office_checks.totalled_ranges("SUM('a),(b'!A1:A3,IF(B1,C1:C2,0),$D$4:$E$9)&\"SUM(Z1:Z9)\"")
@@ -1039,7 +1092,7 @@ class CostTests(DocumentBase):
         self.assertLess(time.monotonic() - start, 8, path.name)
         return report
 
-    def test_pronunciation_marks(self) -> None:
+    def test_pronunciation_marks_and_nested_formulas(self) -> None:
         marks = f'<sst xmlns="{MAIN_NS}"><si>{"<rPh><t>x</t></rPh>" * 20000}<t>CHF 30</t></si></sst>'
         rows = '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><f>SUM(A1:A2)</f><v>0</v></c></row>'
         path = build(self.tmp / "marks.xlsx", [("Data", rows)], extra={
@@ -1047,6 +1100,9 @@ class CostTests(DocumentBase):
             "xl/_rels/workbook.xml.rels": rels([("rId1", WORKSHEET, "worksheets/sheet1.xml", ""),
                                                 ("rId2", REL_NS + "/sharedStrings", "sharedStrings.xml", "")])})
         self.assertEqual(self.where(self.within(path, self.check), "text-number"), ["Data!A1"])
+        deep = "".join(f'<row r="{n}"><c r="B{n}"><f>{"SUM(" * 1600}1{")" * 1600}</f><v>1</v></c></row>' for n in range(1, 90))
+        report = self.within(build(self.tmp / "deep.xlsx", [(f"S{n}", deep) for n in range(12)]), self.check)
+        self.assertEqual(report["result"], "pass", report["error"])
 
     def test_two_sheets_on_one_part_are_refused(self) -> None:
         sheets = "".join(f'<sheet name="S{n}" sheetId="{n}" r:id="rId1"/>' for n in range(1, 3))

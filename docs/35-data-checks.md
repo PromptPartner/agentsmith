@@ -78,15 +78,19 @@ incomplete. Plain hyperlinks are fine.
 | LibreOffice gives an error, or another value than the stored one | `error-after-recalc`, `stale-value` |
 
 Advice: a total whose range ends right above another number (`range-stops-early`), hidden sheets
-(`hidden-sheet`), functions that change on every recalculation (`volatile-function`), and cells that could
-not be verified (`not-recalculated`).
+(`hidden-sheet`), functions that change on every recalculation (`volatile-function`), cells that could
+not be verified (`not-recalculated`), and totals that could not be read (`totals-not-read`). The last two make
+the result incomplete. A year such as `2026` stored as text is advice when it is the first filled cell
+of a totalled range, because it is then usually a heading. So is any number at the top of a total over a whole column.
 
 A workbook with formulas needs LibreOffice. Without it, the result is incomplete (exit `3`), never a pass.
 The result is also incomplete when the workbook links outside itself, or stores a newer function without
 the prefix the format asks for, as some Google Sheets exports do. Opening and saving it in Excel fixes that.
 
-Two limits: ranges given by a name, a table or whole rows are not followed when totals are checked, and
-LibreOffice counts `TRUE` as 1 in some totals where Excel skips it, so confirm such a `stale-value` in Excel.
+Limits: amounts stored as text are looked for in ranges such as `B2:B9` or `B:B` inside `SUM`, `AVERAGE`, `MIN`, `MAX`,
+`MEDIAN`, `PRODUCT` and `SUBTOTAL`. Single cells (`SUM(A1,A2)`), other functions such as `SUMIF` and
+`SUMPRODUCT`, and ranges given by a name, a table, whole rows or several sheets are not followed. LibreOffice
+counts `TRUE` as 1 in some totals where Excel skips it, so confirm such a `stale-value` in Excel.
 
 ### Documents and presentations: `check docx`, `check pptx`
 
@@ -108,10 +112,12 @@ when they update (`linked-field`), a template path on the author's machine, a li
 stored in the file, and a video that plays from the web. Ordinary web and mail links are not reported.
 
 `docx` covers the body, headers, footers, footnotes, endnotes and text boxes. `pptx` covers the slides, hidden
-ones included, and the speaker notes. Empty placeholders in the notes are not reported.
+ones included, and the speaker notes. Empty placeholders in the notes are not reported. Text inside charts,
+and text on slide layouts and masters, is not read.
 
-Limits: stored field errors are recognised in English, German, French, Spanish and Italian. A missing
-bookmark is found in any language. Tracked changes to a table's column grid are ignored: they name no author, and
+Limits: the common stored field errors are recognised in English, German, French, Spanish and Italian. A missing
+bookmark is found in any language. Prompts are matched word for word, in English only, as Word, PowerPoint and
+LibreOffice write them. Tracked changes to a table's column grid are ignored: they name no author, and
 files exported from Google Docs carry them without anyone having tracked a change. An out-of-date table of contents and text that overflows its
 box are not found; look at the rendered pages for those.
 

@@ -3,6 +3,14 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-25 — Found in review of the office checks. Fixed, each with a test that failed first:
+  `check xlsx` missed amounts stored as text when the total was filled across or down, and stopped reading
+  totals at 100,000 columns without saying so; it failed a correct workbook whose column heading is a
+  year stored as text; a secret that was cut in half when a message was shortened passed the redactor; small
+  crafted files kept the checks busy for up to a minute; and `check docx` and `check pptx` failed linked
+  pictures that also have a stored copy in the older VML form, and sentences such as "Click to add a
+  user to the group".
+
 - [x] 2026-12-25 — Found in review of the office checks and reproduced with a local listener: `check xlsx`
   let a workbook contact a server. LibreOffice loads linked pictures when it opens a workbook, and the
   check looked only for links to other workbooks, `xl/connections.xml` and three functions in cells.
