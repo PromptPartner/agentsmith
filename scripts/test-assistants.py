@@ -15,6 +15,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import stat
 import subprocess
@@ -689,8 +690,12 @@ class OwnershipTests(Fixture):
         self.openclaw("--with-mcp", "context7", "--with-guard")
         text = self.config.read_text(encoding="utf-8")
         self.config.write_text("// a comment\n" + text, encoding="utf-8")
-        self.assertEqual(self.run_core("install", "--agent", "openclaw", "--without-guard").returncode, 1)
-        self.config.write_text(text, encoding="utf-8")
+        self.refused("install", "--agent", "openclaw", "--without-guard", says=str(self.config))
+        data = json.loads(text)
+        data.pop("plugins")  # by hand, as the message says
+        self.config.write_text("// a comment\n" + json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        self.ok("install", "--agent", "openclaw", "--without-guard")
+        self.write_config(data)
         self.ok("install", "--agent", "openclaw", "--uninstall")
         self.assertEqual(json.loads(self.config.read_text(encoding="utf-8")), CONFIG)
 
@@ -736,12 +741,9 @@ class OwnershipTests(Fixture):
         before = self.config.read_bytes()
         for name in ("OPENCLAW_CONFIG_READONLY", "OPENCLAW_NIX_MODE"):
             with self.subTest(name=name), mock.patch.dict(self.env, {name: "1"}):
-                result = self.run_core("install", "--agent", "openclaw", "--uninstall", "--dry-run")
-                self.assertEqual(result.returncode, 1, result.stdout)
+                self.refused("install", "--agent", "openclaw", "--uninstall", "--dry-run", says=name)
         self.env["OPENCLAW_CONFIG_READONLY"] = "1"
-        result = self.run_core("install", "--agent", "openclaw", "--uninstall")
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("OPENCLAW_CONFIG_READONLY", result.stdout)
+        self.refused("install", "--agent", "openclaw", "--uninstall", says="OPENCLAW_CONFIG_READONLY")
         self.assertEqual(self.config.read_bytes(), before)
 
     def test_doctor_never_calls_a_guard_active_without_each_plugin_file(self):
@@ -765,6 +767,68 @@ class OwnershipTests(Fixture):
                         record.write_bytes(saved)
                         self.assertEqual(report["guard"]["state"], "broken")
                         self.assertIn("assistant-plugin-missing", {item["code"] for item in report["warnings"]})
+
+    def test_doctor_repairs_name_the_recorded_folder(self):
+        for agent in ("openclaw", "hermes"):
+            folder = self.workspace if agent == "openclaw" else self.project
+            self.ok("install", "--agent", agent, "--with-guard", "--with-skills", "--with-mcp", "context7",
+                    "--target", str(folder))
+            record = json.loads((self.home / ".agentsmith" / "assistants.json").read_text(encoding="utf-8"))
+            files = record["assistants"][agent]["files"]
+            Path(next(name for name, item in files.items() if item["kind"] == "plugin")).unlink()
+            Path(next(name for name, item in files.items() if item["kind"] == "skill")).unlink()
+            (folder / "AGENTS.md").unlink()
+            if agent == "openclaw":
+                data = json.loads(self.config.read_text(encoding="utf-8"))
+                data["mcp"]["servers"].pop("context7")
+                self.config.write_text(json.dumps(data), encoding="utf-8")
+            runs = [item["recommendation"] for item in self.doctor(agent)["warnings"]
+                    if item["recommendation"].startswith("Run: agentsmith")]
+            self.assertGreaterEqual(len(runs), 4 if agent == "openclaw" else 3)
+            for line in runs:
+                with self.subTest(agent=agent, line=line):
+                    words = shlex.split(line) if os.name != "nt" else [part.strip() for part in line.split('"')]
+                    self.assertIn(str(folder), words)
+
+    def test_uninstall_stops_when_openclaw_json_cannot_be_edited(self):
+        for option in ("--uninstall", "--without-guard"):
+            with self.subTest(option=option):
+                self.ok("install", "--agent", "openclaw", "--with-guard")
+                text = self.config.read_text(encoding="utf-8")
+                self.config.write_text("// mine\n" + text, encoding="utf-8")
+                self.assertIn("Nothing was removed", self.refused(
+                    "install", "--agent", "openclaw", option, says=str(self.config)).stderr)
+                self.config.write_text("// mine\n{}\n", encoding="utf-8")  # the person took the entries out
+                self.ok("install", "--agent", "openclaw", option)
+                self.assertFalse((self.home / ".agentsmith" / "guard" / "openclaw-plugin").exists())
+                self.write_config(CONFIG)
+                self.ok("install", "--agent", "openclaw", "--with-guard")
+                self.ok("install", "--agent", "openclaw", "--uninstall")
+
+    def test_uninstall_stops_when_the_plugin_was_added_by_hand(self):
+        self.config.write_text("// mine\n{}\n", encoding="utf-8")
+        result = self.run_core("install", "--agent", "openclaw", "--with-guard", "--target", str(self.workspace))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.write_config(json.loads(result.stdout[result.stdout.index("restart OpenClaw:") + 17:].rsplit("}", 1)[0] + "}"))
+        self.refused("install", "--agent", "openclaw", "--uninstall", says="still loads the plugin")
+
+    @unittest.skipIf(os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() == 0, "needs folder permissions")
+    def test_an_install_that_cannot_write_the_configuration_leaves_no_copy(self):
+        before = snapshot(self.config.parent)
+        self.config.parent.chmod(0o500)
+        try:
+            result = self.run_core("install", "--agent", "openclaw", "--with-guard", "--with-skills")
+        finally:
+            self.config.parent.chmod(0o700)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(snapshot(self.config.parent), before)
+        backups = self.home / ".agentsmith" / "assistant-backups"
+        self.assertEqual(list(backups.iterdir()) if backups.is_dir() else [], [])
+
+    def test_the_install_says_that_writes_are_not_limited(self):
+        for agent in ("openclaw", "hermes"):
+            result = self.ok("install", "--agent", agent, "--with-guard")
+            self.assertIn("does not limit where", result.stdout)
 
     def test_nothing_is_installed_when_the_second_assistant_cannot_be(self):
         self.yaml.unlink()

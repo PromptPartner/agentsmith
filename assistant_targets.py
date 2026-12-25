@@ -22,7 +22,9 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import stat
+import subprocess
 import time
 from typing import Any, Callable, ContextManager, Iterable, Iterator, Mapping, NamedTuple
 
@@ -143,8 +145,12 @@ def _without_rules(host: Host, path: Path, raw: bytes) -> bytes | None:
                              "hand, then run it again") from exc
 
 
-def _install_command(agent: str, *extra: str) -> str:
-    return " ".join(("agentsmith install --agent", agent, *extra))
+def _install_command(agent: str, *extra: str, target: str | None = None) -> str:
+    """A command to copy. With a target, quoted for the shell: without one, the install would go to the
+    folder the person happens to be in."""
+    words = [*extra, *(["--target", target] if target is not None else [])]
+    return "agentsmith install --agent " + agent + "".join(
+        " " + (subprocess.list2cmdline([word]) if os.name == "nt" else shlex.quote(word)) for word in words)
 
 
 # --- where each tool keeps its files ----------------------------------------------------------------
@@ -716,6 +722,9 @@ def plan_guard(host: Host, place: Place, target: Path, recorded: dict[str, Any])
                 content[key] = [*content.get(key, []), *missing]
                 data = guard_install.render_policy(content)
         host.say(f"kept the existing guard policy {policy} and pinned its current contents")
+    if json.loads(data.decode("utf-8")).get("rules", {}).get("outside-write") == "off":
+        host.say(f"The guard does not limit where {NAMES[place.agent]} writes: the rule outside-write is off in {policy}, "
+                 "because a personal assistant works in your whole home folder")
     if data != before:
         changes.append(Change(policy, before, data, "policy", mode=0o600))
     try:
@@ -1143,6 +1152,11 @@ def _original(host: Host, item: dict[str, Any], current: bytes) -> tuple[bool, b
     return action != "edit", backup if action == "restore" else None
 
 
+def _names_plugin(raw: bytes, folder: str) -> bool:
+    """Whether a configuration that may not be readable as JSON still points to the plugin."""
+    return any(text.encode("utf-8") in raw for text in (PLUGIN, folder, json.dumps(folder)[1:-1]))
+
+
 def _undo_config(host: Host, place: Place, entry: dict[str, Any], *, guard_only: bool) -> tuple[list[Change], dict[str, Any], str]:
     owned = entry["owned"]
     empty = {"mcp": {}}
@@ -1152,9 +1166,11 @@ def _undo_config(host: Host, place: Place, entry: dict[str, Any], *, guard_only:
         return [], unchanged, ""
     folder = str(plugin_folder(host, place))
     if place.agent == "openclaw" and not owned.get("plugin") and not (owned["mcp"] and not guard_only):
-        by_hand = json.dumps(folder)[1:-1].encode("utf-8") in raw or folder.encode("utf-8") in raw
-        note = manual_remove(place, {"plugin": folder}, guard_only=True)
-        return [], {**empty, "mcp": owned["mcp"]}, f"{place.config} still loads the plugin. {note}" if by_hand else ""
+        if entry["guard"] and _names_plugin(raw, folder):
+            raise AssistantError(f"{place.config} still loads the plugin, and AgentSmith did not add it there. "
+                                 f"{manual_remove(place, {'plugin': folder}, guard_only=True)}. Then run this again. "
+                                 "Nothing was removed.")
+        return [], {**empty, "mcp": owned["mcp"]}, ""
     item = entry["files"].get(str(place.config))
     whole = item is not None and not (guard_only and owned["mcp"])
     try:
@@ -1169,7 +1185,15 @@ def _undo_config(host: Host, place: Place, entry: dict[str, Any], *, guard_only:
             if original is not None and json.dumps(load_json(original)) == json.dumps(load_json(data)):
                 data = original
     except NotEditable as exc:
-        return [], unchanged, f"{place.config} was not changed: {exc}. {manual_remove(place, owned, guard_only=guard_only)}"
+        steps = manual_remove(place, owned, guard_only=guard_only)
+        if place.agent == "openclaw" and owned.get("plugin"):
+            if _names_plugin(raw, folder):  # OpenClaw would look for a plugin that is gone
+                raise AssistantError(f"{place.config} cannot be edited: {exc}. Fix that, or take the entries out yourself. "
+                                     f"{steps}. Then run this again. Nothing was removed.") from exc
+            if guard_only or not owned["mcp"]:
+                return [], {key: value for key, value in owned.items() if key != "plugin"}, ""  # taken out by hand
+            steps = manual_remove(place, {"mcp": owned["mcp"]}, guard_only=False)
+        return [], unchanged, f"{place.config} was not changed: {exc}. {steps}"
     return ([Change(place.config, raw, data, "config")] if data != raw else []), left, ""
 
 
@@ -1304,7 +1328,6 @@ def inspect(host: Host, agent: str) -> dict[str, Any]:
     if entry is None:
         return report
     check_record(host, place, entry)
-    again = _install_command(agent)
     report.update(state="installed", targets=sorted(entry["targets"]), mcp=sorted(entry["owned"]["mcp"]),
                   skills=sum(1 for name in entry["files"] if Path(name).name == "SKILL.md"))
     for target in report["targets"]:
@@ -1312,7 +1335,7 @@ def inspect(host: Host, agent: str) -> dict[str, Any]:
         text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
         try:
             if _without_rules(host, path, text.encode("utf-8")) is None:
-                finding("assistant-rules-missing", f"{path} has no AgentSmith rules.", f"Run: {again} --target {target}")
+                finding("assistant-rules-missing", f"{path} has no AgentSmith rules.", f"Run: {_install_command(agent, target=target)}")
         except AssistantError as exc:
             finding("assistant-rules-damaged", f"{exc}.", "AgentSmith does not change the file until then.")
         if len(text) > RULES_LIMIT:
@@ -1328,7 +1351,7 @@ def inspect(host: Host, agent: str) -> dict[str, Any]:
     missing = [name for name, item in entry["files"].items() if item["kind"] == "skill" and not Path(name).is_file()]
     if missing:
         finding("assistant-skill-missing", f"{len(missing)} skill files are missing, for example {missing[0]}.",
-                f"Run: {again} --with-skills")
+                f"Run: {_install_command(agent, '--with-skills', target=report['targets'][0])}")
     raw = _read(place.config)
     data: dict[str, Any] = {}
     enabled = False
@@ -1341,7 +1364,7 @@ def inspect(host: Host, agent: str) -> dict[str, Any]:
                 for name in report["mcp"]:
                     if name not in current:
                         finding("assistant-mcp-missing", f"{place.config} has no MCP server {name}.",
-                                f"Run: {again} --with-mcp {name}")
+                                f"Run: {_install_command(agent, '--with-mcp', name, target=report['targets'][0])}")
             else:
                 enabled = yaml_enabled(_config_text(raw))
     except NotEditable as exc:
@@ -1357,7 +1380,7 @@ def inspect(host: Host, agent: str) -> dict[str, Any]:
 
 def _inspect_guard(host: Host, place: Place, entry: dict[str, Any], enabled: bool, finding: Callable[..., None]) -> None:
     agent, name = place.agent, NAMES[place.agent]
-    repair = f"Run: {_install_command(agent, '--with-guard')}"
+    repair = f"Run: {_install_command(agent, '--with-guard', target=min(entry['targets']))}"
     if not enabled:
         finding("assistant-guard-not-enabled", f"{place.config} does not switch the plugin {PLUGIN} on, so {name} runs "
                 "tool calls without the guard.",
