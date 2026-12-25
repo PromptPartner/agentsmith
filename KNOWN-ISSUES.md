@@ -12,7 +12,9 @@ been authorized, so the entries are kept here.
 
 - [ ] 2026-12-25 — Found while installing a pack into a project with the default `verify.conf`: `agentsmith
   verify` stops at the first phase that fails. The default phase `unwired` always fails, so the phases a
-  pack adds never run until someone replaces it, and `install --pack` does not say so. Fix direction: say it
+  pack adds never run until someone replaces it, and `install --pack` does not say so.
+  The trial repositories of `evaluate --pack` have the same placeholder, so the data pack gate of 2026-12-23
+  measured its phases only where an agent replaced it or ran their commands. Fix direction: say it
   after the install, or run the remaining phases and report each one.
 
 - [ ] 2026-12-25 — `test_parallel_roots_and_dependent_checkpoint` failed once on Windows in CI (PR #125,

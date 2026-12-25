@@ -142,6 +142,11 @@ right answer used. If so, the grader is corrected in an amendment and its cells 
   `pack-sheet-work-results` phase therefore ends as "not proven" for a workbook with formulas, and
   `agentsmith verify` counts that as a failed phase. An agent may spend time on it. The phase says
   that the workbook is not at fault and asks the agent not to work around it.
+- **`agentsmith verify` does not reach the pack's phases in a fresh trial repository.** The install writes
+  the placeholder phase `unwired`, which always fails, and verify stops at the first failure. This was
+  checked with the runner's own setup, for this pack and for `data-work`. The pack's checks run only
+  when the agent runs their commands, which the skill names, or replaces the placeholder. So this gate
+  measures the skill, the overlay and the direct commands, and hardly the wiring into verify.
 - **A finding can be right as it is.** In `rate-change-quote` the check also reports the price agreed in
   euros. An agent that turns it into a formula does harm, so the pack can cause this harm. Rule 2 counts it.
 - **Codex cannot take the lock of `agentsmith verify` in its sandbox.** The skill names the command for
