@@ -8,7 +8,7 @@ the existing installation, and keep planning separate from applying.
 
 The current stable release is `v0.10.0`.
 
-`v0.10.0` adds `agentsmith check docx`, `check pptx` and `check pdf`, and `agentsmith export plugin`. A pack can
+`v0.10.0` adds `agentsmith check docx`, `agentsmith check pptx` and `agentsmith export plugin`. A pack can
 now mark a check as not proven: `agentsmith verify` then ends with exit 3. An update installs no pack and
 changes no rule text.
 
