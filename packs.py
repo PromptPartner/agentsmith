@@ -101,8 +101,26 @@ RECORD_KEYS = frozenset({"name", "version", "sha256", "copied", "skills", "conne
 PENDING_PROFILES: dict[str, str] = {}
 
 
+# Direction marks and overrides: they reorder what a terminal shows.
+BIDI = frozenset("\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+
+
+def shown(text: Any, *, keep: str = "") -> str:
+    """text with every character a terminal would act on or hide written as an escape."""
+    return "".join(character if character.isprintable() or character in keep
+                   else character.encode("unicode_escape").decode("ascii") for character in str(text))
+
+
+def key_names(keys: Iterable[str]) -> str:
+    return ", ".join(shown(key) for key in sorted(keys))
+
+
 class PackError(RuntimeError):
-    """The pack cannot be installed, removed or locked as asked; nothing further was written."""
+    """The pack cannot be installed, removed or locked as asked; nothing further was written. The message
+    is escaped here because it may quote the pack, whose text must not steer the reader's terminal."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(shown(message, keep="\n"))
 
 
 class Host(NamedTuple):
@@ -238,7 +256,7 @@ def _connector(name: str, value: Any) -> dict[str, Any]:
     keys = set(value)
     if "command" in keys:
         if keys - STDIO_KEYS:
-            raise PackError(f"connector {name} has unknown key(s): {', '.join(sorted(keys - STDIO_KEYS))}")
+            raise PackError(f"connector {name} has unknown key(s): {key_names(keys - STDIO_KEYS)}")
         if not isinstance(value["command"], str) or not value["command"].strip():
             raise PackError(f"connector {name} command must be text")
         if "args" in value and (not isinstance(value["args"], list) or not all(isinstance(a, str) for a in value["args"])):
@@ -246,7 +264,7 @@ def _connector(name: str, value: Any) -> dict[str, Any]:
         check_launch(name, value["command"], value.get("args", []))
     elif "url" in keys:
         if keys - REMOTE_KEYS:
-            raise PackError(f"connector {name} has unknown key(s): {', '.join(sorted(keys - REMOTE_KEYS))}")
+            raise PackError(f"connector {name} has unknown key(s): {key_names(keys - REMOTE_KEYS)}")
         if value.get("type", "http") not in {"http", "sse"} or not isinstance(value["url"], str):
             raise PackError(f"connector {name} needs a text url and type http or sse")
         if not value["url"].startswith("https://"):
@@ -267,9 +285,11 @@ def _connector(name: str, value: Any) -> dict[str, Any]:
 
 
 def one_line(text: str, what: str) -> str:
-    """text, if it holds no control character and nothing str.splitlines() would break a line at."""
-    if any(character in LINE_BREAKS or ord(character) < 32 or ord(character) == 127 for character in text):
-        raise PackError(f"{what} must be one line: it holds a line break or a control character")
+    """text, if it holds no control or direction character and nothing str.splitlines() would break a line at."""
+    if any(character in LINE_BREAKS or ord(character) < 32 or 127 <= ord(character) < 160 or character in BIDI
+           for character in text):
+        raise PackError(f"{what} must be one line: it holds a line break, a control character or a character that "
+                        "changes the text direction")
     return text
 
 
@@ -363,9 +383,11 @@ def parse_manifest(files: dict[str, tuple[bytes, bool]], *, reserved_skills: Ite
         manifest = tomllib.loads(files[MANIFEST][0].decode("utf-8"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         raise PackError(f"{MANIFEST} is not valid UTF-8 TOML: {exc}") from exc
+    except RecursionError as exc:
+        raise PackError(f"{MANIFEST} nests its values too deeply to read") from exc
     unknown = set(manifest) - TOP_KEYS
     if unknown:
-        raise PackError(f"{MANIFEST} has unknown key(s): {', '.join(sorted(unknown))} (schema 0)")
+        raise PackError(f"{MANIFEST} has unknown key(s): {key_names(unknown)} (schema 0)")
     if type(manifest.get("schema_version")) is not int or manifest["schema_version"] != SCHEMA_VERSION:
         raise PackError(f"{MANIFEST} schema_version must be the integer {SCHEMA_VERSION}")
     meta = manifest.get("pack")
@@ -373,7 +395,7 @@ def parse_manifest(files: dict[str, tuple[bytes, bool]], *, reserved_skills: Ite
         raise PackError(f"{MANIFEST} needs a [pack] table")
     unknown = set(meta) - PACK_KEYS
     if unknown:
-        raise PackError(f"[pack] has unknown key(s): {', '.join(sorted(unknown))}")
+        raise PackError(f"[pack] has unknown key(s): {key_names(unknown)}")
     name = meta.get("name")
     if not isinstance(name, str) or len(name) > 64 or not NAME.fullmatch(name):
         raise PackError("[pack] name must be 1-64 lower-case letters, digits and single hyphens")
