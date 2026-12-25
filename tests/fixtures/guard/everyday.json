@@ -557,6 +557,15 @@
     "X=$(cd ~/.ssh; cat config)",
     "cd ~/.ssh && cat config & ls"
    ]
+  },
+  {
+   "change": "a command after a here-document or comment whose last line ends in a backslash",
+   "rule_id": "guard-integrity",
+   "commands": [
+    "cat <<'EOF' > a.sh\nfoo \\\nEOF\nrm .claude/settings.json",
+    "true # note \\\nrm .claude/settings.json",
+    "cat <<EOF > a.txt\nfoo \\\\\nEOF\nrm .claude/settings.json"
+   ]
   }
  ],
  "denied": {

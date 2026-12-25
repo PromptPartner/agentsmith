@@ -489,7 +489,7 @@ def parse_shell(command: str, depth: int = 0, escapes: bool = True, hash_comment
     the script of cmd /c, where '#' starts no comment. With whole_words, $(pwd)/x stays one word."""
     if depth > MAX_NESTING:
         raise ShellParseError("shell nesting exceeds the inspection limit")
-    text = command.replace("\\\r\n", "").replace("\\\n", "")
+    text = command if escapes else command.replace("\\\r\n", "").replace("\\\n", "")
     text, bodies = _cut_heredocs(text, escapes, hash_comments)
     if whole_words:
         text = _quote_substitutions(text)
@@ -539,6 +539,7 @@ def parse_shell(command: str, depth: int = 0, escapes: bool = True, hash_comment
     if any(simple.argv and _exe(simple.argv[0]) in _SHELLS and _command_flag(simple.argv) is None
            for simple in commands):
         for body, position in fed:
+            body += "\n" if body.endswith("\\") else ""  # it joins the empty rest of the text
             commands.extend(child(parse_shell(body, depth + 1, escapes), groups[position], position, 2, len(commands)))
     # An interpreter that reads its program from stdin gets it from a here-document or here-string of
     # its pipeline, or from another command in it: all of that text is possible program text. Commands
@@ -604,6 +605,7 @@ def _closing(text: str, start: int) -> int:
 
 _WORD_START = " \t\r\n;&|()<>"
 _BODY_MARK = "\x00heredoc"  # stands for here-document body N in the text _cut_heredocs returns
+_CONTINUED = re.compile(r"\\\r?\n")
 _CMD_COMMENT = re.compile(r"(?i)(?:rem|::)(?=\s|$)")
 
 
@@ -612,12 +614,13 @@ def _cut_heredocs(text: str, escapes: bool = True, hash_comments: bool = True) -
     `echo "a <<b # c"` has neither. A '#' that starts a word begins a comment to the end of the line,
     as in bash; inside a word (a#b) it is a plain character. With escapes off (the PowerShell and cmd
     reading) a backslash is a plain character, <# ... #> is a comment, and so is a line that starts a
-    command with REM or ::."""
-    if escapes and "<<" not in text and "#" not in text:
+    command with REM or ::. A backslash at the end of a line joins the next one, except in single quotes,
+    a comment or a here-document whose delimiter is quoted."""
+    if escapes and "<<" not in text and "#" not in text and not _CONTINUED.search(text):
         return text, []
     out: list[str] = []
     bodies: list[str] = []
-    pending: list[tuple[str, bool]] = []
+    pending: list[tuple[str, bool, bool]] = []
     stack = ["u"]  # u: unquoted, s: single quotes, d: double quotes, a: arithmetic
     escaped_at = -1  # len(out) right after an escaped character was appended
     i, size = 0, len(text)
@@ -626,7 +629,7 @@ def _cut_heredocs(text: str, escapes: bool = True, hash_comments: bool = True) -
         if char == "\n" and pending:
             out.append(char)
             i += 1
-            for delimiter, strip_tabs in pending:
+            for delimiter, strip_tabs, joins in pending:
                 body = []
                 while i < size:
                     end = text.find("\n", i)
@@ -634,9 +637,18 @@ def _cut_heredocs(text: str, escapes: bool = True, hash_comments: bool = True) -
                     i = size if end < 0 else end + 1
                     if (line.lstrip("\t") if strip_tabs else line) == delimiter:
                         break
-                    body.append(line)
-                bodies.append("\n".join(body))
+                    # An even number of backslashes is escaped backslashes, which join nothing.
+                    while joins and (len(line) - len(line.rstrip("\\"))) % 2 and i < size:
+                        body.append(line[:-1])
+                        end = text.find("\n", i)
+                        line = text[i:] if end < 0 else text[i:end]
+                        i = size if end < 0 else end + 1
+                    body.append(line + "\n")
+                bodies.append("".join(body)[:-1])
             pending = []
+            continue
+        if char == "\\" and top != "s" and escapes and _CONTINUED.match(text, i):
+            i = text.index("\n", i) + 1
             continue
         # An escaped character (`a\ #`) is part of the word, so the '#' after it starts no comment.
         last = "" if not out else ("x" if len(out) == escaped_at else out[-1][-1:])
@@ -693,7 +705,7 @@ def _cut_heredocs(text: str, escapes: bool = True, hash_comments: bool = True) -
                     delimiter = next(group for group in match.groups()[1:] if group is not None)
                     # A marker in place of the operator, so the body stays with its command.
                     out.append(f" << {_BODY_MARK}{len(bodies) + len(pending)} ")
-                    pending.append((delimiter, match.group(1) == "-"))
+                    pending.append((delimiter, match.group(1) == "-", match.group(4) is not None))
                     i = match.end()
                     continue
         out.append(char)
