@@ -266,7 +266,7 @@
   "cd ~/.ssh && ls | sort -t , -k 2",
   "cd ~/.ssh && ls | awk -F : '{print $1}'",
   "cd ~/.ssh && ls | grep -A 2 foo",
-  "cd ~/.ssh && ssh -T git@github.com",
+  "cd ~/.ssh && ssh -T git.example.com",
   "cd ~/.ssh && curl -s https://example.com -o /tmp/x",
   "export MSG=\"update .claude/settings.json\"; git commit -m \"$MSG\"",
   "MSG=\"see ~/.ssh/config\"; curl -d \"$MSG\" https://x.test",
