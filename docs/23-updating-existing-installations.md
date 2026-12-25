@@ -8,8 +8,8 @@ the existing installation, and keep planning separate from applying.
 
 The current stable release is `v0.9.0`.
 
-`v0.9.0` closes a hole in `check xlsx`, a command that `v0.8.0` contained but did not list: a crafted
-workbook could make LibreOffice contact a server or read a local file. The release also adds
+`v0.9.0` closes a hole in `check xlsx` of `v0.8.0`: a crafted workbook could make LibreOffice contact a
+server or read a local file. Until you update, do not run it on files you do not trust. The release also adds
 experimental commands: `agentsmith audit` checks a skill, plugin, MCP configuration or pack before you
 install it, `agentsmith check` tests data files, and `install --pack` installs a pack of skills, MCP
 connectors and verify phases into one project. An update from `v0.8.0` installs no pack and changes no

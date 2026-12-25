@@ -4,8 +4,8 @@ This file records open defects and fixes found during verification. No external 
 been authorized, so the entries are kept here.
 
 - [x] 2026-12-25 — `check xlsx` in v0.8.0 could make LibreOffice contact a server named in a workbook. Fixed in
-  v0.9.0. Until you have v0.9.0, do not run `check xlsx` on files you do not trust. (In v0.8.0 the command
-  worked, but the help did not list it.) Found in review and reproduced with a local listener, in two steps.
+  v0.9.0. Until you have v0.9.0, do not run `check xlsx` on files you do not trust. (In v0.8.0,
+  `agentsmith check --help` and the docs list the command.) Found in review and reproduced with a local listener, in two steps.
   First, LibreOffice loads linked pictures when it opens a workbook, and the check did not look for them. Now a
   workbook with any relationship out of the package is not recalculated, unless only hyperlinks use it.
   Second, LibreOffice chose the file format itself, so a file that also reads as a web page or a Word
