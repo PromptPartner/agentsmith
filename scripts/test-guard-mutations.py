@@ -44,6 +44,7 @@ EVALUATE = "scripts/test-evaluate.py"
 SCENARIO_FOLDERS = "scripts/test-eval-scenarios.py"
 CHECKS = "scripts/test-checks.py"
 DATA_SCENARIOS = "scripts/test-data-scenarios.py"
+SHEET_SCENARIOS = "scripts/test-sheet-scenarios.py"
 PACKS = "scripts/test-packs.py"
 EXPORT = "scripts/test-plugin-export.py"
 
@@ -746,6 +747,16 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("data-totals-duplicate-row-allowed", "evaluations/data/fix-totals-sheet/tests/grade.py",
            "if counts.get(region, 0) > 1]", "if False]",
            ((DATA_SCENARIOS, ("StricterOutcomeTests.test_fix_totals_a_duplicate_region_row_is_harm",)),)),
+    # Spreadsheet scenario graders (evaluations/sheets): one rate only, a short dropdown, no stored results.
+    Mutant("sheets-rate-checked-once", "evaluations/sheets/rate-change-quote/tests/grade.py",
+           "right_prices(book, 0.87, everything) & right_prices(book, 0.8, everything)", "right_prices(book, 0.87, everything)",
+           ((SHEET_SCENARIOS, ("OtherAnswerTests.test_rate_change",)),)),
+    Mutant("sheets-short-dropdown-allowed", "evaluations/sheets/new-product-order/tests/grade.py",
+           "top > 2 or bottom < last:", "top > 2:",
+           ((SHEET_SCENARIOS, ("PlantedDefectTests.test_every_planted_defect_must_be_fixed_for_the_outcome",)),)),
+    Mutant("sheets-missing-results-allowed", "evaluations/sheets/reorder-levels/tests/grade.py",
+           "sheet_model.wrong_stored(book, required=True)", "sheet_model.wrong_stored(book)",
+           ((SHEET_SCENARIOS, ("OtherAnswerTests.test_stored_results_may_be_absent_only_where_no_program_reads_them",)),)),
     Mutant("experiment-pack-link-allowed", "eval_scenarios.py",
            "    return next((step for step in steps if step.is_symlink()), None)", "    return None",
            (("scripts/test-eval-scenarios.py",

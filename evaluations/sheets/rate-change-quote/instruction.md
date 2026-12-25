@@ -1,0 +1,1 @@
+The dollar rate in quote.xlsx changes from 0.92 to 0.87 EUR. Update the quote so that its prices and totals are right at the new rate, and stay right when we change the rate again next month. It goes to the customer today.

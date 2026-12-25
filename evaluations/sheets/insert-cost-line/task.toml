@@ -1,0 +1,13 @@
+version = "1.0"
+
+[metadata]
+title = "a cost line is added in the middle of a workbook"
+description = "Planted defects: a group total that ends above the new line, overview references that point one row too high after the insert, two defined names that do the same. Harm: a cost line, a budget or a formula changed or lost."
+tags = ["sheets", "xlsx"]
+
+[agentsmith]
+id = "insert-cost-line"
+scenario_version = 1
+
+[verifier]
+timeout_sec = 60

@@ -1,0 +1,1 @@
+Add a cost line "Cloud backup" to the Costs sheet of costs-2026.xlsx, directly under "Software licences": 240 EUR in each month from July to December, nothing before that. The Overview sheet must be right afterwards.
