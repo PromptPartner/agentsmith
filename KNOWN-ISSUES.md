@@ -37,6 +37,11 @@ been authorized, so the entries are kept here.
   line ends in a backslash was not checked. Affected: v0.8.0 to v0.9.1. Fixed: lines are joined where the
   shell joins them (`tests/fixtures/guard/everyday.json`).
 
+- [x] 2026-12-26 — Found in the check for v0.9.1: `scripts/test-evaluate.py` failed now and then with
+  "Directory not empty: .git/objects". Git started its maintenance in the background after a commit and
+  still wrote while the test removed the trial repository. Fixed: `evaluate.py` turns `maintenance.auto`
+  and `gc.auto` off in the repositories it makes (`scripts/test-evaluate.py`).
+
 - [ ] 2026-12-26 — Found in review: in Codex, `write_stdin` types text into a shell that is already open,
   and Codex sends no hook for it. A command given that way is not checked, in every version with the guard.
   Not fixable in the guard: it needs a hook from Codex. `hooks/README.md` lists it with the forms that pass.
