@@ -807,6 +807,8 @@ MUTANTS: tuple[Mutant, ...] = (
            "if lock == spare or exc.errno not in (errno.EPERM, errno.EACCES, errno.EROFS):", "if lock == spare or exc.errno not in (errno.EPERM, errno.EACCES):",
            (("scripts/test-verify-receipts.py",
              ("VerifyLockTests.test_a_dead_gates_lock_on_a_read_only_disk_does_not_end_in_a_traceback",)),)),
+    Mutant("pack-version-any-length", "packs.py", "[1-9][0-9]{0,5})", "[1-9][0-9]*)",
+           ((PACKS, ("RequirementTests.test_malformed_requirements_are_refused",)),)),
     # What a sheet grader cannot read is for a person: never wrong, never harm, never hidden by IFERROR.
     Mutant("sheets-unknown-name-is-an-error-value", SHEET_MODEL, 'raise Unreadable(f"the name {tree[1]}")', 'raise Fault("#NAME?")',
            ((SHEET_SCENARIOS, ("ModelTests.test_an_unknown_name_is_not_hidden_by_iferror",)),)),

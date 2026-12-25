@@ -902,7 +902,9 @@ class RequirementTests(PhaseTestCase):
         for index, line in enumerate((
                 'agentsmith = "1.0"', "agentsmith = 1", 'agentsmith = ">=0.9.0"', 'python = "3"', 'python = "three"',
                 'commands = "soffice"', 'commands = ["a b"]', 'commands = ["../x"]', 'commands = [""]',
-                'commands = ["-x"]', "commands = [1]", 'commands = ["git", "git"]', 'node = "20"')):
+                'commands = ["-x"]', "commands = [1]", 'commands = ["git", "git"]', 'node = "20"',
+                f'agentsmith = "{"9" * 5000}.0.0"', f'python = "3.{"9" * 5000}"', 'agentsmith = "0.1000000.0"',
+                f'python = "3.1{chr(0x967)}"', f'agentsmith = "0.9.{chr(0x0663)}"')):
             with self.subTest(line=line), self.assertRaisesRegex(packs.PackError, "requires"):
                 packs.parse_manifest(packs.snapshot(self.pack_that_requires(line, folder=f"bad-{index}")))
 
