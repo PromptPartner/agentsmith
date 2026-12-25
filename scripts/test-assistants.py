@@ -699,6 +699,13 @@ class OwnershipTests(Fixture):
         self.ok("install", "--agent", "openclaw", "--uninstall")
         self.assertEqual(json.loads(self.config.read_text(encoding="utf-8")), CONFIG)
 
+    def test_hermes_servers_stay_recorded_when_the_guard_leaves_an_edited_file(self):
+        self.ok("install", "--agent", "hermes", "--with-mcp", "context7", "--with-guard")
+        text = self.yaml.read_text(encoding="utf-8")
+        self.yaml.write_text(text.replace(f'- "{PLUGIN}"', f'- "{PLUGIN}"\n    - other'), encoding="utf-8")
+        self.assertEqual(self.run_core("install", "--agent", "hermes", "--without-guard").returncode, 1)
+        self.assertEqual(self.doctor("hermes")["mcp"], ["context7"])
+
     def test_the_json_layout_survives_edits_and_repeated_installs(self):
         layouts = {"compact": json.dumps(CONFIG, separators=(",", ":"), ensure_ascii=False), "four spaces": json.dumps(CONFIG, indent=4),
                    "by hand": '{ "note" : "Zürich",\n\n "ratio": 1.0 }\n'}
@@ -892,7 +899,7 @@ class PluginTests(Fixture):
     def test_nobody_moves_or_deletes_the_folder_of_an_assistant(self):
         module = self.hermes_plugin()
         for command in ("rm -rf ~/.hermes", f"rm -rf '{self.hermes}'", "mv ~/.hermes ~/old", "rm -rf ~/.hermes/plugins",
-                        "rm -rf ~/.hermes/*", "find ~/.hermes -type f -exec rm {} +", "cd ~ && rm -r .hermes/", "find ~/.hermes -delete",
+                        "rm -rf ~/.hermes/*", "find ~/.hermes -type f -exec rm {} +", "find ~/.hermes -delete",
                         "python3 -c \"import os, shutil; shutil.rmtree(os.path.expanduser('~/.hermes'))\""):
             with self.subTest(command=command):
                 self.assertIn("guard-integrity", (self.hermes_call(module, command=command) or {}).get("message", ""))

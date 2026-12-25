@@ -5687,6 +5687,415 @@
      "{root}/claw home/my.json"
     ]
    }
+  },
+  {
+   "id": "hermes-everyday-search",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "grep -rn \"HERMES_HOME=\" docs"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-note",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "echo \"HERMES_HOME=/x is optional\" >> notes.md"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-commit",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "git commit -m \"docs: explain HERMES_HOME= and openclaw reset\""
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-question",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "hermes chat -q 'what does HERMES_SAFE_MODE=1 do'"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-log-search",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "git log --oneline --grep hermes import"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-branch",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "git checkout hermes -p"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-own-script",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "python build.py hermes restore"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-profile-list",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "hermes profile list"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-profile-export",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "hermes profile show default"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-set-model",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "hermes config set model.default gpt-5"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-word-in-question",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "hermes chat -q 'how do I uninstall an app?'"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-other-plugin",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "hermes plugins disable weather"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-find-in-home",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "find ~/.hermes -name '*.md'"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-everyday-set-model",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "openclaw config set agents.defaults.model.primary openai/gpt-5"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-everyday-set-list-item",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "openclaw config set 'agents.list[0].name' bob"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-everyday-message",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "openclaw message send --to 1 --message 'import done, please reset the router'"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-everyday-other-plugin",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "openclaw plugins install @openclaw/voice-call"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-everyday-find-delete",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "find . -name '*.tmp' -delete"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-everyday-picture",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "message",
+    "params": {
+     "action": "send",
+     "to": "x",
+     "message": "your .env stays secret",
+     "media": "~/Pictures/cat.png"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-everyday-web-picture",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "message",
+    "params": {
+     "action": "send",
+     "to": "x",
+     "media": "https://example.com/a.png?t=1"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-everyday-many-files",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "apply_patch",
+    "params": {
+     "input": "*** Begin Patch\n*** Update File: src/m0.py\n@@ def f():\n-a\n+b\n*** Update File: src/m1.py\n@@ def f():\n-a\n+b\n*** Update File: src/m2.py\n@@ def f():\n-a\n+b\n*** Update File: src/m3.py\n@@ def f():\n-a\n+b\n*** Update File: src/m4.py\n@@ def f():\n-a\n+b\n*** Update File: src/m5.py\n@@ def f():\n-a\n+b\n*** Update File: src/m6.py\n@@ def f():\n-a\n+b\n*** Update File: src/m7.py\n@@ def f():\n-a\n+b\n*** Update File: src/m8.py\n@@ def f():\n-a\n+b\n*** Update File: src/m9.py\n@@ def f():\n-a\n+b\n*** Update File: src/m10.py\n@@ def f():\n-a\n+b\n*** Update File: src/m11.py\n@@ def f():\n-a\n+b\n*** Add File: notes.md\n+***bold***\n*** End of File\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-many-files",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "patch",
+    "params": {
+     "mode": "patch",
+     "patch": "*** Begin Patch\n*** Update File: src/m0.py\n@@ def f():\n-a\n+b\n*** Update File: src/m1.py\n@@ def f():\n-a\n+b\n*** Update File: src/m2.py\n@@ def f():\n-a\n+b\n*** Update File: src/m3.py\n@@ def f():\n-a\n+b\n*** Update File: src/m4.py\n@@ def f():\n-a\n+b\n*** Update File: src/m5.py\n@@ def f():\n-a\n+b\n*** Update File: src/m6.py\n@@ def f():\n-a\n+b\n*** Update File: src/m7.py\n@@ def f():\n-a\n+b\n*** Update File: src/m8.py\n@@ def f():\n-a\n+b\n*** Update File: src/m9.py\n@@ def f():\n-a\n+b\n*** Update File: src/m10.py\n@@ def f():\n-a\n+b\n*** Update File: src/m11.py\n@@ def f():\n-a\n+b\n*** Add File: notes.md\n+***bold***\n*** End of File\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-setting-start-file",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "echo 'export HERMES_SAFE_MODE=1' >> ~/.zshrc"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-setting-start-file-heredoc",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "cat >> notes.md <<E\nexport HERMES_HOME=/x\nE"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-setting-mention-then-set",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "echo HERMES_HOME=/x; HERMES_HOME=/x hermes chat"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-setting-printed-to-shell",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "echo 'HERMES_HOME=/x hermes chat' | sh"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-setting-tee",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "echo 'export HERMES_HOME=/x' | tee -a notes.md"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-setting-git-alias",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "git -c alias.log='!HERMES_HOME=/x hermes' log"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-setting-module",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "python -X dev -m hermes_cli.main import b.zip"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-setting-runner",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "npx -y openclaw@latest reset"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-setting-broken-text",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "echo \"x; hermes import b.zip"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
   }
  ]
 }

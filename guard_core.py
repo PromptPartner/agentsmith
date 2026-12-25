@@ -464,6 +464,8 @@ _ASSISTANT_NAMES = r"(?:OPENCLAW_(?:STATE_DIR|CONFIG_PATH|PROFILE|HOME)|HERMES_(
 _ASSISTANT_SETTING = re.compile(
     rf"(?<![\w${{]){_ASSISTANT_NAMES}\s*\+?=(?!=)|\$env:{_ASSISTANT_NAMES}\s*="
     rf"|(?:\b(?:setenv|unset|set(?:\s+-\w+)*)\s+|\s-u\s*|--unset[\s=]){_ASSISTANT_NAMES}\b", re.IGNORECASE)
+_PACKAGE_RUNNERS = {"npx", "bunx", "npm", "pnpm", "yarn", "bun", "uv", "uvx", "pipx", "poetry", "corepack", "volta", "mise"}
+_SCRIPT_RUNNERS = r"node|deno|python[0-9.]*|py|pypy[0-9.]*"
 ASSISTANT_PLUGIN = "agentsmith-guard"  # the folder and ID of the guard plugin in OpenClaw and Hermes
 _COPIERS = {"cp", "scp", "rsync"}  # the last operand is the destination, not something read
 _PATTERN_FIRST = {"grep", "egrep", "fgrep", "rg", "ag", "ack", "awk", "gawk", "mawk", "sed", "jq", "yq"}
@@ -977,10 +979,39 @@ def _disables_assistant_plugin(words: Iterable[str]) -> str | None:
     return None
 
 
+def _assistant_start(words: list[str]) -> int | None:
+    """Where a command names the assistant it runs. As a plain argument, as in `git log --grep hermes`, it
+    is only a word."""
+    for index, word in enumerate(words):
+        if _ASSISTANT.fullmatch(_exe(word)):
+            before = words[1:index]
+            if index == 0 or _exe(words[0]) in _PACKAGE_RUNNERS or words[index - 1] == "-m" or (
+                    re.fullmatch(_SCRIPT_RUNNERS, _exe(words[0])) and all(item.startswith("-") for item in before)):
+                return index
+    return None
+
+
+def _only_mentions_settings(command: str, commands: list[Simple]) -> bool:
+    """Whether the assistant's variables stand only in text that is searched, printed or sent. Every place
+    in the text has to be found again in such a command, so a setting this misreads is still blocked."""
+    found = 0
+    for simple in commands:
+        name = _exe(simple.argv[0]) if simple.argv else ""
+        if name in _SHELLS | {"eval", "source", ".", "tee", "xargs"}:
+            return False
+        git = _git_call(simple.argv)
+        first = next((word for word in simple.argv[1:] if not word.startswith("-")), "")
+        text = (name in ("echo", "printf", "grep", "egrep", "fgrep", "rg") or (_ASSISTANT.fullmatch(name) and first in (
+            "message", "chat", "agent")) or (git is not None and git[0] in ("commit", "log", "grep") and "-c" not in simple.argv))
+        if text and all(re.search(r"\.(?:md|txt|rst|log)$|^/dev/null$", path) for path in simple.writes):
+            found += sum(len(_ASSISTANT_SETTING.findall(word)) for word in simple.argv[1:])
+    return found == len(_ASSISTANT_SETTING.findall(command))
+
+
 def _escapes_guard(words: Iterable[str]) -> str | None:
     """Why a command that an assistant runs would start, or prepare, an assistant without the guard."""
     words = list(words)
-    start = next((index for index, word in enumerate(words) if _ASSISTANT.fullmatch(_exe(word))), None)
+    start = _assistant_start(words)
     if start is None:
         return None
     args = words[start + 1:]
@@ -1534,12 +1565,14 @@ def _outside_shell(policy: dict[str, Any], simple: Simple, cwd: str | None,
 def _shell_hits(policy: dict[str, Any], command: str, cwd: str | None,
                 assistant: bool = False) -> list[tuple[str, str, str]]:
     rules = policy["rules"]
-    if assistant and _ASSISTANT_SETTING.search(command):
-        return [(INTEGRITY, "deny", "it would point the assistant at another folder or start it without its plugins")]
+    setting = [(INTEGRITY, "deny", "it would point the assistant at another folder or start it without its plugins")]
+    names_setting = assistant and _ASSISTANT_SETTING.search(command)
     try:
         commands = parse_shell(command)
     except (ShellParseError, RecursionError):
-        return _fallback_hits(policy, command, cwd, assistant)
+        return setting if names_setting else _fallback_hits(policy, command, cwd, assistant)
+    if names_setting and not _only_mentions_settings(command, commands):
+        return setting
     if "\\" in command or "<#" in command or _CMD_COMMENT.search(command):
         # PowerShell and cmd read a backslash as a folder separator, not an escape, and have comments
         # of their own (<# #>, REM, ::). A text that only parses as POSIX shell keeps its POSIX reading.
@@ -1577,7 +1610,8 @@ def _fallback_hits(policy: dict[str, Any], command: str, cwd: str | None, assist
         places = _places_after(Simple((word, target), (), ()), places)
     hits: list[tuple[str, str, str]] = []
     if ("--without-guard" in words or _removes_guard(words) or _disables_assistant_plugin(words)
-            or (assistant and _escapes_guard(words))
+            or (assistant and any(_escapes_guard(words[index:]) for index, word in enumerate(words)
+                                  if _ASSISTANT.fullmatch(_exe(word))))
             or any(_changed_label(word, places, policy) for word in words)):
         hits.append((INTEGRITY, "deny", "it could not be parsed and names the guard's own files"))
     if (rules["destructive-git"] != "off" and names & {"git", "git-filter-repo"}
