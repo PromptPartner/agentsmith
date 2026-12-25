@@ -784,6 +784,31 @@ class EverydayCommandTests(GuardFixture):
                 decision = self.judge_assistant(command)
                 self.assertEqual(decision.action, "allow", decision.reason)
 
+    def test_a_wildcard_that_reaches_a_secret_file_counts_as_its_name(self):
+        custom = str(self.root / "claw home" / "my.json")
+        self.wide["secret_paths"] = [custom]
+        for command in ("cat ~/.openclaw/*.json", "cat ~/.openclaw/*", "head ~/.hermes/config.*", "cat ~/.hermes/config*",
+                        "cat ~/.hermes/*.yaml", "cat ~/.hermes/auth*", "cat ~/.openclaw/openclaw.{json,md}",
+                        "cat ~/.openclaw/openclaw.jso?", "cat ~/.openclaw/openclaw[.]json", "cat ~/.open*/openclaw.json",
+                        "cat ~/.*/openclaw.json", "cat ~/.openclaw/*.bak", "cat ~/.hermes/profiles/*/config.*",
+                        "cat ~/.openclaw/agents/*/agent/*", "cat ~/.hermes/.e*", "cat 'claw home'/*", "cat claw*/my.json",
+                        "cat 'claw home'/m?.json", "cd ~/.openclaw && cat *.json", "cd 'claw home' && cat *.json",
+                        "D=~/.hermes; cat $D/*.yaml", "cat ~/.openclaw/**", "cp ~/.hermes/* /tmp/x", "cat ~/.aws/*"):
+            with self.subTest(command=command):
+                self.assertEqual(self.judge_assistant(command).rule_id, "secret-exposure")
+        self.assertEqual(self.judge_assistant("cat */*.json").rule_id, "secret-exposure")
+        self.wide["secret_paths"] = []
+        self.assertEqual(self.judge_assistant("cat */*.json").action, "allow")
+        self.wide["secret_paths"] = [custom]
+        for command in ("cat *.json", "cat src/*", "cat ~/*/*.json", "cat ~/.openclaw/workspace/*",
+                        "cat ~/.openclaw/workspace/*.json", "cat ~/.hermes/*.md", "cat ~/.hermes/skills/*/SKILL.md",
+                        "cat ~/.hermes/memories/*", "ls ~/.openclaw/*", "grep -rn token ~/.openclaw", "grep -rn key ~/.hermes",
+                        "cat config*", "cat **/config.yaml", "cat 'claw home'/*.md", "head {a,b}.yaml", "cat gh/*.yml",
+                        "cat ~/.config/*.toml", "cat ~/.openclaw/**/*.md", "cat ~/*/openclaw.json"):
+            with self.subTest(allowed=command):
+                decision = self.judge_assistant(command)
+                self.assertEqual(decision.action, "allow", decision.reason)
+
     def test_an_assistant_does_not_start_with_another_home(self):
         for command in ("HOME=/tmp/z openclaw agent", "HOME=/tmp/z hermes chat", "env HOME=/tmp/z hermes chat",
                         "env -C /tmp HOME=/tmp/z hermes", "export HOME=/tmp/z; hermes chat", "HOME=/tmp/z; export HOME; hermes",

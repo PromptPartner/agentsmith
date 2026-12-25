@@ -391,6 +391,37 @@ def _secret_label_of(path: str) -> str | None:
     return None
 
 
+# Secret files by the end of their path, for a pattern that reaches them; "*" stands for any one folder.
+_SECRET_ENDS = ((".openclaw", "openclaw.json"), (".openclaw", ".env"), (".openclaw", "agents", "*", "agent", "auth-profiles.json"),
+                (".hermes", "config.yaml"), (".hermes", "auth.json"), (".hermes", ".env"),
+                (".hermes", "profiles", "*", "config.yaml"), (".aws", "credentials"), (".config", "gh", "hosts.yml"))
+
+
+def _pattern_reaches_secret(path: str, listed: Iterable[str]) -> bool:
+    """Whether a path with wildcards or braces matches a secret file or its .bak copy. FOLDER/**/NAME, as
+    guard.py writes the search of a folder, reaches every file below it that is in no hidden folder."""
+    parts = _parts(re.sub(r"\{[^{}]*\}", "*", path))
+    if not any(map(_GLOB_CHARS.search, parts)):
+        return False
+    deep = parts.index("**") if "**" in parts else None
+    folder, name = (parts[:-1] if deep is None else parts[:deep]), parts[-1]
+
+    def same(items: Iterable[str], patterns: list[str]) -> bool:
+        # As in a shell, a wildcard does not stand for the dot of a hidden name.
+        return all(item == "*" or fnmatch.fnmatchcase(item, pattern) and item.startswith(".") <= pattern.startswith((".", "["))
+                   for item, pattern in zip(items, patterns))
+
+    for secret in (*_SECRET_ENDS, *map(_parts, listed)):
+        if not secret or not (same(secret[-1:], [name]) or same([secret[-1] + ".bak"], [name])):
+            continue
+        whole = secret not in _SECRET_ENDS  # a listed file has its full path
+        for count in range(1, len(secret)) if deep is not None and folder else (len(secret) - 1,):
+            if (len(folder) == count if whole else len(folder) >= count) and same(secret[:count], folder[-count:]) and (
+                    not any(item.startswith(".") for item in secret[count:-1]) and secret[:count] != (".config",)):
+                return True
+    return False
+
+
 def _secret_label(path: str, cwd: str | None, listed: Iterable[str] = ()) -> str | None:
     label = _secret_label_of(path)
     if label is None:
@@ -401,6 +432,8 @@ def _secret_label(path: str, cwd: str | None, listed: Iterable[str] = ()) -> str
             for item in (os.path.normcase(entry).casefold() for entry in listed):
                 if spelled == item or spelled.startswith(item + "."):  # the file, or a backup next to it
                     return "a file the guard policy lists as secret"
+            if _pattern_reaches_secret(resolved, listed):
+                return "a file that holds secrets, through a wildcard or a folder search"
     return label
 
 

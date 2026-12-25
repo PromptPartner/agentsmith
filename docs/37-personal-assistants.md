@@ -61,7 +61,10 @@ says so too. The guard still protects its own files, the assistant's configurati
 For the assistants, the guard also blocks:
 
 - reading `openclaw.json`, Hermes's `config.yaml` and `auth.json`, and AgentSmith's backups of them,
-  because they hold tokens;
+  because they hold tokens. A wildcard that reaches one of them counts too, such as
+  `cat ~/.openclaw/*.json`;
+- a content search with the search tool in a folder that holds keys or these files, such as `~/.ssh` or
+  `~/.hermes`. A search in `~/.hermes/memories` or in the workspace is allowed;
 - changing the OpenClaw configuration or user roles with the `gateway` tool;
 - switching off, removing, updating or installing over the guard's plugin, with a tool or a command. The
   guard recognizes the plugin by the name `agentsmith-guard`, so it does not recognize a source that has
@@ -84,6 +87,11 @@ The guard has limits that you should know:
 
 - It is a tripwire. A command that it cannot see through passes. Use the assistant's own sandbox and
   approvals as the boundary.
+- **A folder search in a shell command passes.** `grep -r KEY ~/.ssh` prints the text of your keys, and the
+  guard does not stop it.
+- **MCP file tools are not checked by path.** An MCP server that reads or writes files can read your keys or
+  change `config.yaml`. Limit its folders in the server's own settings, or deny its tools in the
+  [guard policy](../hooks/README.md#tool-call-guard).
 - After a `cd` to a folder that the command does not name, the guard does not know where a path leads. It
   then blocks only names that belong to these tools or to the guard: `cd "$DIR" && rm -rf .hermes` and
   `cd "$DIR" && echo x > openclaw.json` are blocked, `cd "$DIR" && echo x > config.yaml` passes.

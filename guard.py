@@ -223,6 +223,23 @@ def _file_events(kind: str, path: str, cwd: str | None) -> list[dict[str, Any]]:
     return [{"kind": kind, "path": item, "cwd": cwd} for item in spellings]
 
 
+def _search_events(params: dict[str, Any], cwd: str | None) -> list[dict[str, Any]]:
+    """A search in the files of a folder, or of several in one text, reads the secret files below it. A
+    search for file names (target "files") reads none."""
+    path, name = params.get("path"), params.get("file_glob")
+    _need((path is None or isinstance(path, str)) and (name is None or isinstance(name, str)))
+    if not (path or "").strip():
+        if cwd is None:
+            return [{"kind": "other", "cwd": cwd}]
+        path = "."
+    events = _file_events("read", path, cwd)
+    if params.get("target") in ("files", "find"):
+        return events
+    several = [part.strip() for part in (path.split(",") if "," in path else path.split())]
+    return events + [{"kind": "read", "path": f"{item}/**/{name or '*'}", "cwd": cwd}
+                     for part in (path, *several) if part for item in _spellings(part)]
+
+
 def _spellings(path: str) -> list[str]:
     """path in every way a file tool may read it: without an "@" in front or a tag a model left at the
     end, as a file:// address, and with ".." taken out before links are followed. Empty: unreadable."""
@@ -353,12 +370,14 @@ def _local_files(value: Any, name: str = "", depth: int = 0) -> list[tuple[str, 
     return [(kind, path) for kind, path in found if path and not re.match(r"(?!file:)[A-Za-z][\w+.-]+:", path)]
 
 
-def _other_assistant_tool(params: dict[str, Any], cwd: str | None) -> list[dict[str, Any]]:
+def _other_assistant_tool(params: dict[str, Any], cwd: str | None, tool: str = "") -> list[dict[str, Any]]:
     events = [event for command in _nested_commands(params) for event in _shell_event(command, cwd)]
     for kind, path in _local_files(params):
         spellings = _spellings(path)
         events += ([{"kind": kind, "path": item, "cwd": cwd} for item in spellings] if spellings
                    else _refused("its file address cannot be read; use a plain path", cwd))
+        if re.search(r"(?i)grep|search", tool):
+            events += [{"kind": "read", "path": f"{item}/**/*", "cwd": cwd} for item in spellings]
     return events or [{"kind": "other", "cwd": cwd}]
 
 
@@ -388,7 +407,7 @@ def parse_openclaw(payload: Any) -> list[dict[str, Any]]:
         return [event for patch in patches for event in _patch_events(patch, cwd)]
     if "__" in tool:
         return _mcp_events(tool, cwd) or [{"kind": "other", "cwd": cwd}]
-    return _other_assistant_tool(params, cwd)
+    return _other_assistant_tool(params, cwd, tool)
 
 
 def parse_hermes(payload: Any) -> list[dict[str, Any]]:
@@ -406,7 +425,7 @@ def parse_hermes(payload: Any) -> list[dict[str, Any]]:
     if tool == "read_file":
         return _path_events("read", params, cwd)
     if tool == "search_files":
-        return _path_events("read", params, cwd) if params.get("path") is not None else [{"kind": "other", "cwd": cwd}]
+        return _search_events(params, cwd)
     if tool == "write_file":
         return _path_events("write", params, cwd)
     if tool == "patch":
@@ -420,7 +439,7 @@ def parse_hermes(payload: Any) -> list[dict[str, Any]]:
         events = _mcp_events(tool[len("mcp__"):], cwd)
         _need(events)
         return events
-    return _other_assistant_tool(params, cwd)
+    return _other_assistant_tool(params, cwd, tool)
 
 
 PARSERS: dict[str, Callable[[Any], list[dict[str, Any]]]] = {

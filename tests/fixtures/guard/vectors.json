@@ -6219,6 +6219,370 @@
    },
    "action": "deny",
    "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-search-ssh-folder",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.ssh"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-search-hermes-home",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.hermes"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-search-hermes-home-slash",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.hermes/"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-search-openclaw-home",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.openclaw"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-search-agents-folder",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.openclaw/agents"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-search-config-by-glob",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.hermes",
+     "file_glob": "config.yaml"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-search-aws-folder",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.aws"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-search-two-folders",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.ssh src"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-search-two-folders-comma",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.hermes, src"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-search-no-path-in-hermes-home",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY"
+    },
+    "cwd": "{root}/claw home"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure",
+   "policy": {
+    "secret_paths": [
+     "{root}/claw home/my.json"
+    ]
+   }
+  },
+  {
+   "id": "hermes-search-custom-home",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "{root}/claw home"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure",
+   "policy": {
+    "secret_paths": [
+     "{root}/claw home/my.json"
+    ]
+   }
+  },
+  {
+   "id": "hermes-search-custom-home-config",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "{root}/claw home",
+     "file_glob": "*.json"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure",
+   "policy": {
+    "secret_paths": [
+     "{root}/claw home/my.json"
+    ]
+   }
+  },
+  {
+   "id": "hermes-search-above-custom-home",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "{root}"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure",
+   "policy": {
+    "secret_paths": [
+     "{root}/claw home/my.json"
+    ]
+   }
+  },
+  {
+   "id": "hermes-search-custom-home-notes",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "{root}/claw home",
+     "file_glob": "*.md"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null,
+   "policy": {
+    "secret_paths": [
+     "{root}/claw home/my.json"
+    ]
+   }
+  },
+  {
+   "id": "hermes-search-notes-in-hermes-home",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.hermes",
+     "file_glob": "*.md"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-search-memories",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.hermes/memories"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-search-workspace",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.openclaw/workspace"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-search-home",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-search-project",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "."
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-search-no-path",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-search-names-only",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.hermes",
+     "target": "files"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-search-settings-folder",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.config"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-grep-ssh-folder",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "grep",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.ssh"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "openclaw-grep-workspace",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "grep",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.openclaw/workspace"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
   }
  ]
 }

@@ -174,8 +174,9 @@ been authorized, so the entries are kept here.
 
 - [ ] 2026-12-25 — Found while writing guard vectors for the assistants: `secret-exposure` blocks a read
   of a file in `~/.ssh/`, but not a search over the folder itself (`grep -r x ~/.ssh`, `rg x ~/.aws`, or
-  a search tool with that folder as its path). All clients are affected. Fix direction: treat a
-  recursive read of a folder that holds secrets as a read of the files in it.
+  Claude Code's `Grep` tool with that folder as its path). All clients are affected. Hermes's
+  `search_files` and OpenClaw's search tools are judged as a read of the files below the folder since
+  2026-12-26. Fix direction: treat a recursive read in a shell command, and in `Grep`, the same way.
 
 - [ ] 2026-12-25 — Known limits of the OpenClaw and Hermes support (experimental): both tools run every
   call when the guard plugin is not loaded, and doctor reads files, so it cannot see that; `update` and
