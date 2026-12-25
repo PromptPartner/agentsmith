@@ -3,6 +3,20 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-25 — Found while building the plugin export, by starting a test MCP server with Codex
+  0.180.0: `install --pack` writes a connector's `env = { LEDGER_TOKEN = "${LEDGER_TOKEN}" }` into
+  `.codex/config.toml` as it stands, and Codex does not expand it. The server gets the text
+  `${LEDGER_TOKEN}` as its token, even when the variable is set in the environment. The test used a
+  user-level `config.toml` with the same entry; header references were not tested. Fix direction:
+  for Codex, write `env_vars = ["LEDGER_TOKEN"]` when the value is a reference to the same name, and
+  look for the matching header fields; refuse or warn about any other reference.
+
+- [ ] 2026-12-25 — Found while reading the Agent Plugins 1.1.0 specification: `agentsmith audit
+  plugin` knows only version 1.0.0, so it reports a valid 1.1.0 plugin as failing ("$schema must be
+  .../1.0.0/plugin.schema.json") and does not look at the `hooks.json` that 1.1.0 adds. Fix
+  direction: accept both versions, require `mcp.json` and `hooks.json` to name the version
+  `plugin.json` names, and check hook commands like the hooks of a Claude plugin.
+
 - [ ] 2026-12-23 — Found in review of the data scenarios: on Linux and Windows, the
   `schema-drift-feed` grader reruns the agent's `import_orders.py` with no write sandbox, so the
   import can write anywhere the operator can. A grandchild process that starts its own session
