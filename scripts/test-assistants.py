@@ -526,7 +526,10 @@ class PluginTests(Fixture):
         good = list(module.COMMAND)
         broken = {"missing interpreter": [str(self.base / "no-python"), *good[1:]],
                   "crash": [good[0], "-c", "raise SystemExit(1)"], "other exit": [good[0], "-c", "raise SystemExit(3)"],
-                  "silent": [good[0], "-c", "import os; os._exit(9)"]}
+                  "silent": [good[0], "-c", "import os; os._exit(9)"],
+                  "exit 0 without a verdict": [good[0], "-c", "pass"],
+                  "exit 0 with other output": [good[0], "-c", "print('ok')"],
+                  "a verdict and more": [good[0], "-c", "print('agentsmith-guard: allow'); print('deny')"]}
         for name, command in broken.items():
             with self.subTest(case=name), mock.patch.object(module, "COMMAND", command):
                 result = self.hermes_call(module, command="git status")
@@ -542,6 +545,15 @@ class PluginTests(Fixture):
         policy = self.home / ".agentsmith" / "guard-policy-hermes.json"
         policy.write_text(policy.read_text(encoding="utf-8").replace("enforce", "observe"), encoding="utf-8")
         self.assertIn("policy-hash-mismatch", self.hermes_call(module, command="git status")["message"])
+
+    def test_a_path_that_looks_like_a_template_token_stays_as_it_is(self):
+        command = ["/opt/@ARGS@/python", "@WORKSPACE@", "@COMMAND@", "@ALLOW@"]
+        folder = Path("/work/@PLUGIN@/@PYTHON@")
+        code = assistant_targets.plugin_files("openclaw", command, folder)["index.js"].decode("utf-8")
+        for name, value in (("PYTHON", command[0]), ("ARGS", command[1:]), ("WORKSPACE", str(folder))):
+            self.assertIn(f"const {name} = {json.dumps(value)};", code)
+        code = assistant_targets.plugin_files("hermes", command, folder)["__init__.py"].decode("utf-8")
+        self.assertIn(f"COMMAND = {command!r}\n", code)
 
     @unittest.skipUnless(shutil.which("node"), "Node is not on PATH")
     def test_openclaw_blocks_allows_and_fails_closed(self):
@@ -581,6 +593,11 @@ console.log(JSON.stringify({ id: plugin.id, timeoutMs: options.timeoutMs,
                 self.assertIn(python, text)
                 index.write_text(text.replace(python, broken), encoding="utf-8")
                 self.assertTrue(drive()["allowed"]["block"])
+        for name, program in (("no verdict", "pass"), ("other output", "print('ok')"),
+                              ("a verdict and more", "print('agentsmith-guard: allow'); print('deny')")):
+            with self.subTest(case=f"exit 0, {name}"):
+                index.write_text(text.replace("const ARGS = [", f'const ARGS = ["-c", {json.dumps(program)}, '), encoding="utf-8")
+                self.assertTrue((drive()["allowed"] or {}).get("block"))
         slow = text.replace("TIMEOUT_MS = 25000", "TIMEOUT_MS = 300").replace(
             "const ARGS = [", 'const ARGS = ["-c", "import time; time.sleep(20)", ')
         self.assertNotEqual(slow, text)

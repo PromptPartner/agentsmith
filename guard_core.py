@@ -75,6 +75,9 @@ MCP_DEFAULTS = ("allow", "ask", "deny")
 MCP_CLASSES = ("read", "write", "destructive")
 EVENT_KINDS = ("shell", "edit", "write", "read", "mcp", "other")
 MAX_NESTING = 4
+# What the plugins in OpenClaw and Hermes wait for before they let a call run. Exit 0 alone also comes
+# from a program that is not the guard.
+ALLOW_LINE = "agentsmith-guard: allow\n"
 
 ASK_PERSON = "If it is intended, ask the person to run it themselves or to change the guard policy."
 APPROVE_ONLY_IF = "Approve it only if it is intended."

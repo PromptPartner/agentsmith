@@ -60,6 +60,9 @@ ASSISTANT_COMMAND_KEYS = ("command", "cmd", "argv", "script")
 PATCH_PATH = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)[ \t\r]*$", re.MULTILINE)
 
 
+ASSISTANTS = ("openclaw", "hermes")
+
+
 class GuardFailure(Exception):
     """A known reason to fail closed; the category is a fixed word, never input text."""
 
@@ -349,6 +352,9 @@ def respond(core: Any, adapter: str, decision: Any, payload: Any, stdout: Any, s
         decision = core.deny_without_prompt(decision)
     action, reason = decision.action, decision.reason
     if action == "allow":
+        if adapter in ASSISTANTS:
+            stdout.write(core.ALLOW_LINE)
+            stdout.flush()
         return ALLOW_EXIT, action
     if action == "ask":
         stdout.write(json.dumps({"hookSpecificOutput": {
@@ -445,7 +451,7 @@ def main() -> None:
             stream.flush()
         except BaseException:
             if stream is sys.stdout:
-                code = DENY_EXIT  # an "ask" that did not reach Claude must not become an allow
+                code = DENY_EXIT  # an answer that did not arrive must not become an allow
     os._exit(code)
 
 

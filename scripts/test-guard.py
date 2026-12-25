@@ -175,7 +175,9 @@ class VectorTests(GuardFixture):
                     self.assertEqual((output["hookEventName"], output["permissionDecision"]), ("PreToolUse", "ask"))
                     self.assertIn(vector["rule_id"], output["permissionDecisionReason"])
                 else:
-                    self.assertEqual((result.returncode, result.stdout), (0, b""), result.stderr)
+                    verdict = guard_core.ALLOW_LINE.encode() if vector["adapter"] in ("openclaw", "hermes") else b""
+                    self.assertEqual((result.returncode, result.stdout.replace(b"\r\n", b"\n")), (0, verdict),
+                                     result.stderr)
 
     def test_vector_ids_are_unique_and_every_rule_set_is_covered(self):
         ids = [vector["id"] for vector in VECTORS["vectors"]]

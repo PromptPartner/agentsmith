@@ -11,7 +11,7 @@ only when it is strict JSON, and config.yaml only by adding one marked block at 
 standard library has no YAML parser. In every other case the text to add is printed for the person.
 
 The guard runs as a plugin in each tool. The plugin starts guard.py for every tool call and lets the call
-run only on exit 0: any other exit, a signal, a timeout, a failed start or an exception blocks it. Both
+run only on exit 0 with the allow line: any other end, a timeout, a failed start or an exception blocks it. Both
 tools run a call when the plugin itself is not loaded, which `agentsmith doctor` reports.
 """
 from __future__ import annotations
@@ -500,13 +500,15 @@ def manual_remove(place: Place, owned: dict[str, Any], *, guard_only: bool) -> s
 
 HERMES_PLUGIN = '''"""AgentSmith guard for Hermes. Written by AgentSmith; an edit makes doctor report it.
 
-Every tool call is checked by guard.py in a separate process. Only exit 0 lets the call run.
+Every tool call is checked by guard.py in a separate process. A call runs only when the check ends
+with exit 0 and prints the word that allows it.
 """
 import json
 import os
 import subprocess
 
 COMMAND = @COMMAND@
+ALLOW = b"@ALLOW@"
 TIMEOUT_S = 20  # Hermes stops a hook after 30 seconds
 
 
@@ -522,10 +524,11 @@ def check_tool_call(tool_name="", args=None, **_unused):
             cwd = None
         payload = json.dumps({"tool_name": tool_name, "params": {} if args is None else args, "cwd": cwd})
         result = subprocess.run(COMMAND, input=payload.encode("utf-8"), capture_output=True, timeout=TIMEOUT_S)
-        if result.returncode == 0:
+        if result.returncode == 0 and result.stdout.strip() == ALLOW:
             return None
         reason = result.stderr.decode("utf-8", "replace").strip()[-4000:]
-        return _block(reason or f"AgentSmith guard: the check ended with code {result.returncode}, so the call is blocked.")
+        return _block(reason or f"AgentSmith guard: the check ended with code {result.returncode} and did not allow the "
+                      "call, so the call is blocked.")
     except Exception as exc:
         return _block(f"AgentSmith guard: the check could not run ({type(exc).__name__}), so the call is blocked. "
                       "Run: agentsmith doctor --agent hermes")
@@ -541,12 +544,14 @@ provides_hooks:
   - pre_tool_call
 """
 OPENCLAW_PLUGIN = '''// AgentSmith guard for OpenClaw. Written by AgentSmith; an edit makes doctor report it.
-// Every tool call is checked by guard.py in a separate process. Only exit 0 lets the call run.
+// Every tool call is checked by guard.py in a separate process. A call runs only when the check ends
+// with exit 0 and prints the word that allows it.
 import { spawn } from "node:child_process";
 
 const PYTHON = @PYTHON@;
 const ARGS = @ARGS@;
 const WORKSPACE = @WORKSPACE@;
+const ALLOW = "@ALLOW@";
 const TIMEOUT_MS = 25000;
 
 const block = (reason) => ({ block: true, blockReason: reason });
@@ -555,8 +560,9 @@ const failed = (why) =>
 
 function check(payload) {
   return new Promise((resolve) => {
-    const child = spawn(PYTHON, ARGS, { stdio: ["pipe", "ignore", "pipe"], windowsHide: true });
+    const child = spawn(PYTHON, ARGS, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     let reason = "";
+    let answer = "";
     const timer = setTimeout(() => {
       resolve(failed("the check took too long"));
       child.kill("SIGKILL");
@@ -566,14 +572,19 @@ function check(payload) {
       resolve(result);
     };
     child.on("error", () => finish(failed("the check could not start")));
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (text) => {
+      answer = (answer + text).slice(-4000);
+    });
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (text) => {
       reason = (reason + text).slice(-4000);
     });
-    child.stdin.on("error", () => {}); // the exit code decides
-    child.on("close", (code) =>
-      finish(code === 0 ? undefined : reason.trim() ? block(reason.trim()) : failed(`the check ended with code ${code}`)),
-    );
+    child.stdin.on("error", () => {}); // the answer decides
+    child.on("close", (code) => {
+      if (code === 0 && answer.trim() === ALLOW) finish(undefined);
+      else finish(reason.trim() ? block(reason.trim()) : failed(`the check ended with code ${code} and did not allow the call`));
+    });
     child.stdin.end(payload);
   });
 }
@@ -604,12 +615,18 @@ export default {
 '''
 
 
+def _filled(template: str, **values: str) -> str:
+    """template with each @NAME@ replaced once, so a value that holds such a token stays as it is."""
+    return re.sub(r"@([A-Z]+)@", lambda match: values[match.group(1)], template)
+
+
 def plugin_files(agent: str, command: list[str], workspace: Path) -> dict[str, bytes]:
+    allow = guard_core.ALLOW_LINE.strip()
     if agent == "hermes":
-        files = {"plugin.yaml": HERMES_MANIFEST, "__init__.py": HERMES_PLUGIN.replace("@COMMAND@", ascii(command))}
+        files = {"plugin.yaml": HERMES_MANIFEST, "__init__.py": _filled(HERMES_PLUGIN, COMMAND=ascii(command), ALLOW=allow)}
     else:
-        code = OPENCLAW_PLUGIN.replace("@PLUGIN@", PLUGIN).replace("@PYTHON@", json.dumps(command[0]))
-        code = code.replace("@ARGS@", json.dumps(command[1:])).replace("@WORKSPACE@", json.dumps(str(workspace)))
+        code = _filled(OPENCLAW_PLUGIN, PLUGIN=PLUGIN, PYTHON=json.dumps(command[0]), ARGS=json.dumps(command[1:]),
+                       WORKSPACE=json.dumps(str(workspace)), ALLOW=allow)
         package = {"name": PLUGIN, "version": "1.0.0", "type": "module", "openclaw": {"extensions": ["./index.js"]}}
         manifest = {"id": PLUGIN, "name": "AgentSmith guard", "version": "1.0.0",
                     "description": "Checks every tool call against the AgentSmith guard policy.",
