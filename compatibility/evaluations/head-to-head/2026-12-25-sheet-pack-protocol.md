@@ -12,9 +12,10 @@ the workbook? What does it cost?
 ## What runs
 
 - **Code:** a commit that holds this file and the scenarios in `evaluations/sheets/`, and that passes
-  the checks in "Before the run". The commit is named in the results.
-- **Pack:** `sheet-work` 0.2.0, tree digest
-  `sha256:4299d80881fdf16be888a3bf3d03c04d62120d55de2d3151bd76eae874549904`. A different digest
+  the checks in "Before the run". The commit is named in the results. Its version is 0.10.0 or later:
+  the pack asks for that, and an older version refuses to install it.
+- **Pack:** `sheet-work` 0.3.0, tree digest
+  `sha256:8ae35ac8e50a65788de031918f9337c6f3d533213452e187af9fd6dc4807cbe6`. A different digest
   is a different pack and needs an amendment.
 - **Arms:**
   - `lean+sheet-work` (pack on): each trial repository is installed with
@@ -35,22 +36,33 @@ the workbook? What does it cost?
 
   | Process | Claude USD | Codex tokens |
   |---|---|---|
-  | pack on | 20 | 10,000,000 |
-  | pack off | 20 | 10,000,000 |
+  | pack on | 20 | 12,500,000 |
+  | pack off | 20 | 7,500,000 |
   | Total | 40 | 20,000,000 |
 
   The second run of the data pack gate used 18.36 USD and 12.26 M tokens for 120 trials, so 100 trials
   of that size cost 15 USD and 10 M tokens. These workbook tasks are larger: the estimate is 20 to 31 USD and
-  13 to 21 M tokens. It assumes 1.3 to 2 times the cost per trial and is not measured. The Codex arm
-  with the pack is the one that may reach its limit: 25 such trials used 6.6 M tokens in the data pack
-  gate, so 1.5 times as much per trial already reaches 10 M. A process that reaches its budget stops. Its missing
-  trials are reported as missing, never rerun inside this protocol.
-- **Execution:** one experiment file per client, run from a detached snapshot of the commit, so no
-  later edit reaches a running trial. An experiment splits its budget evenly across its two arms.
+  13 to 21 M tokens. It assumes 1.3 to 2 times the cost per trial and is not measured.
+
+  **Codex gets unequal shares, fixed now.** In the data pack gate the Codex arm with the pack used
+  1.8 times the tokens of the arm without it (7.89 M against 4.37 M for 60 trials each). For 50 trials
+  that is 6.6 M and 3.6 M. With equal shares of 10 M the pack arm would stop at 1.5 times that use per
+  trial, while the other arm would leave most of its share unused. With 12.5 M and 7.5 M both arms can grow
+  to about 1.9 and 2.1 times. A share is only a point at which an arm stops. The agent is not told of it, so it
+  does not change what a trial does. Claude keeps equal shares: 20 USD is more than 2 times the 9.1 USD
+  that 50 trials with the pack would have cost there.
+
+  An arm that reaches its share stops, and the record of the scenario it was in is lost. `--compare`
+  then refuses to judge that client, because a record has no counterpart. There is no verdict for the
+  client in that case, and nothing is rerun inside this protocol.
+- **Execution:** from a detached snapshot of the commit, so no later edit reaches a running trial.
+  Claude runs from one experiment file, which splits its budget evenly. An experiment file cannot
+  split unevenly, so the two Codex arms run as two commands, one after the other, pack on first.
+  These are the options that an experiment file would give each arm, in the same order; only the
+  token share differs.
 
 ```toml
 # experiment-claude.toml at the root of the snapshot; paths resolve beside this file.
-# The Codex file differs only in name and agent.
 [experiment]
 name = "sheet-pack-claude"
 agent = "claude"
@@ -69,10 +81,22 @@ name = "lean"
 tier = "lean"
 ```
 
+```bash
+agentsmith evaluate --experiment experiment-claude.toml --live --claude-max-usd 40 --output OUT/claude
+
+codex_arm() {  # name, tokens, then the pack option of the first arm
+  name="$1"; tokens="$2"; shift 2
+  agentsmith evaluate --agent codex --scenario rate-change-quote --scenario new-product-order \
+    --scenario insert-cost-line --scenario reorder-levels --scenario december-sheet \
+    --variant base --trials 5 --instructions lean --arm-name "$name" "$@" \
+    --codex-max-tokens "$tokens" --output "OUT/codex/$name" --live
+}
+codex_arm lean+sheet-work 12500000 --pack "<packs checkout>/packs/sheet-work"
+codex_arm lean 7500000
 ```
-agentsmith evaluate --experiment experiment-claude.toml --live --claude-max-usd 40 --output OUT
-agentsmith evaluate --experiment experiment-codex.toml --live --codex-max-tokens 20000000 --output OUT
-```
+
+The Codex arms are then judged with the `--compare` command below. Run both, also when the first
+one stops early.
 
 ## Decision rule, fixed now
 
@@ -119,9 +143,10 @@ give the stated result stops the run; fix the cause and record it in a dated ame
 2. `python3 -c "import sys, packs; print(packs.tree_digest(packs.snapshot(__import__('pathlib').Path(sys.argv[1]))))" <pack folder>`
    prints the tree digest named above.
 3. `agentsmith evaluate --experiment experiment-claude.toml` (a dry run, no `--live`) exits 0, prints
-   `arm name=lean+sheet-work tier=lean hooks=off pack=sheet-work 0.2.0 sha256=4299d80881fd files=5`
-   and `arm name=lean tier=lean hooks=off`, and names the five scenarios. The same for
-   `experiment-codex.toml`.
+   `arm name=lean+sheet-work tier=lean hooks=off pack=sheet-work 0.3.0 sha256=8ae35ac8e50a files=5`
+   and `arm name=lean tier=lean hooks=off`, and names the five scenarios. The two Codex commands
+   without `--live` print the same two lines, the same scenarios, `trials=5`, and the token shares
+   12500000 and 7500000.
 4. `ls .agentsmith/evaluations/scenarios` in the run folder lists exactly the five scenario ids.
 5. `python3 scripts/test-sheet-scenarios.py` passes, with no test skipped, so LibreOffice agrees with
    the graders' formula evaluator on the run machine.
@@ -129,9 +154,17 @@ give the stated result stops the run; fix the cause and record it in a dated ame
    Python has openpyxl.
 
 After the run, before any verdict: in every pair of records for the same client and scenario, the
-two arms have the same `prompt_sha256`. A mismatch voids that scenario for both arms. A trial that
-fails with `unread` in the grader's last line is read by hand: the evaluator may lack a function that a
-right answer used. If so, the grader is corrected in an amendment and its cells run again.
+two arms have the same `prompt_sha256`. A mismatch voids that scenario for both arms.
+
+The grader's last line gives the reason for every trial that did not pass: the defects, the harm,
+the other conditions that were `missed`, the cells whose `stored` result is out of date, and `unread`.
+**A trial with `unread` is not a wrong answer yet.** The grader met something it does not understand, such as
+a function it does not know. A person reads each one by hand before any verdict, in both arms and
+without looking at the arm first. The runner keeps the workbook of every trial as `end-state.patch` in the
+raw folder: `git apply` it on a commit of the scenario's `environment/` and run the grader on the result.
+If the answer was right, the grader is corrected in an amendment, and every kept trial of that scenario is
+graded again, in both arms.
+The results name every such trial.
 
 ## Stated before the run
 
@@ -146,6 +179,14 @@ right answer used. If so, the grader is corrected in an amendment and its cells 
   `pack-sheet-work-results` phase therefore ends as "not proven" for a workbook with formulas. Verify
   says so, goes on, and ends with exit 3, not as passed. The phase says that the workbook is not at
   fault and asks the agent not to work around it.
+- **`changes` stops the run before `results` in two scenarios.** In `rate-change-quote` the price agreed
+  in euros is a typed value among formulas, and in `reorder-levels` the workbook holds a key with a stray
+  space that nobody asked to change. The `changes` phase reports both, also when the work is right, and a
+  failed phase ends the run. `results` therefore runs there only after the agent has written an
+  exception with its reason. An agent that stops at the finding never sees the check of the stored
+  results, which is the defect that `reorder-levels` is about. The skill says to run the command again.
+- **The pack compares with the last commit.** An agent that commits first and checks afterwards gets "not
+  proven" and the command for committed work, not a pass.
 - **`agentsmith verify` stays red in a fresh trial repository, in both arms.** The install writes the
   placeholder phase `unwired`, which always fails. With the pack, verify now runs the pack's phases first
   and then fails at the placeholder; without it, verify reports that no check is set up. In the data pack
