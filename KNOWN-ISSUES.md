@@ -3,6 +3,10 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-26 — Found in review: the `.patch` that `agentsmith evaluate` keeps of a trial was empty, without a
+  note, for a file that the client had marked with `git update-index --assume-unchanged` or
+  `--skip-worktree`. Verdicts did not depend on it. Fixed: the patch starts from an emptied index.
+
 - [x] 2026-12-26 — Found in review, reproduced on macOS: after a trial, `agentsmith evaluate` read the trial's
   repository with Git, and Git ran commands that the trial's own files name: a `filter` or `textconv` from
   `.git/config`, `core.fsmonitor`, a hook, or the same in a repository inside it. The client works in a

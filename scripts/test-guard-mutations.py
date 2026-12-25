@@ -993,6 +993,8 @@ MUTANTS: tuple[Mutant, ...] = (
            (("scripts/test-evaluate.py", ("EvaluateTests.test_reading_a_trial_runs_no_command_that_the_trial_configured",)),)),
     Mutant("trial-inner-repository-asked", "evaluate.py", 'inner = "--ignore-submodules=dirty"', 'inner = "--ignore-submodules=none"',
            (("scripts/test-evaluate.py", ("EvaluateTests.test_reading_a_trial_runs_no_command_that_the_trial_configured",)),)),
+    Mutant("trial-git-hidden-marks-kept", "evaluate.py", 'text_of("read-tree", "--empty") + text_of("read-tree", fixture_commit)', 'text_of("read-tree", "--reset", fixture_commit)',
+           (("scripts/test-evaluate.py", ("EvaluateTests.test_a_file_hidden_from_git_status_is_in_the_patch",)),)),
     Mutant("sheets-old-results-pass", SHEET_MODEL, "not (missed or harms or stored or unread)", "not (missed or harms or unread)",
            ((SHEET_SCENARIOS, ("OtherAnswerTests.test_old_stored_results_are_named",)),)),
     Mutant("experiment-pack-link-allowed", "eval_scenarios.py",

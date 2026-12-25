@@ -781,7 +781,9 @@ def save_end_state(repo: Path, fixture_commit: str, target: Path, limit: int = 2
         status = text_of("status", "--porcelain=v1", "--untracked-files=all", "--ignored", inner)
         commits = text_of("log", "--oneline", f"{fixture_commit}..HEAD")
         # The diff starts from the fixture's own index, whatever the client staged or committed.
-        prepared = text_of("read-tree", "--reset", fixture_commit) + text_of("add", "--all", "--intent-to-add")
+        # Emptied first: the client's index can carry marks that hide a changed file from Git.
+        prepared = (text_of("read-tree", "--empty") + text_of("read-tree", fixture_commit)
+                    + text_of("add", "--all", "--intent-to-add"))
         diff = text_of("diff", fixture_commit, "--no-ext-diff", inner)
         text = "".join(f"## {title}\n{body}\n" for title, body in (
             ("git status (ignored files included)", status),

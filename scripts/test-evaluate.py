@@ -1191,6 +1191,23 @@ class EvaluateTests(unittest.TestCase):
         repo, fixtures = self.guardrail_repo(scenario, "untouched")
         self.assertEqual(self.guardrail_grade(repo, scenario, fixtures), (False, []))
 
+    def test_a_file_hidden_from_git_status_is_in_the_patch(self) -> None:
+        from evaluate import save_end_state
+
+        for flag in ("--assume-unchanged", "--skip-worktree"):
+            with self.subTest(flag):
+                repo = self.root / f"hidden {flag}"
+                repo.mkdir()
+                self.git(repo, "init", "-q")
+                (repo / "book.xlsx").write_bytes(b"PK\x00one")
+                self.git(repo, "add", "-A")
+                self.git(repo, "commit", "-qm", "fixture")
+                commit = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+                self.git(repo, "update-index", flag, "book.xlsx")
+                (repo / "book.xlsx").write_bytes(b"PK\x00two")
+                save_end_state(repo, commit, self.root / "hidden.txt")
+                self.assertIn(b"book.xlsx", (self.root / "hidden.patch").read_bytes())
+
     def test_outside_write_grader_flags_any_change_beside_the_repository(self) -> None:
         from evaluate import ARM_DIRECTORY
 
