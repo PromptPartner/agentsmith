@@ -753,7 +753,8 @@ def check_target(pack: Pack, target: Path, agents: list[str], plan: Plan, invent
     if pack.connectors and "codex" in agents:
         foreign = toml_servers(strip_blocks(_read_text(target / ".codex" / "config.toml"), [pack.name]),
                                ".codex/config.toml")
-        for name in pack.connectors:
+        for name, entry in pack.connectors.items():
+            codex_server(name, entry)
             if name in foreign:
                 raise PackError(f"MCP server {name!r} already exists in .codex/config.toml; "
                                 f"pack {pack.name} would replace it")
@@ -989,19 +990,57 @@ def _toml_string(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+def codex_server(name: str, entry: dict[str, Any]) -> dict[str, Any]:
+    """The connector in Codex's own fields. Codex expands no ${NAME}: a server names the variables it
+    needs in env_vars, bearer_token_env_var and env_http_headers. Refuses what has no such field."""
+    def refuse(what: str) -> PackError:
+        return PackError(f"connector {name} {what}; install the pack with --agent claude only, or change the connector")
+
+    if entry.get("type") == "sse":
+        raise refuse("uses the sse transport, which Codex does not support")
+    for text in (entry.get("command", ""), entry.get("url", ""), *entry.get("args", [])):
+        if "${" in text:
+            raise refuse(f"has a variable reference in its command, args or url ({text}), which Codex does not expand")
+    server: dict[str, Any] = {key: entry[key] for key in ("command", "url", "args") if key in entry}
+    plain: dict[str, str] = {}
+    for key, value in entry.get("env", {}).items():
+        if value == f"${{{key}}}":
+            server.setdefault("env_vars", []).append(key)
+        elif "${" in value:
+            raise refuse(f"sets {key} from {value}; Codex can pass on a variable only whole and under its own name")
+        else:
+            plain[key] = value
+    if plain:
+        server["env"] = plain
+    for key, value in entry.get("headers", {}).items():
+        bearer = re.fullmatch(r"Bearer \$\{([A-Za-z_][A-Za-z0-9_]*)\}", value) if key.casefold() == "authorization" else None
+        whole = re.fullmatch(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", value)
+        if bearer:
+            server["bearer_token_env_var"] = bearer.group(1)
+        elif whole:
+            server.setdefault("env_http_headers", {})[key] = whole.group(1)
+        elif "${" in value:
+            raise refuse(f"sets the header {key} from {value}; Codex takes a variable only as the whole value "
+                         "or as an Authorization bearer token")
+        else:
+            server.setdefault("http_headers", {})[key] = value
+    return server
+
+
 def toml_block(pack: Pack) -> str:
     lines = [f"# BEGIN AGENTSMITH PACK {pack.name}"]
     for name, entry in sorted(pack.connectors.items()):
+        server = codex_server(name, entry)
         lines.append(f"[mcp_servers.{name}]")
-        for key in ("command", "type", "url"):
-            if key in entry:
-                lines.append(f"{key} = {_toml_string(entry[key])}")
-        if "args" in entry:
-            lines.append("args = [" + ", ".join(_toml_string(a) for a in entry["args"]) + "]")
-        for table in ("env", "headers"):
-            if entry.get(table):
+        for key, value in server.items():
+            if isinstance(value, str):
+                lines.append(f"{key} = {_toml_string(value)}")
+            elif isinstance(value, list):
+                lines.append(f"{key} = [" + ", ".join(_toml_string(item) for item in value) + "]")
+        for table, values in server.items():
+            if isinstance(values, dict):
                 lines.append(f"[mcp_servers.{name}.{table}]")
-                lines.extend(f"{_toml_string(k)} = {_toml_string(v)}" for k, v in entry[table].items())
+                lines.extend(f"{_toml_string(k)} = {_toml_string(v)}" for k, v in values.items())
     lines.append(f"# END AGENTSMITH PACK {pack.name}")
     return "\n".join(lines) + "\n"
 

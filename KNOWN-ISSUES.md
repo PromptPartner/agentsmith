@@ -3,6 +3,16 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-25 — Found while building the plugin export, by starting a test MCP server with Codex
+  0.180.0: `install --pack` wrote a connector's `env = { LEDGER_TOKEN = "${LEDGER_TOKEN}" }` into
+  `.codex/config.toml` as it stood. Codex expands no `${NAME}`, so the server got that text as its
+  token. The same block used `headers` and `type`, which Codex does not have, so a remote
+  connector lost its headers. Fixed: references go into `env_vars`, `bearer_token_env_var` and
+  `env_http_headers`, and plain headers into `http_headers`. A pack that Codex cannot take
+  correctly (a renamed or partial reference, one in the command, arguments or address, or the sse
+  transport) is refused when Codex is selected (`scripts/test-packs.py`). Packs were not yet in a
+  release.
+
 - [x] 2026-12-25 — The Windows compatibility job in CI was cancelled at its 45-minute cap in PR #123,
   with no test failing: the job took 33-43 minutes on earlier runs, and this runner was slower.
   Fixed: its four longest suites (updater, evaluation, evaluation scenarios, factory) run in a
