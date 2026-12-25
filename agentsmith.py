@@ -36,7 +36,7 @@ import urllib.error
 import urllib.request
 
 
-VERSION = "0.9.0"
+VERSION = "0.9.1"
 OFFICIAL_REMOTE = "https://github.com/PromptPartner/agentsmith.git"
 ROOT = Path(__file__).resolve().parent
 # core/, profiles/ and skills/ sit at the top of a checkout or a standalone build. A project's runtime

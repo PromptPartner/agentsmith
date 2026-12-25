@@ -16,7 +16,8 @@ been authorized, so the entries are kept here.
   also after a `cd` in the same command. `cd .claude && echo x > settings.json`, `D=.claude; echo x >
   $D/settings.json` and `cd ~/.ssh && cat config` were allowed, so a session could rewrite its own hook
   configuration or guard policy, or read a key folder. Affected: every client in v0.8.0 and v0.9.0,
-  the two releases with the guard. Fixed: guard-integrity and secret-exposure follow `cd`, `pushd`, `popd`, `( )`
+  the two releases with the guard. `update` keeps the old guard; run `install --with-guard` again to
+  get the fixed one. Fixed: guard-integrity and secret-exposure follow `cd`, `pushd`, `popd`, `( )`
   and the variables the text sets. After a `cd` to a folder the text does not name (`cd "$DIR"`), only
   names that belong to the guard are denied, so `cd "$DIR" && echo x > settings.json` is still allowed.
   Over 400 everyday commands that v0.9.0 allows are kept as a test and stay allowed
