@@ -3,6 +3,14 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-25 — Found in review: two forms of a write to a protected file that the guard allows, and one
+  harmless form it blocks. (1) On Windows, a Git Bash drive path to a file that is protected only by its
+  full path, such as `rm /d/cx/hooks.json` when `CODEX_HOME` is `D:\cx`; `rm D:/cx/hooks.json` is blocked.
+  Files in `.claude`, `.codex` and `.agentsmith` are not affected. (2) `cd .claude && copy C:\x\settings.json .`
+  is allowed, but the same command with `cp` is blocked. (3) `copy` with a protected file as its source, such
+  as a backup of `settings.json`, is blocked although it changes nothing there. v0.9.0 does the same in all
+  three. Fix direction: read `/d/...` as `D:/...` on Windows, and give `copy` the rules of `cp`.
+
 - [ ] 2026-12-25 — Found when CI was started by hand for a release branch: the `native work-graph lifecycle`
   jobs fail on all three systems. They run only on `workflow_dispatch` and last ran in September 2026. The
   recorder refuses a phase with skipped tests, and the suite now skips tests on every system. On Windows
