@@ -224,6 +224,8 @@ Know these limits before you rely on it:
   know as a writer (`curl -o`, `tar -x`, `sponge`, `prettier --write`).
 - These forms still pass:
   - PowerShell and cmd variables: `$d='.claude'; Remove-Item $d\settings.json`, `%D%\settings.json`;
+  - a `cd` before `&` in cmd, where `&` runs the commands in order: `cd .claude & del settings.json`. The
+    guard reads `&` as a POSIX shell does, where such a `cd` has no effect on the next command;
   - brace lists: `rm .claude/settings.{json,local.json}`;
   - a wildcard in the folder of a `cd`: `cd .cla* && rm settings.json`;
   - `find .` without a name after a `cd`: `cd .claude && find . -delete`;
@@ -235,9 +237,9 @@ Know these limits before you rely on it:
   `for i in 1; do cd .claude; done & rm settings.json` is blocked although the `cd` has no effect there.
 - Paths are followed only in a command of at most 100,000 characters, and only for a fixed number of
   steps. Past either limit the guard reads each path as written, from the folder the call starts in.
-  Reading the command itself has no limit, so a very long one can delay the call. On a laptop, each text
-  we measured took under 1 second for 100,000 characters and up to 34 seconds for 1,000,000, which is
-  more than the hook's timeout of 30 seconds.
+  Reading the command itself has no limit, so a very long one can delay the call. On a laptop, most texts
+  of 100,000 characters took under 1 second and the slowest about 4. Texts of 1,000,000 characters took up
+  to 34 seconds, which is more than the hook's timeout of 30 seconds.
 - Claude Code needs version 2.1.295 or newer for `onFailure`. With an older version, a guard that
   cannot start lets the call through. `agentsmith doctor` warns (`guard-client-too-old`).
 - Codex reads a project's `.codex/hooks.json` only in a project you trust, and runs a hook only
