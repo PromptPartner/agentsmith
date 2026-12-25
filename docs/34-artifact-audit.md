@@ -48,9 +48,10 @@ A gating finding fails the audit.
 | `special-file` | A named pipe, socket or device file. It is never opened. |
 | `path-escape` | A plugin component path that is absolute, uses `..`, or does not start with `./`. |
 | `secret` | Secret-shaped text, found with the same patterns as `agentsmith secret-scan`. The value is never printed. |
+| `env-file` | An environment file, recognized by its name in any folder and any letter case: `.env`, `.env.*`, `.env-*`, `.env_*`, `.env~`, `.envrc` and `.envrc.*`, `*.env`, also with an ending such as `.local` or `.bak`, and every file in a folder named `.env`. Sample names are allowed: `example.env`, `sample.env`, `template.env`, and a `.env` name that ends in `example`, `sample`, `template` or `dist`, such as `.env.example`, `.env-example` or `.env.production.example`, but not inside a `.env` folder. The check goes by name only: sample files are not checked for plain passwords, and other settings files such as `.flaskenv` or `.dev.vars` are not covered. The content is never printed. |
 | `download-execute` | A command that downloads code and runs it in one step, such as `curl ... \| bash` or `iex (iwr ...)`, in a script, a shell code block, prose, a hook or an MCP launcher. |
 | `package-unpinned` | `npx` or `uvx` without an exact version, in a script, a shell code block, a hook or an MCP launcher. |
-| `mcp-credential` | A literal credential in an MCP server's `env`, `args`, `headers` or URL. `${NAME}` references are fine. |
+| `mcp-credential` | A literal credential in an MCP server's `env`, `args`, `headers` or URL, also beside a reference (`abc${NAME}`), in a `Name: value` header argument and in a `NAME=value` argument. Write a reference as `${NAME}`: Claude Code passes a plain `$NAME` on as text, and a pack install converts only `${NAME}` for Codex, so `$NAME` is refused here. A whole reference is fine, in a header also after one short scheme word, and `private-key` and `credentials` options may name a file below one (`${HOME}/.ssh/id`). A secret in a URL path or behind an unknown option is not recognized. |
 | `mcp-config` | An MCP configuration that cannot be parsed, has duplicate keys or a wrong shape, or breaks the Agent Plugins `mcp.json` schema. |
 | `plugin-manifest` | A plugin manifest that cannot be parsed, has no valid name, uses a reserved name, or points at a component that does not exist. |
 | `pack-manifest` | `agentsmith-pack.toml` cannot be parsed or its `schema_version` is not `0`. |
@@ -120,6 +121,20 @@ The install also refuses, before any write:
 - a line break or control character in a verify command, connector value, description or
   license, because those values end up in line-based files.
 
+**Secrets in connectors.** A pack names the variable and never holds the value. Claude Code expands
+`${NAME}` itself. Codex does not, so for Codex the install writes the reference in Codex's own
+fields:
+
+| In the pack | In `.codex/config.toml` |
+|---|---|
+| `env = { LEDGER_ID = "${LEDGER_ID}" }` | `env_vars = ["LEDGER_ID"]` |
+| `headers = { Authorization = "Bearer ${LEDGER_LOGIN}" }` | `bearer_token_env_var`, with the variable's name |
+| `headers = { X-Team = "${TEAM_ID}" }` | `env_http_headers`, with the variable's name |
+
+When Codex is selected, the install refuses a connector Codex cannot use correctly: a variable passed
+on under another name, a reference that is only part of a value or has a default, a reference in the
+command, arguments or address, and the `sse` transport. Install such a pack with `--agent claude`.
+
 Install and `--dry-run` print each connector's name and the command it runs, so you can see
 what a pack starts. If a step fails after the first write, the install puts every file it
 touched back the way it was and stops.
@@ -151,6 +166,8 @@ stops before any file changes.
 digest. While that file exists, an install refuses a listed pack whose files differ from it.
 `pack lock --check` exits 1 on a difference and writes nothing. Packs are project-scoped for
 now; `--global --pack` is refused.
+
+[`agentsmith export plugin`](36-plugin-export.md) writes a pack as an Agent Plugins folder.
 
 ## The report
 

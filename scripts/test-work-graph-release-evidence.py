@@ -9,6 +9,7 @@ import importlib.util
 import json
 import re
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -195,7 +196,7 @@ class WorkGraphReleaseEvidenceTests(unittest.TestCase):
         self.assertIn("name: Work-graph local lifecycle on native Windows", windows)
         self.assertIn("GraphDispatchTests.test_parallel_roots_and_dependent_checkpoint", windows)
         aggregate = jobs["fvl08-release-evidence"]
-        self.assertIn("needs: [compatibility, posix-guardrails, windows-work-graph]", aggregate)
+        self.assertIn("needs: [compatibility, posix-guardrails, windows-work-graph, windows-long-suites]", aggregate)
         self.assertIn("if: ${{ !cancelled() }}", aggregate)
         self.assertIn("needs.windows-work-graph.result != 'success'", aggregate)
         # A step that can hang fails fast with its own name instead of eating the job's cap.
@@ -205,6 +206,32 @@ class WorkGraphReleaseEvidenceTests(unittest.TestCase):
             with self.subTest(step=step):
                 block = workflow.split(f"- name: {step}\n", 1)[1].split("\n      - ", 1)[0]
                 self.assertRegex(block, r"timeout-minutes: \d+")
+
+    def test_the_report_environment_leaves_a_stack_trace_when_python_crashes(self) -> None:
+        code = "import faulthandler; print(faulthandler.is_enabled())"
+        environment = runpy.run_path(str(ROOT / "scripts/work-graph-release-evidence.py"))["environment"]()
+        result = subprocess.run([sys.executable, "-c", code], env=environment, text=True,
+                                capture_output=True, check=True, timeout=60)
+        self.assertEqual(result.stdout.strip(), "True")
+
+    def test_long_windows_suites_run_beside_the_compatibility_job(self) -> None:
+        # In December 2026 the Windows compatibility job took 33-43 minutes against a 45-minute cap, and
+        # a slow runner was cancelled at the cap in PR #123. Its longest suites run in their own job.
+        workflow = (ROOT / ".github/workflows/verify.yml").read_text(encoding="utf-8")
+        body = "\n" + workflow.split("\njobs:\n", 1)[1]
+        jobs = {chunk.split(":", 1)[0]: chunk for chunk in re.split(r"\n  (?=[a-z0-9-]+:\n)", body)[1:]}
+        self.assertIn("windows-long-suites", jobs)
+        compatibility, long_suites = jobs["compatibility"], jobs["windows-long-suites"]
+        self.assertIn("runs-on: windows-latest", long_suites)
+        # A suite that compatibility skips on Windows must run in the other job, or no job runs it.
+        skipped = {re.search(r"run: (.+)", step)[1] for step in compatibility.split("\n      - ")[1:]
+                   if "if: runner.os != 'Windows'" in step}
+        moved = set(re.findall(r"run: (python scripts/.+)", long_suites))
+        self.assertEqual(skipped, moved)
+        self.assertEqual(moved, {f"python scripts/test-{name}.py" for name in
+                                 ("update", "evaluate", "eval-scenarios", "factory")})
+        aggregate = jobs["fvl08-release-evidence"]
+        self.assertIn("needs.windows-long-suites.result != 'success'", aggregate)
 
     def test_macos_compatibility_keeps_a_margin_under_its_cap(self) -> None:
         # In December 2026 the macOS compatibility job took 15-19 minutes against a 20-minute cap,

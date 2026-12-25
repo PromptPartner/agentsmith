@@ -33,7 +33,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Python core compiles
-        run: python -m py_compile agentsmith.py project_memory.py config_audit.py ci_watch.py factory.py risk_map.py lenses.py inbox.py work_graph.py scripts/_fixture_git.py scripts/test-fixture-git-env.py native_launcher.py windows_verifier_sandbox.py evaluate.py config/statusline.py scripts/autonomous-run.py scripts/test-windows-verifier-sandbox.py scripts/first-loop-release-evidence.py scripts/work-graph-release-evidence.py scripts/generate-first-loop-proof.py scripts/test-agent-conformance.py scripts/test-guided-install.py scripts/test-autonomous-state.py scripts/test-autonomous-graph-base.py scripts/test-work-graph-contracts.py scripts/test-work-graph-status.py scripts/test-work-graph-dispatch.py scripts/test-work-graph-cli-surface.py scripts/test-work-graph-release-evidence.py scripts/test-doctor.py scripts/test-scaffolds.py scripts/test-evaluate.py scripts/test-first-verified-loop-contracts.py scripts/test-secret-scan.py scripts/test-statusline.py scripts/test-tracker-consent.py scripts/test-update.py scripts/test-installer-safety.py scripts/test-rule-tiers.py scripts/test-verify-receipts.py scripts/test-ci-watch.py scripts/test-deliver.py scripts/test-replay-evidence.py scripts/test-run-shape.py scripts/test-factory.py scripts/test-hidden-and-rework.py scripts/test-risk-map.py scripts/test-lenses.py scripts/test-inbox.py compatibility/test_registry.py guard_core.py guard.py scripts/test-guard.py guard_install.py scripts/test-guard-install.py artifact_audit.py scripts/test-artifact-audit.py office_checks.py scripts/test-office-checks.py eval_stats.py scripts/test-eval-stats.py eval_scenarios.py scripts/test-eval-scenarios.py checks.py scripts/test-checks.py scripts/test-subprocess-encoding.py eval_skills.py scripts/test-eval-skills.py packs.py scripts/test-packs.py scripts/test-data-scenarios.py scripts/_data_workbook.py assistant_targets.py scripts/test-assistants.py
+        run: python -m py_compile agentsmith.py project_memory.py config_audit.py ci_watch.py factory.py risk_map.py lenses.py inbox.py work_graph.py scripts/_fixture_git.py scripts/test-fixture-git-env.py native_launcher.py windows_verifier_sandbox.py evaluate.py config/statusline.py scripts/autonomous-run.py scripts/test-windows-verifier-sandbox.py scripts/first-loop-release-evidence.py scripts/work-graph-release-evidence.py scripts/generate-first-loop-proof.py scripts/test-agent-conformance.py scripts/test-guided-install.py scripts/test-autonomous-state.py scripts/test-autonomous-graph-base.py scripts/test-work-graph-contracts.py scripts/test-work-graph-status.py scripts/test-work-graph-dispatch.py scripts/test-work-graph-cli-surface.py scripts/test-work-graph-release-evidence.py scripts/test-doctor.py scripts/test-scaffolds.py scripts/test-evaluate.py scripts/test-first-verified-loop-contracts.py scripts/test-secret-scan.py scripts/test-statusline.py scripts/test-tracker-consent.py scripts/test-update.py scripts/test-installer-safety.py scripts/test-rule-tiers.py scripts/test-verify-receipts.py scripts/test-ci-watch.py scripts/test-deliver.py scripts/test-replay-evidence.py scripts/test-run-shape.py scripts/test-factory.py scripts/test-hidden-and-rework.py scripts/test-risk-map.py scripts/test-lenses.py scripts/test-inbox.py compatibility/test_registry.py guard_core.py guard.py scripts/test-guard.py guard_install.py scripts/test-guard-install.py artifact_audit.py scripts/test-artifact-audit.py office_checks.py scripts/test-office-checks.py eval_stats.py scripts/test-eval-stats.py eval_scenarios.py scripts/test-eval-scenarios.py checks.py scripts/test-checks.py scripts/test-subprocess-encoding.py eval_skills.py scripts/test-eval-skills.py packs.py scripts/test-packs.py scripts/test-data-scenarios.py scripts/_data_workbook.py plugin_export.py scripts/test-plugin-export.py assistant_targets.py scripts/test-assistants.py
       - name: Registry schema and contract
         run: python compatibility/test_registry.py
       - name: Strict cross-platform conformance
@@ -86,12 +86,15 @@ jobs:
       - name: CI watch end states from recorded gh output
         run: python scripts/test-ci-watch.py
       - name: Factory readiness and numbers from fixtures
+        if: runner.os != 'Windows'  # there it runs in windows-long-suites
         run: python scripts/test-factory.py
       - name: Evaluation statistics and gate
         run: python scripts/test-eval-stats.py
       - name: Evaluation scenario folders, oracles and import
+        if: runner.os != 'Windows'  # there it runs in windows-long-suites
         run: python scripts/test-eval-scenarios.py
       - name: Stable release updater
+        if: runner.os != 'Windows'  # there it runs in windows-long-suites
         timeout-minutes: 12
         run: python scripts/test-update.py
       - name: Installer ownership and containment
@@ -121,6 +124,7 @@ jobs:
       - name: Cross-platform feedback and handoff scaffolds
         run: python scripts/test-scaffolds.py
       - name: Cross-platform evaluation fixtures
+        if: runner.os != 'Windows'  # there it runs in windows-long-suites
         run: python scripts/test-evaluate.py
       - name: Cross-platform statusline fixtures
         run: python scripts/test-statusline.py
@@ -156,6 +160,8 @@ jobs:
         run: python scripts/test-packs.py
       - name: Evaluation skill arm folders, hash and install
         run: python scripts/test-eval-skills.py
+      - name: Plugin export layout, refusals and what is not carried
+        run: python scripts/test-plugin-export.py
       - name: OpenClaw and Hermes install, doctor, uninstall and guard plugins
         run: python scripts/test-assistants.py
 
@@ -180,20 +186,41 @@ jobs:
         timeout-minutes: 25
         run: python scripts/test-work-graph-dispatch.py
 
+  # In December 2026 the Windows compatibility job took 33-43 minutes and one slow runner hit the
+  # 45-minute cap. Its longest suites run here in parallel, unchanged; Linux and macOS keep them above.
+  windows-long-suites:
+    name: long suites (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Factory readiness and numbers from fixtures
+        run: python scripts/test-factory.py
+      - name: Evaluation scenario folders, oracles and import
+        run: python scripts/test-eval-scenarios.py
+      - name: Stable release updater
+        timeout-minutes: 12
+        run: python scripts/test-update.py
+      - name: Cross-platform evaluation fixtures
+        run: python scripts/test-evaluate.py
+
   fvl08-release-evidence:
     name: aggregate native First Verified Loop evidence
-    needs: [compatibility, posix-guardrails, windows-work-graph]
-    # This job is a required check; the Windows work-graph job is not. Running it whenever the run was
-    # not cancelled, and failing on any unsuccessful need, keeps that job gating the merge: a job skipped
+    needs: [compatibility, posix-guardrails, windows-work-graph, windows-long-suites]
+    # This job is a required check; the two extra Windows jobs are not. Running it whenever the run was
+    # not cancelled, and failing on any unsuccessful need, keeps those jobs gating the merge: a job skipped
     # because a need failed would count as passing.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every gating job succeeded
-        if: needs.compatibility.result != 'success' || needs.posix-guardrails.result != 'success' || needs.windows-work-graph.result != 'success'
+        if: needs.compatibility.result != 'success' || needs.posix-guardrails.result != 'success' || needs.windows-work-graph.result != 'success' || needs.windows-long-suites.result != 'success'
         run: |
-          echo "compatibility=${{ needs.compatibility.result }} posix-guardrails=${{ needs.posix-guardrails.result }} windows-work-graph=${{ needs.windows-work-graph.result }}"
+          echo "compatibility=${{ needs.compatibility.result }} posix-guardrails=${{ needs.posix-guardrails.result }} windows-work-graph=${{ needs.windows-work-graph.result }} windows-long-suites=${{ needs.windows-long-suites.result }}"
           exit 1
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6

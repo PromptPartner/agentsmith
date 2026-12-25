@@ -39,13 +39,15 @@ Product templates, demos, and the [spec format](specs/README.md) remain public. 
 
 - [Local project memory](project-memory.md) — manual recall and optional startup references.
 
-- [Data checks](35-data-checks.md) — experimental: row counts, sums, control totals, keys, schema and one traced record as verify phases.
+- [Data checks](35-data-checks.md) — experimental: row counts, sums, control totals, keys, schema and one traced record as verify phases, and checks for finished workbooks, documents and presentations.
 
 - [Personal assistants](37-personal-assistants.md) — experimental: rules, skills, MCP servers and the guard for OpenClaw and Hermes.
 
 - [Configuration audit](27-config-audit.md) — selected local checks, completeness and explicit CI gates.
 
 - [Artifact audit](34-artifact-audit.md) — experimental: check a skill, plugin, MCP configuration or pack before you install it; install and lock packs.
+
+- [Plugin export](36-plugin-export.md) — experimental: write a pack as an Agent Plugins folder, and what such a plugin cannot carry.
 
 - [Risk map](29-risk-map.md) — the tier of a change from a committed path policy and a fixed floor (always human; dependency files at least C).
 

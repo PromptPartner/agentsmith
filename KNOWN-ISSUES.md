@@ -6,29 +6,163 @@ been authorized, so the entries are kept here.
 - [x] 2026-12-25 — Found in review: the guard missed a file header with spaces in front of it in a Codex
   patch. Codex trims the line before it reads it, so a patch with one harmless header and one indented
   `*** Update File: .codex/config.toml` changed a file the guard protects, or a file outside the project
-  (reproduced with the patch program of Codex 0.180.0). Affected: Codex in v0.8.0 and v0.9.0; the other
-  released clients send no patch text. Fixed: a header counts wherever it stands in a line that adds or
-  removes nothing, and a patch with an unknown `***` line is refused (`scripts/test-guard.py`, vector
+  (reproduced with the patch program of Codex 0.180.0). Affected: Codex in v0.8.0, v0.9.0 and
+  v0.9.1; the other released clients send no patch text. Fixed: a header counts wherever it stands in a
+  line that adds or removes nothing, and a patch with an unknown `***` line is refused (`scripts/test-guard.py`, vector
   `codex-patch-indented-header`).
 
-- [x] 2026-12-25 — Found in review: the guard read a relative path from the folder the call started in,
-  also after a `cd` in the same command. `cd .claude && echo x > settings.json`, `D=.claude; echo x >
-  $D/settings.json` and `cd ~/.ssh && cat config` were allowed, so a session could rewrite its own hook
-  configuration or guard policy, or read a key folder. Affected: every client in v0.8.0, the first
-  release with the guard. Fixed: guard-integrity and secret-exposure read a path from every folder the
-  command text enters, with the variables the text sets written out; after a `cd` to a folder the guard
-  cannot name, a path that ends like a protected file is denied (`scripts/test-guard.py`,
-  `MovedFolderTests`). The guard stays a filter for mistakes, not a sandbox: a path that only exists
-  when the command runs, such as `$(printf ...)`, is not seen.
+- [ ] 2026-12-25 — `test_parallel_roots_and_dependent_checkpoint` failed once on Windows in CI (PR #125,
+  run `51837058848`, job "work-graph lifecycle"). The graph controller process ended with exit code
+  3221225477 (0xC0000005, a Windows access violation) while the third child was at `checking`, after that
+  child's verifier had passed. No Python error was printed, so the cause is unknown. The commit changed
+  two documentation files only; the same job had passed on the commit before it. The line "Failed to
+  find real location of ... python.exe" also appears for the children that passed, so it does not
+  explain the crash by itself. The job turns on Python's crash trace, but this step's environment
+  dropped the setting. It now keeps it (`environment()` in `scripts/work-graph-release-evidence.py`), so
+  a second crash leaves a stack trace. Still open until the cause is known.
+
+- [ ] 2026-12-25 — Found while reading the Agent Plugins 1.1.0 specification: `agentsmith audit
+  plugin` knows only version 1.0.0, so it reports a valid 1.1.0 plugin as failing ("$schema must be
+  .../1.0.0/plugin.schema.json") and does not look at the `hooks.json` that 1.1.0 adds. Fix
+  direction: accept both versions, require `mcp.json` and `hooks.json` to name the version
+  `plugin.json` names, and check hook commands like the hooks of a Claude plugin.
+
+- [ ] 2026-12-25 — Found in review: two forms of a write to a protected file that the guard allows, and one
+  harmless form it blocks. (1) On Windows, a Git Bash drive path to a file that is protected only by its
+  full path, such as `rm /d/cx/hooks.json` when `CODEX_HOME` is `D:\cx`; `rm D:/cx/hooks.json` is blocked.
+  Files in `.claude`, `.codex` and `.agentsmith` are not affected. (2) `cd .claude && copy C:\x\settings.json .`
+  is allowed, but the same command with `cp` is blocked. (3) `copy` with a protected file as its source, such
+  as a backup of `settings.json`, is blocked although it changes nothing there. v0.9.0 does the same in all
+  three. Fix direction: read `/d/...` as `D:/...` on Windows, and give `copy` the rules of `cp`.
+
+- [ ] 2026-12-25 — Found when CI was started by hand for a release branch: the `native work-graph lifecycle`
+  jobs fail on all three systems. They run only on `workflow_dispatch` and last ran in September 2026. The
+  recorder refuses a phase with skipped tests, and the suite now skips tests on every system. On Windows
+  `test_verification_policy_and_baseline_tests_cannot_be_weakened` fails too, at the comparison of a file
+  hash. No pull request and no release depends on these jobs. Fix direction: let the recorder name the
+  skipped tests it accepts, and find out whether line endings change the hash on Windows.
 
 - [x] 2026-12-25 — Found in review: two ways an install damaged or lost the person's text in a rules file.
   (1) A backslash in the operator bio (`C:\Users\user`) stopped every later install or `profiles switch`
   with a Python error, or put a second copy of the block inside the first, because the new block was
-  used as a regular-expression replacement. Affected: v0.2.0 to v0.8.0. (2) `install --uninstall` on a
+  used as a regular-expression replacement. Affected: v0.2.0 to v0.9.0. (2) `install --uninstall` on a
   file whose end marker was gone cut the text at a wrong place and could write part of it twice.
-  Affected: v0.5.0 to v0.8.0; the backup next to the file holds the original. Fixed: the block is put
+  Affected: v0.5.0 to v0.9.0; the backup next to the file holds the original. Fixed: the block is put
   in as plain text, and an uninstall refuses a damaged block, names the file, and removes nothing
   (`scripts/test-first-verified-loop-contracts.py`).
+
+- [x] 2026-12-25 — Found in review: the guard read a relative path from the folder the call started in,
+  also after a `cd` in the same command. `cd .claude && echo x > settings.json`, `D=.claude; echo x >
+  $D/settings.json` and `cd ~/.ssh && cat config` were allowed, so a session could rewrite its own hook
+  configuration or guard policy, or read a key folder. Affected: every client in v0.8.0 and v0.9.0,
+  the two releases with the guard. `update` keeps the old guard; run `install --with-guard` again to
+  get the fixed one. Fixed: guard-integrity and secret-exposure follow `cd`, `pushd`, `popd`, `( )`
+  and the variables the text sets. After a `cd` to a folder the text does not name (`cd "$DIR"`), only
+  names that belong to the guard are denied, so `cd "$DIR" && echo x > settings.json` is still allowed.
+  Over 400 everyday commands that v0.9.0 allows are kept as a test and stay allowed
+  (`scripts/test-guard.py`, `tests/fixtures/guard/everyday.json`). The guard stays a filter for
+  mistakes, not a sandbox: a path that the text does not spell out (`ls | xargs rm`, an array, a script
+  argument), a writer the guard does not know (`curl -o`, `tar -x`), and `cd ~/.ssh && grep -r x .`
+  still pass. `hooks/README.md` lists more forms that pass.
+
+- [ ] 2026-12-25 — Found in review: the guard has no limit on the time it needs for one command. Some
+  texts of 1,000,000 characters take longer than the hook's timeout of 30 seconds, and Codex lets a
+  call through when its hook fails. Measured on a laptop: `sudo ` repeated, 0.7 s for 100,000
+  characters, 3.1 s for 300,000 and 34 s for 1,000,000; `xargs ` repeated, 0.5, 2.2 and 23 s; one path
+  of `a/` repeated, 0.3, 2.1 and 24 s. v0.9.0 needs the same time for the first two at 300,000. No
+  everyday command comes near this length. Not changed: a limit has to choose between blocking a long
+  command and letting it pass unread.
+
+- [x] 2026-12-25 — Found in review: the guard in v0.8.0 and v0.9.0 took a long time for commands with many
+  piped groups, or with one very long path. `(a)|` repeated took more than 45 s for 100,000 characters,
+  `{ a; } | b;` 9,000 times 4 s, and a path of `$A/` repeated 21 s for 300,000 characters. Each pipe went
+  over all earlier commands again, and each part of a path copied the rest of the path. Fixed: now 0.4,
+  0.8 and 1.7 s (`scripts/test-guard.py`, `FollowingCostTests`).
+
+- [x] 2026-12-25 — `check xlsx` in v0.8.0 could make LibreOffice contact a server named in a workbook. Fixed in
+  v0.9.0. Until you have v0.9.0, do not run `check xlsx` on files you do not trust. (In v0.8.0,
+  `agentsmith check --help` and the docs list the command.) Found in review and reproduced with a local listener, in two steps.
+  First, LibreOffice loads linked pictures when it opens a workbook, and the check did not look for them. Now a
+  workbook with any relationship out of the package is not recalculated, unless only hyperlinks use it.
+  Second, LibreOffice chose the file format itself, so a file that also reads as a web page or a Word
+  document could still contact a server, or make LibreOffice read a local file. Now LibreOffice must read the
+  copy as a workbook, and the check refuses a file that does not start as a ZIP archive or that names
+  its main part in an unclear way. LibreOffice also gets a proxy that does not exist, and on macOS
+  runs without network.
+
+- [x] 2026-12-25 — Found in review of the office checks. Fixed, each with a test that failed first:
+  `check xlsx` missed amounts stored as text when the total was filled across or down, and stopped reading
+  totals at 100,000 columns without saying so; it failed a correct workbook whose column heading is a
+  year stored as text; a secret that was cut in half when a message was shortened passed the redactor; small
+  crafted files kept the checks busy for up to a minute; and `check docx` and `check pptx` failed linked
+  pictures that also have a stored copy in the older VML form, and sentences such as "Click to add a
+  user to the group". A docx or pptx could also name a clean part under a made-up type, which was then checked
+  in place of the real document; such a package is now refused.
+
+- [x] 2026-12-25 — Found in review: `check docx` and `check pptx` skipped a header, footer, note, comment or
+  diagram part without a word when the file named it but did not hold it, when its name was written with
+  percent codes (`header%31.xml` for `header1.xml`), or when two entries shared one id. A `TODO` in such a part
+  passed. Fixed: the percent codes are read, a missing part makes the result incomplete, and an id used
+  twice is refused.
+
+- [ ] 2026-12-25 — Found in review: `check xlsx` fails a correct workbook when years stored as text are row labels
+  inside a totalled block, for example `SUM(A1:B3)` with `2024` and `2025` as text in column A. Only the first
+  filled cell of a range counts as a heading. `--allow text-number` accepts it, but then accepts real
+  amounts stored as text too. Fix direction: treat a column of years beside numbers as labels.
+
+- [ ] 2026-12-25 — Found in review: a crafted workbook with 1,000 ranges in one formula, filled over 25,000 rows,
+  kept `check xlsx` busy for 29 seconds and used 620 MB before it ended as incomplete. Fix direction: count the
+  ranges of the whole filled group against the limit before working them out.
+
+- [x] 2026-12-25 — Found while fixing the missing parts: `check xlsx` passed a workbook whose text cells point to a
+  shared strings part that is missing, damaged or too short, so an amount stored as text was not found. v0.8.0
+  and v0.9.0 have the same gap (confirmed on both with a missing part). Fixed: the result is incomplete, with the
+  first such cell reported as `part-not-read`.
+
+- [x] 2026-12-25 — Found in review: `check xlsx` read the first shared strings table it met, also one with a
+  made-up type, while LibreOffice shows the text of the real one. The checks trusted types in other places
+  too: a sheet with an unknown type, or with no part at all, was skipped without a word; a made-up part
+  could mark open comments in a docx as resolved; and a linked picture typed as a hyperlink passed. With a
+  table that is missing or too short, the index in a cell was also taken for its text and reported as an amount.
+  Fixed: only the standard types count, more than one such part is refused, every sheet is read, a linked
+  picture is reported whatever its type, and an index is never taken for text.
+
+- [ ] 2026-12-25 — Found by running `check xlsx` on real workbooks: LibreOffice counts `TRUE` as 1 in
+  `SUBTOTAL(109, Table[Column])` over a column of logical values, and Excel skips it, so a correct
+  workbook gets a `stale-value` finding. One of 98 real workbooks with formulas showed it.
+  `docs/35-data-checks.md` says to confirm such a finding in Excel; `--allow stale-value` accepts it.
+  Fix direction: find logical values inside a totalled range and report the difference as not verified.
+
+- [x] 2026-12-25 — Found by running `check xlsx` on real workbooks: three
+  differences between programs were reported as mistakes. LibreOffice returns some logical results as
+  1 and 0; a reference to an empty cell is stored as an empty text by Google Sheets and as 0 by
+  LibreOffice; and a newer function stored without its `_xlfn.` prefix cannot be computed by
+  LibreOffice, so every cell that read it failed. The check also passed a total that left out an
+  amount stored as text. Fixed: the first two compare as equal, the third makes the result
+  incomplete, and the text amount fails the check as `text-number`.
+
+- [x] 2026-12-25 — Found while building the plugin export, by starting a test MCP server with Codex
+  0.180.0: `install --pack` wrote a connector's `env = { LEDGER_TOKEN = "${LEDGER_TOKEN}" }` into
+  `.codex/config.toml` as it stood. Codex expands no `${NAME}`, so the server got that text as its
+  token. The same block used `headers` and `type`, which Codex does not have, so a remote
+  connector lost its headers. Fixed: references go into `env_vars`, `bearer_token_env_var` and
+  `env_http_headers`, and plain headers into `http_headers`. A pack that Codex cannot take
+  correctly (a renamed or partial reference, one in the command, arguments or address, or the sse
+  transport) is refused when Codex is selected (`scripts/test-packs.py`). Packs were not yet in a
+  release.
+
+- [x] 2026-12-25 — The Windows compatibility job in CI was cancelled at its 45-minute cap in PR #123,
+  with no test failing: the job took 33-43 minutes on earlier runs, and this runner was slower.
+  Fixed: its four longest suites (updater, evaluation, evaluation scenarios, factory) run in a
+  parallel job, `long suites (windows-latest)`. The required aggregate check fails when that job
+  fails, and a test compares the suites skipped in one job with the suites run in the other
+  (`scripts/test-work-graph-release-evidence.py`).
+
+- [x] 2026-12-25 — `test_fake_native_run_emits_passing_schema_v4_records_for_all_scenarios` timed out
+  on a slow Windows runner in PR #123: it runs 18 trials in one call with a 60-second limit. Each trial
+  installs AgentSmith, and an install now writes 90 runtime files instead of 36, because the copy
+  holds the bundled rules, profiles and skills. Fixed: this call may take 240 seconds
+  (`scripts/test-evaluate.py`).
 
 - [x] 2026-12-25 — Found in the real Hermes 1.1.1 run: Hermes replaces a whole `AGENTS.md` with a
   "blocked" note when an HTML comment in it holds the word "system", "secret", "hidden", "ignore" or
@@ -544,9 +678,8 @@ been authorized, so the entries are kept here.
   before the 180 s timeout, the test dumps its own stack to stderr. The graph process and every
   child controller write theirs to a file in the fixture folder, and the timeout failure message
   includes those files with the graph's partial stderr and the run timeline. The Windows
-  work-graph job also sets `PYTHONFAULTHANDLER=1` for crashes; the job's first step drops it, as
-  that step's report environment removes all `PYTHON*` variables, but the stall dumps do not
-  depend on it.
+  work-graph job also sets `PYTHONFAULTHANDLER=1` for crashes. Until 2026-12-25 the job's first step
+  dropped it; the stall dumps do not depend on it.
 - [x] 2026-11-25 — Found by demo lap 4's second rework: the checker's red-test rule could not be
   met for a name the spec adds. At the base, a test of the new `from_env` can only fail because the
   name is missing, which the checker rejected as an earlier gate, and a stub was ruled out too. The
@@ -735,6 +868,7 @@ been authorized, so the entries are kept here.
   2026-11-24: failed once more in a local full verify while a demo lap, a second gate and a Codex
   tester ran on the same Mac (integration head db9fcf8), then passed 3 of 3 runs alone. The margin
   still runs out under heavy local load; watch CI before treating it as fixed for good.
+  Seen once more on 2026-12-24 on a CI runner ("Git did not answer in time"); the rerun passed.
 - [ ] 2026-11-18 — Limit of the calibration staleness check (SF-09): a record goes stale when the
   configured model version differs from the calibrated one, but the version is read from the model
   name. A name with no version part, such as the alias `opus`, has an empty version, so when the

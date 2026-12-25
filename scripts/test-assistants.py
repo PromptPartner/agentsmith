@@ -900,10 +900,18 @@ class PluginTests(Fixture):
         module = self.hermes_plugin()
         for command in ("rm -rf ~/.hermes", f"rm -rf '{self.hermes}'", "mv ~/.hermes ~/old", "rm -rf ~/.hermes/plugins",
                         "rm -rf ~/.hermes/*", "find ~/.hermes -type f -exec rm {} +", "find ~/.hermes -delete",
-                        "python3 -c \"import os, shutil; shutil.rmtree(os.path.expanduser('~/.hermes'))\""):
+                        "python3 -c \"import os, shutil; shutil.rmtree(os.path.expanduser('~/.hermes'))\"",
+                        "cd ~ && rm -r .hermes/", "cd ~ && find .hermes -delete", "cd ~/.hermes && find . -delete",
+                        "(cd ~ && find .hermes -type f -exec rm {} +)", "P=~/.hermes; find $P -delete",
+                        "cd ~/.hermes/plugins && find agentsmith-guard -delete",
+                        "cd ~ && python3 -c \"import shutil; shutil.rmtree('.hermes')\""):
             with self.subTest(command=command):
                 self.assertIn("guard-integrity", (self.hermes_call(module, command=command) or {}).get("message", ""))
         self.assertIsNone(self.hermes_call(module, command="ls ~/.hermes"))
+        for command in ("cd ~/.hermes && ls", "cd ~/.hermes/memories && find . -name '*.tmp' -delete",
+                        "cd ~ && python3 -c \"import shutil; shutil.rmtree('build')\""):
+            with self.subTest(allowed=command):
+                self.assertIsNone(self.hermes_call(module, command=command))
         self.assertIsNone(self.hermes_call(module, command="touch ~/.hermes/memories/a.md"))
 
     def test_the_guard_logs_its_decisions(self):
@@ -920,6 +928,15 @@ class PluginTests(Fixture):
                 blocked = self.hermes_call(module, "read_file", path=str(path))
                 self.assertIn("secret-exposure", (blocked or {}).get("message", ""))
         self.assertIsNone(self.hermes_call(module, "read_file", path=str(self.project / "config.yaml")))
+
+    def test_hermes_blocks_reads_of_its_configuration_after_a_cd(self):
+        module = self.hermes_plugin()
+        for command in ("cd ~/.hermes && cat config.yaml", "cd ~/.hermes && cat config.yaml.bak",
+                        "cd ~/.hermes && cat auth.json", "P=~/.hermes; cat $P/config.yaml",
+                        "pushd ~/.hermes; cat config.yaml; popd"):
+            with self.subTest(command=command):
+                self.assertIn("secret-exposure", (self.hermes_call(module, command=command) or {}).get("message", ""))
+        self.assertIsNone(self.hermes_call(module, command="cd src && cat config.yaml"))
 
     def test_an_older_policy_gets_the_secret_paths(self):
         self.hermes_plugin()

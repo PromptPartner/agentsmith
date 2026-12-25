@@ -104,8 +104,26 @@ RECORD_KEYS = frozenset({"name", "version", "sha256", "copied", "skills", "conne
 PENDING_PROFILES: dict[str, str] = {}
 
 
+# Direction marks and overrides: they reorder what a terminal shows.
+BIDI = frozenset("\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+
+
+def shown(text: Any, *, keep: str = "") -> str:
+    """text with every character a terminal would act on or hide written as an escape."""
+    return "".join(character if character.isprintable() or character in keep
+                   else character.encode("unicode_escape").decode("ascii") for character in str(text))
+
+
+def key_names(keys: Iterable[str]) -> str:
+    return ", ".join(shown(key) for key in sorted(keys))
+
+
 class PackError(RuntimeError):
-    """The pack cannot be installed, removed or locked as asked; nothing further was written."""
+    """The pack cannot be installed, removed or locked as asked; nothing further was written. The message
+    is escaped here because it may quote the pack, whose text must not steer the reader's terminal."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(shown(message, keep="\n"))
 
 
 class Host(NamedTuple):
@@ -137,6 +155,7 @@ class Pack:
     verify: list[tuple[str, str]]  # (label, command)
     digest: str
     origin: str  # "path": copied from a folder; "name": the copy already in the project
+    license: str | None = None
 
     def skill_files(self, folder: str) -> dict[str, tuple[bytes, bool]]:
         prefix = folder + "/"
@@ -240,7 +259,7 @@ def _connector(name: str, value: Any) -> dict[str, Any]:
     keys = set(value)
     if "command" in keys:
         if keys - STDIO_KEYS:
-            raise PackError(f"connector {name} has unknown key(s): {', '.join(sorted(keys - STDIO_KEYS))}")
+            raise PackError(f"connector {name} has unknown key(s): {key_names(keys - STDIO_KEYS)}")
         if not isinstance(value["command"], str) or not value["command"].strip():
             raise PackError(f"connector {name} command must be text")
         if "args" in value and (not isinstance(value["args"], list) or not all(isinstance(a, str) for a in value["args"])):
@@ -248,7 +267,7 @@ def _connector(name: str, value: Any) -> dict[str, Any]:
         check_launch(name, value["command"], value.get("args", []))
     elif "url" in keys:
         if keys - REMOTE_KEYS:
-            raise PackError(f"connector {name} has unknown key(s): {', '.join(sorted(keys - REMOTE_KEYS))}")
+            raise PackError(f"connector {name} has unknown key(s): {key_names(keys - REMOTE_KEYS)}")
         if value.get("type", "http") not in {"http", "sse"} or not isinstance(value["url"], str):
             raise PackError(f"connector {name} needs a text url and type http or sse")
         if not value["url"].startswith("https://"):
@@ -269,9 +288,11 @@ def _connector(name: str, value: Any) -> dict[str, Any]:
 
 
 def one_line(text: str, what: str) -> str:
-    """text, if it holds no control character and nothing str.splitlines() would break a line at."""
-    if any(character in LINE_BREAKS or ord(character) < 32 or ord(character) == 127 for character in text):
-        raise PackError(f"{what} must be one line: it holds a line break or a control character")
+    """text, if it holds no control or direction character and nothing str.splitlines() would break a line at."""
+    if any(character in LINE_BREAKS or ord(character) < 32 or 127 <= ord(character) < 160 or character in BIDI
+           for character in text):
+        raise PackError(f"{what} must be one line: it holds a line break, a control character or a character that "
+                        "changes the text direction")
     return text
 
 
@@ -365,9 +386,11 @@ def parse_manifest(files: dict[str, tuple[bytes, bool]], *, reserved_skills: Ite
         manifest = tomllib.loads(files[MANIFEST][0].decode("utf-8"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         raise PackError(f"{MANIFEST} is not valid UTF-8 TOML: {exc}") from exc
+    except RecursionError as exc:
+        raise PackError(f"{MANIFEST} nests its values too deeply to read") from exc
     unknown = set(manifest) - TOP_KEYS
     if unknown:
-        raise PackError(f"{MANIFEST} has unknown key(s): {', '.join(sorted(unknown))} (schema 0)")
+        raise PackError(f"{MANIFEST} has unknown key(s): {key_names(unknown)} (schema 0)")
     if type(manifest.get("schema_version")) is not int or manifest["schema_version"] != SCHEMA_VERSION:
         raise PackError(f"{MANIFEST} schema_version must be the integer {SCHEMA_VERSION}")
     meta = manifest.get("pack")
@@ -375,7 +398,7 @@ def parse_manifest(files: dict[str, tuple[bytes, bool]], *, reserved_skills: Ite
         raise PackError(f"{MANIFEST} needs a [pack] table")
     unknown = set(meta) - PACK_KEYS
     if unknown:
-        raise PackError(f"[pack] has unknown key(s): {', '.join(sorted(unknown))}")
+        raise PackError(f"[pack] has unknown key(s): {key_names(unknown)}")
     name = meta.get("name")
     if not isinstance(name, str) or len(name) > 64 or not NAME.fullmatch(name):
         raise PackError("[pack] name must be 1-64 lower-case letters, digits and single hyphens")
@@ -447,7 +470,8 @@ def parse_manifest(files: dict[str, tuple[bytes, bool]], *, reserved_skills: Ite
             raise PackError(f"two [[verify]] entries are labelled {label!r}")
         verify.append((label, command.strip()))
     return Pack(name=name, version=meta["version"], description=description, files=files, skills=skills,
-                profile=profile, connectors=connectors, verify=verify, digest=tree_digest(files), origin=origin)
+                profile=profile, connectors=connectors, verify=verify, digest=tree_digest(files), origin=origin,
+                license=meta.get("license"))
 
 
 def audit_pack(pack: Pack, audit_module: Any) -> None:
@@ -466,6 +490,11 @@ def audit_pack(pack: Pack, audit_module: Any) -> None:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
         report = audit_module.audit("pack", root)
+    require_pass(report, f"pack {pack.name}")
+
+
+def require_pass(report: dict[str, Any], what: str) -> None:
+    """Raise with every gating finding and unreadable file unless the audit report passed."""
     gating = [finding for finding in report["findings"] if finding["gating"]]
     if report["verdict"] == "pass" and not gating:
         return
@@ -474,7 +503,7 @@ def audit_pack(pack: Pack, audit_module: Any) -> None:
     lines += [f"unreadable: {item['path']}: {item['reason']}" for item in report["unreadable"]]
     note = (f" ({DERIVED_CONNECTORS} stands for [connectors] and {DERIVED_VERIFY} for [[verify]])"
             if any(DERIVED_CONNECTORS in line or DERIVED_VERIFY in line for line in lines) else "")
-    raise PackError(f"the audit of pack {pack.name} did not pass{note}:\n  " + "\n  ".join(lines))
+    raise PackError(f"the audit of {what} did not pass{note}:\n  " + "\n  ".join(lines))
 
 
 def load(folder: Path, *, origin: str, audit_module: Any, reserved_skills: Iterable[str] = (),
@@ -753,7 +782,8 @@ def check_target(pack: Pack, target: Path, agents: list[str], plan: Plan, invent
     if pack.connectors and "codex" in agents:
         foreign = toml_servers(strip_blocks(_read_text(target / ".codex" / "config.toml"), [pack.name]),
                                ".codex/config.toml")
-        for name in pack.connectors:
+        for name, entry in pack.connectors.items():
+            codex_server(name, entry)
             if name in foreign:
                 raise PackError(f"MCP server {name!r} already exists in .codex/config.toml; "
                                 f"pack {pack.name} would replace it")
@@ -989,19 +1019,57 @@ def _toml_string(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+def codex_server(name: str, entry: dict[str, Any]) -> dict[str, Any]:
+    """The connector in Codex's own fields. Codex expands no ${NAME}: a server names the variables it
+    needs in env_vars, bearer_token_env_var and env_http_headers. Refuses what has no such field."""
+    def refuse(what: str) -> PackError:
+        return PackError(f"connector {name} {what}; install the pack with --agent claude only, or change the connector")
+
+    if entry.get("type") == "sse":
+        raise refuse("uses the sse transport, which Codex does not support")
+    for text in (entry.get("command", ""), entry.get("url", ""), *entry.get("args", [])):
+        if "${" in text:
+            raise refuse(f"has a variable reference in its command, args or url ({text}), which Codex does not expand")
+    server: dict[str, Any] = {key: entry[key] for key in ("command", "url", "args") if key in entry}
+    plain: dict[str, str] = {}
+    for key, value in entry.get("env", {}).items():
+        if value == f"${{{key}}}":
+            server.setdefault("env_vars", []).append(key)
+        elif "${" in value:
+            raise refuse(f"sets {key} from {value}; Codex can pass on a variable only whole and under its own name")
+        else:
+            plain[key] = value
+    if plain:
+        server["env"] = plain
+    for key, value in entry.get("headers", {}).items():
+        bearer = re.fullmatch(r"Bearer \$\{([A-Za-z_][A-Za-z0-9_]*)\}", value) if key.casefold() == "authorization" else None
+        whole = re.fullmatch(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", value)
+        if bearer:
+            server["bearer_token_env_var"] = bearer.group(1)
+        elif whole:
+            server.setdefault("env_http_headers", {})[key] = whole.group(1)
+        elif "${" in value:
+            raise refuse(f"sets the header {key} from {value}; Codex takes a variable only as the whole value "
+                         "or as an Authorization bearer token")
+        else:
+            server.setdefault("http_headers", {})[key] = value
+    return server
+
+
 def toml_block(pack: Pack) -> str:
     lines = [f"# BEGIN AGENTSMITH PACK {pack.name}"]
     for name, entry in sorted(pack.connectors.items()):
+        server = codex_server(name, entry)
         lines.append(f"[mcp_servers.{name}]")
-        for key in ("command", "type", "url"):
-            if key in entry:
-                lines.append(f"{key} = {_toml_string(entry[key])}")
-        if "args" in entry:
-            lines.append("args = [" + ", ".join(_toml_string(a) for a in entry["args"]) + "]")
-        for table in ("env", "headers"):
-            if entry.get(table):
+        for key, value in server.items():
+            if isinstance(value, str):
+                lines.append(f"{key} = {_toml_string(value)}")
+            elif isinstance(value, list):
+                lines.append(f"{key} = [" + ", ".join(_toml_string(item) for item in value) + "]")
+        for table, values in server.items():
+            if isinstance(values, dict):
                 lines.append(f"[mcp_servers.{name}.{table}]")
-                lines.extend(f"{_toml_string(k)} = {_toml_string(v)}" for k, v in entry[table].items())
+                lines.extend(f"{_toml_string(k)} = {_toml_string(v)}" for k, v in values.items())
     lines.append(f"# END AGENTSMITH PACK {pack.name}")
     return "\n".join(lines) + "\n"
 

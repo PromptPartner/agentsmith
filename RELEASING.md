@@ -28,4 +28,12 @@ published until a maintainer reviews that draft.
    ```
 7. Edit the generated notes, then publish the release.
 
+## A patch release while `master` holds unreleased features
+
+1. Branch `release/vX.Y.Z` from the last release tag, and add only the fixes and the version change.
+2. Start `verify` and `standalone builds` for that branch by hand (`gh workflow run verify.yml --ref release/vX.Y.Z`).
+   The `native work-graph lifecycle` jobs run only then; `KNOWN-ISSUES.md` says whether they are expected to pass.
+3. When the other jobs pass, tag that commit and continue with step 5 above.
+4. Merge the release branch into `master` through a pull request, so that `master` contains the tag.
+
 The builds are not code-signed. Do not describe them as signed in release notes or documentation.

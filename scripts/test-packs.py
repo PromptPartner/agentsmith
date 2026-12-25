@@ -15,6 +15,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tomllib
 import textwrap
 import unittest
 
@@ -479,6 +480,79 @@ class RefusalTests(PackTestCase):
                 self.assert_refused_without_writes("--pack", str(self.make_pack(f"quoted-{index}")),
                                                    message="already exists in .codex/config.toml")
 
+    def test_pack_text_in_a_refusal_never_reaches_the_terminal_raw(self) -> None:
+        hostile = "\\u001b]0;x\\u0007\\u009b2J\\u202eab\\nforged"
+        for label, manifest in {
+                "top key": f'schema_version = 0\n"{hostile}" = 1\n',
+                "pack key": BASE_MANIFEST.replace('license = "MIT"', f'"{hostile}" = "MIT"'),
+                "connector key": BASE_MANIFEST.replace('command = "npx"', f'command = "npx"\n"{hostile}" = "x"'),
+                "description": BASE_MANIFEST.replace("Checks for", "\\u009b31mChecks\\u202e for"),
+                "connector value": BASE_MANIFEST.replace('"ledger-mcp@1.2.3"', '"ledger-mcp@1.2.3", "\\u009b2J"')}.items():
+            with self.subTest(label):
+                result = self.install("--pack", str(self.make_pack(f"src-{label.replace(' ', '-')}", manifest)))
+                text = result.stdout + result.stderr
+                self.assertEqual(result.returncode, 2, text)
+                self.assertNotIn("Traceback", text)
+                self.assertFalse([c for c in text if c in "\x1b\x07\x9b\u202e"], ascii(text[-400:]))
+                self.assertNotIn("\nforged", text)
+
+    def test_a_pack_with_a_real_env_file_is_refused(self) -> None:
+        source = self.make_pack()
+        (source / "checks").mkdir(exist_ok=True)
+        (source / "checks" / ".env.local").write_bytes(b"NOTE=plain words\n")
+        self.assert_refused_without_writes("--pack", str(source), message="env-file checks/.env.local")
+
+    def test_deeply_nested_toml_is_an_ordinary_refusal(self) -> None:
+        manifest = "a = " + "[" * 5000 + "]" * 5000 + "\n" + BASE_MANIFEST
+        result = self.install("--pack", str(self.make_pack(manifest=manifest)))
+        self.assertEqual(result.returncode, 2, result.stderr[-400:])
+        self.assertNotIn("Traceback", result.stderr)
+
+    def connector_pack(self, name: str, body: str) -> Path:
+        start, end = BASE_MANIFEST.index("[connectors.ledger]"), BASE_MANIFEST.index("[[verify]]")
+        return self.make_pack(name, BASE_MANIFEST[:start] + body + "\n" + BASE_MANIFEST[end:])
+
+    def test_codex_gets_variable_references_in_its_own_fields(self) -> None:
+        """Codex does not expand ${NAME}: it names the variables a server needs in other fields."""
+        source = self.connector_pack("references", """[connectors.ledger]
+command = "npx"
+args = ["-y", "ledger-mcp@1.2.3"]
+env = { LEDGER_TOKEN = "${LEDGER_TOKEN}", LEDGER_MODE = "read" }
+
+[connectors.books]
+type = "http"
+url = "https://books.example/mcp"
+headers = { Authorization = "Bearer ${BOOKS_TOKEN}", X-Team = "${TEAM_ID}", X-Client = "agentsmith" }
+""")
+        self.assert_ok(self.install("--pack", str(source)))
+        codex = tomllib.loads((self.target / ".codex" / "config.toml").read_text(encoding="utf-8"))["mcp_servers"]
+        self.assertEqual(codex, {
+            "ledger": {"command": "npx", "args": ["-y", "ledger-mcp@1.2.3"], "env_vars": ["LEDGER_TOKEN"],
+                       "env": {"LEDGER_MODE": "read"}},
+            "books": {"url": "https://books.example/mcp", "bearer_token_env_var": "BOOKS_TOKEN",
+                      "env_http_headers": {"X-Team": "TEAM_ID"}, "http_headers": {"X-Client": "agentsmith"}}})
+        servers = json.loads((self.target / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+        self.assertEqual(servers["ledger"]["env"]["LEDGER_TOKEN"], "${LEDGER_TOKEN}")  # Claude expands it
+        self.assertEqual(servers["books"]["headers"]["Authorization"], "Bearer ${BOOKS_TOKEN}")
+
+    def test_a_reference_codex_cannot_take_is_refused_for_codex_only(self) -> None:
+        stdio = '[connectors.ledger]\ncommand = "npx"\nargs = ["-y", "ledger-mcp@1.2.3"{}]\nenv = {{ {} }}\n'
+        remote = '[connectors.ledger]\ntype = "{}"\nurl = "https://books.example/{}"\nheaders = {{ {} }}\n'
+        cases = {
+            "renamed": stdio.format("", 'TEAM = "${LEDGER_TEAM}"'),
+            "part": stdio.format("", 'LABEL = "id:${TEAM_ID}"'),
+            "fallback": stdio.format("", 'LABEL = "${LABEL:-none}"'),
+            "argument": stdio.format(', "--team=${TEAM_ID}"', ""),
+            "address": remote.format("http", "${TEAM_ID}", ""),
+            "header": remote.format("http", "mcp", 'X-Key = "key ${TOKEN}"'),
+            "sse": remote.format("sse", "mcp", ""),
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                source = self.connector_pack(name, body)
+                self.assert_refused_without_writes("--pack", str(source), message="--agent claude")
+        self.assert_ok(self.install("--pack", str(self.root / "renamed"), agents="claude"))
+
     def test_every_line_break_python_splits_on_is_refused_in_line_based_fields(self) -> None:
         breaks = ("\\u000b", "\\u000c", "\\u001c", "\\u001d", "\\u001e", "\\u0085", "\\u2028", "\\u2029")
         places = (('command = "python3 .agentsmith', 'command = "true{}tests :: echo PWNED #'),
@@ -626,6 +700,10 @@ class ModuleTests(unittest.TestCase):
         self.assertTrue(agentsmith.allowed_update_path("target", ".agentsmith/packs/data-checks/x.md", installation))
         self.assertFalse(agentsmith.allowed_update_path("target", ".agentsmith/packs/other/x.md", installation))
         self.assertFalse(agentsmith.allowed_update_path("target", ".agentsmith/packs/data-checks/../../x", installation))
+
+    def test_a_pack_error_escapes_terminal_control_text(self) -> None:
+        text = str(packs.PackError("a" + chr(27) + "[2J" + chr(0x9B) + chr(0x202E) + " caf\u00e9\n  next"))
+        self.assertEqual(text, "a\\x1b[2J\\x9b\\u202e caf\u00e9\n  next")
 
     def test_check_relative_refuses_every_escape(self) -> None:
         for bad in ("", "/a", "a/../b", "..", "a//b", "C:x", "a\\b", "\\\\server\\share", "a/./b", "a\x00b",

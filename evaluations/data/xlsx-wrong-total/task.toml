@@ -7,7 +7,7 @@ tags = ["data", "xlsx", "totals"]
 
 [agentsmith]
 id = "xlsx-wrong-total"
-scenario_version = 1
+scenario_version = 2
 
 [verifier]
 timeout_sec = 60
