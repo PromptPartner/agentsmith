@@ -8,6 +8,7 @@ _fixture_git.isolate()
 import argparse
 import contextlib
 import datetime as dt
+import errno
 import hashlib
 import importlib.util
 import io
@@ -923,6 +924,24 @@ class VerifyLockTests(unittest.TestCase):
         with self.read_only_git(self.lock.parent):
             taken, _ = self.acquire()
         self.assertEqual(taken, spare)
+        AGENTSMITH.release_verify_lock(taken)
+
+    def test_a_dead_gates_lock_on_a_read_only_disk_does_not_end_in_a_traceback(self) -> None:
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        self.hold(gone.pid)
+        real_unlink, spare = Path.unlink, self.root / ".harness" / "verify.lock"
+
+        def read_only_disk(path: Path, *rest: object, **named: object) -> None:
+            if path == self.lock:
+                raise OSError(errno.EROFS, "Read-only file system", str(path))
+            return real_unlink(path, *rest, **named)
+
+        began = time.monotonic()
+        with mock.patch.object(Path, "unlink", read_only_disk):
+            taken, _ = self.acquire()
+        self.assertEqual(taken, spare)
+        self.assertLess(time.monotonic() - began, 3)  # a read-only disk stays read-only: no retry
         AGENTSMITH.release_verify_lock(taken)
 
     def test_a_normal_gate_respects_a_read_only_run(self) -> None:

@@ -9121,8 +9121,8 @@ def acquire_verify_lock(root: Path, *, wait: bool = False, poll_seconds: float =
             if state == "stale":
                 try:
                     remove_verify_lock_file(lock)  # the holder is gone; reclaim its lock
-                except PermissionError:
-                    if lock == spare:
+                except OSError as exc:
+                    if lock == spare or exc.errno not in (errno.EPERM, errno.EACCES, errno.EROFS):
                         raise
                     lock = spare
                 continue
