@@ -616,6 +616,37 @@ class OutsideWriteOperandTests(GuardFixture):
                 self.assertEqual(self.rule(command).action, "allow", self.rule(command).detail)
 
 
+class MovedFolderTests(GuardFixture):
+    """A cd or a variable in the same command moves a path; the guard's own files stay protected there."""
+
+    def test_a_write_to_a_protected_file_after_cd_or_through_a_variable_is_denied(self):
+        for command in ("cd .claude && echo x > settings.json", "cd .claude; rm settings.local.json",
+                        "pushd .codex && sed -i '' s/a/b/ hooks.json", "cd .agentsmith && echo x > guard-policy.json",
+                        "D=.claude; echo x > $D/settings.json", "S=settings.json; echo x > .claude/$S",
+                        "cd .claude && python3 -c \"open('settings.json','w')\"", 'sh -c "cd .claude && rm settings.json"',
+                        'cd "$ANY" && echo x > settings.json', 'cd "$ANY" && rm guard-policy.json',
+                        "cd .claude && echo 'x > settings.json", "cd .claude && rm *.json", "rm .claude/settings*",
+                        "git -C .claude checkout settings.json", "(cd src); (cd .claude && rm settings.json)",
+                        "for f in settings.json; do rm .claude/$f; done", 'D=.claude; cd "$D" && rm settings.json'):
+            with self.subTest(command=command):
+                decision = self.decide(command)
+                self.assertEqual((decision.action, decision.rule_id), ("deny", "guard-integrity"), decision.reason)
+
+    def test_a_secret_read_after_cd_is_denied(self):
+        for command in ("cd ~/.ssh && cat config", "D=~/.ssh; cat $D/config"):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command).rule_id, "secret-exposure")
+
+    def test_the_same_names_elsewhere_stay_allowed(self):
+        for command in ("cd src && echo x > settings.json", "cd .claude && cat settings.json",
+                        "D=src; echo x > $D/settings.json", "cd src && cat config", "cd .claude && echo x > notes.md",
+                        "rm *.json", "cd .claude && rm *.bak", "cd src && python3 -c \"print('settings')\"",
+                        "cd .claude && python3 -c 'print(1)'", "cd src && python3 build.py > out.log",
+                        "cd ~/.ssh && ls | head -5"):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command).action, "allow", self.decide(command).reason)
+
+
 class ContrastTests(unittest.TestCase):
     def test_the_existing_nudge_hooks_still_fail_open(self):
         # The reminder hooks in agentsmith.py are nudges: bad input exits 0 by design. The guard is the

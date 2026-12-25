@@ -3,6 +3,16 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-25 — Found in review: the guard read a relative path from the folder the call started in,
+  also after a `cd` in the same command. `cd .claude && echo x > settings.json`, `D=.claude; echo x >
+  $D/settings.json` and `cd ~/.ssh && cat config` were allowed, so a session could rewrite its own hook
+  configuration or guard policy, or read a key folder. Affected: every client in v0.8.0, the first
+  release with the guard. Fixed: guard-integrity and secret-exposure read a path from every folder the
+  command text enters, with the variables the text sets written out; after a `cd` to a folder the guard
+  cannot name, a path that ends like a protected file is denied (`scripts/test-guard.py`,
+  `MovedFolderTests`). The guard stays a filter for mistakes, not a sandbox: a path that only exists
+  when the command runs, such as `$(printf ...)`, is not seen.
+
 - [x] 2026-12-25 — `check xlsx` in v0.8.0 could make LibreOffice contact a server named in a workbook. Fixed in
   v0.9.0. Until you have v0.9.0, do not run `check xlsx` on files you do not trust. (In v0.8.0,
   `agentsmith check --help` and the docs list the command.) Found in review and reproduced with a local listener, in two steps.

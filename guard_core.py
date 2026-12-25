@@ -971,7 +971,99 @@ def _interpreter_program(argv: tuple[str, ...] | list[str]) -> tuple[str, list[s
     return ("inline", code) if code else (source, [])
 
 
-def _integrity_shell(policy: dict[str, Any], simple: Simple, cwd: str | None) -> list[tuple[str, str, str]]:
+class _Places(NamedTuple):
+    """Where the paths of one command can point: every folder the text has been in so far, whether it
+    went to one this check cannot name, and the values the text gives its variables. A subshell or a
+    failed cd leaves the shell in an earlier folder, so all of them count; that only makes the check
+    stricter."""
+    folders: tuple[str | None, ...]
+    lost: bool = False
+    values: dict[str, list[str]] = {}
+
+
+_MAX_PLACES = 32
+_LITERAL_VALUE = re.compile(r"(?:^|[\s;&|(])([A-Za-z_]\w*)=(?:\"([^\"`]*)\"|'([^']*)'|([^\s;&|()\"'`]+))")
+
+
+def _literal_values(command: str, bound: dict[str, list[str]]) -> dict[str, list[str]]:
+    """Every value the text gives a variable (D=.claude, for f in a b). _bindings leaves a plain
+    assignment unknown, because outside-write must not trust it; here one match is enough to deny."""
+    values = {name: [item for item in items if item != _TEMP] for name, items in bound.items()}
+    for match in _LITERAL_VALUE.finditer(command):
+        value = next(group for group in match.groups()[1:] if group is not None)
+        values.setdefault(match.group(1), []).append(value)
+    return values
+
+
+def _spelled(text: str, values: dict[str, list[str]]) -> list[str]:
+    """text, and text with the variables whose values are known written out."""
+    done, waiting = [text], [text]
+    while waiting and len(done) < 64:
+        current = waiting.pop()
+        for match in _VARIABLE.finditer(current):
+            for value in values.get(match.group(1) or match.group(2), ()):
+                grown = current[:match.start()] + value + current[match.end():]
+                if grown not in done:
+                    done.append(grown)
+                    waiting.append(grown)
+    return done
+
+
+def _places_after(simple: Simple, places: _Places) -> _Places:
+    """places after simple runs: a cd or pushd adds the folders it can lead to."""
+    if not simple.argv or _exe(simple.argv[0]) not in ("cd", "pushd", "chdir"):
+        return places
+    target = next((arg for arg in simple.argv[1:] if not arg.startswith(("-", "+"))), None)
+    if target is None:
+        return places if len(simple.argv) > 1 else places._replace(folders=(*places.folders, os.path.expanduser("~")))
+    added, lost = [], places.lost
+    spellings = _spelled(target, {"HOME": ["~"], **places.values})
+    for text in spellings:
+        if "$" in text or "`" in text or _GLOB_CHARS.search(text):
+            lost = lost or len(spellings) == 1 or "`" in text or bool(_GLOB_CHARS.search(text))
+            continue
+        path = os.path.expanduser(text)
+        added.extend([path] if os.path.isabs(path) else
+                     [os.path.normpath(os.path.join(folder or "", path)) for folder in places.folders])
+    folders = tuple(dict.fromkeys((*places.folders, *added)))
+    return places._replace(folders=folders[:_MAX_PLACES], lost=lost or len(folders) > _MAX_PLACES)
+
+
+def _changed_label(target: str, places: _Places, policy: dict[str, Any]) -> str | None:
+    """What guard-integrity protects at target, read from each folder the text has been in."""
+    names = {"settings.json", "settings.local.json", "config.json", *_CODEX_HOOK_FILES,
+             *(re.split(r"[\\/]", path)[-1].casefold() for path in policy["protected_paths"])}
+    for text in _spelled(target, places.values):
+        head, name = re.fullmatch(r"(?s)(.*[\\/])?([^\\/]*)", text).groups()
+        texts = [text]
+        if _GLOB_CHARS.search(name):  # a pattern changes each protected file it matches
+            texts.extend((head or "") + item for item in sorted(names) if fnmatch.fnmatchcase(item, name.casefold()))
+        for item in texts:
+            for folder in places.folders:
+                label = _protected_label(item, folder, policy)
+                if label:
+                    return label
+            label = _label_somewhere(item, policy) if places.lost else None
+            if label:
+                return label
+    return None
+
+
+def _label_somewhere(text: str, policy: dict[str, Any]) -> str | None:
+    """What a relative path would be in a folder this check cannot name: the end of a protected path
+    is taken for that path."""
+    parts = _parts(text)
+    if not parts or os.path.isabs(os.path.expanduser(text)):
+        return None
+    if any(_parts(path)[-len(parts):] == parts for path in policy["protected_paths"]):
+        return "the guard's own policy or log, or a file with that name"
+    folders = [".claude", ".codex"]
+    if parts[0] in ("guard.py", "guard_core.py", "guard-policy.json", "state.json"):
+        folders.append(".agentsmith")
+    return next(filter(None, (_protected_label(f"{folder}/{text}", None, policy) for folder in folders)), None)
+
+
+def _integrity_shell(policy: dict[str, Any], simple: Simple, places: _Places) -> list[tuple[str, str, str]]:
     argv = simple.argv
     if "--without-guard" in argv:
         return [(INTEGRITY, "deny", "it would remove the guard from inside the session")]
@@ -988,14 +1080,20 @@ def _integrity_shell(policy: dict[str, Any], simple: Simple, cwd: str | None) ->
             targets.extend(candidate for arg in argv[1:] for candidate in _value_candidates(arg))
         if name == "ln":
             targets.extend(_link_targets(argv[1:]))
+    for index, arg in enumerate(argv[:-1]):
+        if arg in ("-C", "--chdir"):  # git -C, env -C, make -C: the folder this one command runs in
+            places = _places_after(simple._replace(argv=("cd", argv[index + 1])), places)
     for target in targets:
-        label = _protected_label(target, cwd, policy)
+        label = _changed_label(target, places, policy)
         if label:
             return [(INTEGRITY, "deny", f"it writes to {label}")]
     program = _interpreter_program(argv)
     texts = [*simple.code, *(program[1] if program else [])]
     for token in (token for text in texts for token in _CODE_SPLIT.split(text) if token):
-        label = _protected_label(token, cwd, policy)
+        # In a folder the text moved to, only a word that looks like a file name is one: every other
+        # word of a program would otherwise count as a file there.
+        label = (_changed_label(token, places, policy) if "." in token
+                 else _protected_label(token, places.folders[0], policy))
         if label:
             return [(INTEGRITY, "deny", f"its program text names {label}")]
     return []
@@ -1020,8 +1118,15 @@ def _link_targets(args: tuple[str, ...]) -> list[str]:
     return [os.path.join(folder, target) for target in operands if not os.path.isabs(target)]
 
 
-def _secret_shell(simple: Simple, cwd: str | None) -> list[str]:
-    labels = [f"it reads {label}" for label in (_secret_label(source, cwd) for source in simple.reads) if label]
+def _read_label(path: str, places: _Places) -> str | None:
+    """The secret at path, read from each folder the text has been in."""
+    folders = places.folders[:1] if path.startswith("-") or path.isdigit() else places.folders
+    return next(filter(None, (_secret_label(text, folder) for text in _spelled(path, places.values)
+                              for folder in folders)), None)
+
+
+def _secret_shell(simple: Simple, places: _Places) -> list[str]:
+    labels = [f"it reads {label}" for label in (_read_label(source, places) for source in simple.reads) if label]
     argv = simple.argv
     if not argv:
         return labels
@@ -1039,7 +1144,7 @@ def _secret_shell(simple: Simple, cwd: str | None) -> list[str]:
         labels.append(f"{name} prints the environment")
     elif name in _READERS:
         for arg in _read_operands(name, args):
-            label = next(filter(None, (_secret_label(candidate, cwd) for candidate in _value_candidates(arg))), None)
+            label = next(filter(None, (_read_label(candidate, places) for candidate in _value_candidates(arg))), None)
             if label:
                 labels.append(f"{name} reads {label}")
                 break
@@ -1344,15 +1449,17 @@ def _shell_hits(policy: dict[str, Any], command: str, cwd: str | None) -> list[t
     hits: list[tuple[str, str, str]] = []
     bound = _bindings(command, commands)
     here = cwd  # where relative paths point; a cd moves it for the commands after it
+    places = _Places((cwd,), values=_literal_values(command, bound))
     for simple in commands:
-        hits.extend(_integrity_shell(policy, simple, cwd))
+        hits.extend(_integrity_shell(policy, simple, places))
         checks = (("destructive-git", lambda: _git_labels(simple.argv)),
-                  ("secret-exposure", lambda: _secret_shell(simple, cwd)),
+                  ("secret-exposure", lambda: _secret_shell(simple, places)),
                   ("outside-write", lambda: _outside_shell(policy, simple, here, bound)))
         for rule_id, labels in checks:
             if rules[rule_id] != "off":
                 hits.extend((rule_id, rules[rule_id], label) for label in labels())
         here = _after_cd(simple, here, bound)
+        places = _places_after(simple, places)
     return hits
 
 
@@ -1361,9 +1468,12 @@ def _fallback_hits(policy: dict[str, Any], command: str, cwd: str | None) -> lis
     rules = policy["rules"]
     words = [word for word in re.split(r"[\s;&|<>()'\"`]+", command) if word]
     names = {_exe(word) for word in words}
+    places = _Places((cwd,), values=_literal_values(command, {}))
+    for word, target in zip(words, words[1:]):
+        places = _places_after(Simple((word, target), (), ()), places)
     hits: list[tuple[str, str, str]] = []
     if ("--without-guard" in words or _removes_guard(words)
-            or any(_protected_label(word, cwd, policy) for word in words)):
+            or any(_changed_label(word, places, policy) for word in words)):
         hits.append((INTEGRITY, "deny", "it could not be parsed and names the guard's own files"))
     if (rules["destructive-git"] != "off" and names & {"git", "git-filter-repo"}
             and (set(words) & _GIT_TRIGGERS or any(word.startswith("+") for word in words))):
