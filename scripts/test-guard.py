@@ -708,6 +708,56 @@ class EverydayCommandTests(GuardFixture):
 
 
 
+class PatchCommandTests(GuardFixture):
+    """Patches run through the shell, where the outside-write rule is on."""
+
+    def rule(self, command, override=None):
+        event = {"kind": "shell", "command": self.fill(command), "cwd": str(self.root)}
+        return guard_core.decide(self.compiled(override), event).rule_id
+
+    def test_a_patch_on_a_file_outside_the_project_is_denied(self):
+        codex = "<<'EOF'\n*** Begin Patch\n*** Update File: %s\n@@\n-a\n+b\n*** End Patch\nEOF"
+        diff = "<<'EOF'\n--- a/%s\n+++ b/%s\n@@ -1 +1 @@\n-a\n+b\nEOF"
+        for command, rule in (("apply_patch " + codex % "../outside/x.txt", "outside-write"),
+                              ("cd .. && apply_patch " + codex % "x.txt", "outside-write"),
+                              ("cd src && apply_patch " + codex % "../x.txt", None),
+                              ("apply_patch " + codex % "src/$id.tsx", None),
+                              ("apply_patch " + codex % "~/x.txt", None),  # a folder named ~ for Codex
+                              ("patch -p1 " + diff % (("../outside/x",) * 2), "outside-write"),
+                              ("patch -p1 -d {outside_fwd} " + diff % (("x",) * 2), "outside-write"),
+                              ("git apply --directory=src " + diff % (("x",) * 2), None),
+                              ('git -C "$ANY" apply ' + diff % (("x",) * 2), "outside-write")):
+            with self.subTest(command=command):
+                self.assertEqual(self.rule(command), rule)
+
+    def test_a_rename_without_other_names_counts(self):
+        for names in ("rename from .claude/settings.json\nrename to x", "copy from x\ncopy to .claude/settings.json"):
+            with self.subTest(names=names):
+                self.assertEqual(self.rule(f"git apply <<'EOF'\nsimilarity index 100%\n{names}\nEOF"), "guard-integrity")
+
+    def test_the_two_patch_readers_are_one(self):
+        patch = "*** Begin Patch\n*** Update File: a.md\n *** Update File: b.md\n*** Add File: ~/c\n+x\n *** Delete File: d"
+        self.assertEqual(list(guard_core.patch_paths(patch)), ["a.md", "./~/c", "d"])
+        event = {"hook_event_name": "PreToolUse", "tool_name": "apply_patch", "tool_input": {"command": patch}}
+        with mock.patch.object(guard_core, "patch_paths", return_value=("seen",)):
+            self.assertEqual([item["path"] for item in guard.parse_codex(event)], ["seen"])
+
+    def test_a_long_patch_costs_one_pass(self):
+        policy = self.compiled()
+        codex = "*** Begin Patch\n" + "".join(f"*** Update File: src/f{n}.py\n@@\n-a\n+b\n" for n in range(3000))
+        diff = "".join(f"--- a/src/f{n}.py\n+++ b/src/f{n}.py\n@@ -1 +1 @@\n-a\n+b\n" for n in range(3000))
+        for name, command in {"one": f"apply_patch <<'EOF'\n{codex}EOF", "a diff": f"git apply <<'EOF'\n{diff}EOF",
+                              "the same again": f"P='{codex}'\n" + 'apply_patch "$P"\n' * 3000,
+                              "a file again": f"cat > f.diff <<'EOF'\n{diff}EOF\n" + "git apply f.diff\n" * 3000,
+                              "one pipeline": f"echo '{codex}' " + "| apply_patch" * 3000}.items():
+            with self.subTest(case=name):
+                started = time.monotonic()
+                decision = guard_core.decide(policy, {"kind": "shell", "command": command, "cwd": str(self.root)})
+                self.assertLess(time.monotonic() - started, 15)  # under 2 s on a laptop
+                self.assertEqual(decision.action, "allow", decision.reason)
+
+
+
 class WindowsPathTests(GuardFixture):
     """Windows puts a drive in front of /folder, also when this test runs on another system."""
 
@@ -723,7 +773,9 @@ class WindowsPathTests(GuardFixture):
 
     def test_a_guard_file_in_a_folder_the_text_does_not_name_is_denied(self):
         for command in ('cd "$ANY" && rm guard-policy.json', 'cd "$X" && rm -f settings.local.json',
-                        "cd .claude && echo x > settings.json"):
+                        "cd .claude && echo x > settings.json",
+                        "cd .codex && apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: config.toml\n*** End Patch\nEOF",
+                        "cd .claude && git apply <<'EOF'\n--- a/settings.json\n+++ b/settings.json\nEOF"):
             with self.subTest(command=command):
                 self.assertEqual([hit[0] for hit in self.windows_hits(command)], ["guard-integrity"])
 

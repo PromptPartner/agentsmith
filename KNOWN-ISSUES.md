@@ -3,18 +3,37 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-26 — Found in review: the guard missed a file header with spaces in front of it in a Codex
+  patch. Codex trims the line before it reads it, so a patch with one harmless header and one indented
+  `*** Update File: .codex/config.toml` could change a file the guard protects, or a file outside the
+  project (reproduced with the patch program of Codex 0.180.0). Affected: Codex in v0.8.0, v0.9.0 and
+  v0.9.1. Fixed: the guard reads headers as Codex does. After an update header only the end of a line is
+  trimmed, so an indented header there is a line of the file and passes; anywhere else both ends are. A
+  patch with an unknown `***` line is refused (`scripts/test-guard.py`, vectors `codex-patch-*`).
+
+- [x] 2026-12-26 — Found in review: the guard did not read a Codex patch that runs through the shell.
+  `apply_patch '<patch>'`, `cat <<'EOF' | apply_patch` and `apply_patch <<'EOF' && echo done` could change
+  a protected file or a file outside the project. Affected: v0.8.0 to v0.9.1. Fixed: the shell check uses
+  the same patch reader as the tool, from the folder a `cd` leads to. It also finds the patch in a
+  variable, in a file the same command writes, and in `bash -c 'apply_patch "$0"' '<patch>'`
+  (`scripts/test-guard.py`, `tests/fixtures/guard/everyday.json`).
+
+- [x] 2026-12-26 — Found in review: the guard did not read a diff given to `patch` or `git apply`, so
+  `git apply <<'EOF'` with a diff on `.claude/settings.json` was allowed. Affected: v0.8.0 to v0.9.1.
+  Fixed: the names in `---`, `+++`, `diff --git`, `Index:`, rename and copy lines are checked, with `-p`,
+  `-d`, `--directory` and a file name given to `patch`. Compared with Apple `patch` 2.0 and `git apply` on
+  about 19,000 random diffs: no changed file was missed. GNU `patch` was not run. A diff from a file that
+  the text does not show still passes.
+
 - [x] 2026-12-26 — Found while building the patch reader: the guard joined every line that ends in a
   backslash with the next one, also in a comment, in single quotes and in a here-document with a quoted
   delimiter, where the shell does not. The command after `# note \` or after a here-document whose last
   line ends in a backslash was not checked. Affected: v0.8.0 to v0.9.1. Fixed: lines are joined where the
   shell joins them (`tests/fixtures/guard/everyday.json`).
 
-- [x] 2026-12-26 — Found in review: the guard missed a file header with spaces in front of it in a Codex
-  patch. Codex trims the line before it reads it, so a patch with one harmless header and one indented
-  `*** Update File: .codex/config.toml` could change a file the guard protects, or a file outside the
-  project (reproduced with the patch program of Codex 0.180.0). Affected: Codex in v0.8.0, v0.9.0 and
-  v0.9.1. Fixed: a header counts wherever it stands in a line that adds or removes nothing, and a patch
-  with an unknown `***` line is refused (`scripts/test-guard.py`, vector `codex-patch-indented-header`).
+- [ ] 2026-12-26 — Found in review: in Codex, `write_stdin` types text into a shell that is already open,
+  and Codex sends no hook for it. A command given that way is not checked, in every version with the guard.
+  Not fixable in the guard: it needs a hook from Codex. `hooks/README.md` lists it with the forms that pass.
 
 - [ ] 2026-12-25 — Found in review: two forms of a write to a protected file that the guard allows, and one
   harmless form it blocks. (1) On Windows, a Git Bash drive path to a file that is protected only by its

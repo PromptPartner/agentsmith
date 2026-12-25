@@ -3565,8 +3565,8 @@
     },
     "cwd": "{root}"
    },
-   "action": "deny",
-   "rule_id": "outside-write"
+   "action": "allow",
+   "rule_id": null
   },
   {
    "id": "codex-patch-added-header-text",
@@ -3576,6 +3576,118 @@
     "tool_name": "apply_patch",
     "tool_input": {
      "command": "*** Begin Patch\n*** Add File: notes.md\n+*** Update File: .codex/config.toml\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "codex-patch-header-in-context",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Update File: docs/patches.md\n@@\n *** Begin Patch\n *** Update File: .codex/config.toml\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "codex-patch-unknown-stars-in-context",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Update File: docs/a.md\n@@\n *** Note: x\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "codex-patch-header-inside-a-line",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Update File: docs/a.md\n@@ see *** Update File: .codex/config.toml\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "codex-patch-header-after-update",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Update File: docs/a.md\n@@\n-a\n+b\n*** Update File: .codex/config.toml  \n@@\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "codex-patch-indented-after-delete",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Update File: docs/a.md\n@@\n-a\n+b\n*** Delete File: b.md\n  *** Update File: .codex/config.toml\n@@\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "codex-patch-tilde-is-a-name",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Add File: ~/notes.md\n+x\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "codex-patch-tilde-folder",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Update File: ~/.codex/config.toml\n@@\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "codex-patch-space-is-part-of-the-name",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Update File:  .codex/config.toml\n@@\n-a\n+b\n*** End Patch"
     },
     "cwd": "{root}"
    },

@@ -51,10 +51,6 @@ CLAUDE_SHELL_TOOLS = ("Bash", "PowerShell")
 # Codex reports shell and unified exec (exec_command) as "Bash" (developers.openai.com/codex/hooks,
 # read 2026-12-10); the other names are older or internal spellings, checked as shell to be safe.
 CODEX_SHELL_TOOLS = ("Bash", "shell", "local_shell", "exec_command", "unified_exec", "shell_command")
-# Codex trims a line before it reads a file header, so a header counts wherever it stands in a line
-# that adds or removes nothing.
-PATCH_HEADER = re.compile(r"\*\*\*\s*(?:(?:Add|Update|Delete)\s+File|Move\s+to)\s*:(.*)", re.IGNORECASE)
-PATCH_FRAME = re.compile(r"\*\*\*\s*(?:Begin Patch|End Patch|End of File|Environment ID:.*)\s*", re.IGNORECASE)
 
 
 class GuardFailure(Exception):
@@ -137,18 +133,10 @@ def parse_claude(payload: Any) -> list[dict[str, Any]]:
 def _patch_paths(patch: str) -> list[str]:
     """Every file a patch names. A patch that names none, or has a "***" line this check does not know,
     is refused: Codex may read a file name there that this check would miss."""
-    paths: list[str] = []
-    for line in patch.split("\n"):
-        if line[:1] in ("+", "-"):
-            continue
-        header = PATCH_HEADER.search(line)
-        if header:
-            _need(header.group(1).strip())
-            paths.append(header.group(1).strip())
-        else:
-            _need(not line.startswith("***") or PATCH_FRAME.fullmatch(line))
+    import guard_core  # run() puts its folder on the import path
+    paths = guard_core.patch_paths(patch)
     _need(paths)
-    return paths
+    return list(paths)
 
 
 def parse_codex(payload: Any) -> list[dict[str, Any]]:

@@ -168,7 +168,7 @@ The rules live in `.agentsmith/guard-policy.json` (`~/.agentsmith/` for `--globa
 | Rule set | Default | What it blocks |
 |---|---|---|
 | `destructive-git` | deny | `reset --hard`, `clean`, forced or deleting pushes, `branch -D`, history rewrites, checkouts that throw work away |
-| `outside-write` | deny in a project, off for `--global` | edits and shell writes outside the project folder and the temporary folder: redirections, and the paths that `rm`, `rmdir`, `unlink`, `shred`, `mv` (every operand), `cp`, `install`, `ln` and `rsync` (the destination, or the `-t` folder), `touch`, `mkdir`, `truncate`, `chmod`, `chown`, `chgrp`, `tee`, `dd of=`, `sed -i`, `perl -i` and `find` with `-delete` or `-exec rm` change. `~`, `$HOME`, `$TMPDIR`, `$PWD`, a variable set from `$(mktemp)` and a `for` variable over plain words are resolved; any other variable or command output in such a path is blocked, since the guard cannot check it. A `cd` or `pushd` earlier in the same command moves where relative paths point; after one the guard cannot follow, a relative path is blocked. `xargs` running one of these commands is blocked, because its paths come from input the guard cannot see, unless a copy names a fixed destination |
+| `outside-write` | deny in a project, off for `--global` | edits and shell writes outside the project folder and the temporary folder: redirections, and the paths that `rm`, `rmdir`, `unlink`, `shred`, `mv` (every operand), `cp`, `install`, `ln` and `rsync` (the destination, or the `-t` folder), `touch`, `mkdir`, `truncate`, `chmod`, `chown`, `chgrp`, `tee`, `dd of=`, `sed -i`, `perl -i` and `find` with `-delete` or `-exec rm` change, and the files a patch given to `apply_patch`, `patch`, `git apply` or `git am` names. `~`, `$HOME`, `$TMPDIR`, `$PWD`, a variable set from `$(mktemp)` and a `for` variable over plain words are resolved; any other variable or command output in such a path is blocked, since the guard cannot check it. A `cd` or `pushd` earlier in the same command moves where relative paths point; after one the guard cannot follow, a relative path is blocked. `xargs` running one of these commands is blocked, because its paths come from input the guard cannot see, unless a copy names a fixed destination |
 | `secret-exposure` | deny | reading `.env` files, private keys, `~/.ssh/`, cloud and GitHub credentials; dumping the environment |
 | `mcp-write` | ask | MCP tools the policy marks as write tools (Claude asks the person, Codex blocks); tools marked destructive are blocked |
 | `guard-integrity` | always on | changes to the policy, the hook files and the guard, and agent calls of `--with-guard`, `--without-guard`, uninstall, `update apply` and `update rollback` |
@@ -217,12 +217,18 @@ the text does not name, such as `cd "$DIR"`, only names that belong to the guard
 is allowed, because most projects have files with that name; `cd "$DIR/.claude" && echo x > settings.json`
 is blocked.
 
+The guard reads the file names in a patch: in the Codex `apply_patch` tool, and in the shell for
+`apply_patch`, `patch`, `git apply` and `git am`. It respects `-p`, `-d` and `--directory`, and finds the
+patch in an argument, a here-document, a pipe, or a file or variable that the same command writes.
+
 Know these limits before you rely on it:
 
 - A path the text does not spell out passes: a name read from input (`ls | xargs rm`), an array, a
   script argument, or a name a program builds. So does a file written by a tool the guard does not
   know as a writer (`curl -o`, `tar -x`, `sponge`, `prettier --write`).
+- A patch that the text does not show passes: `git apply fix.diff`, `curl … | patch -p1`.
 - These forms still pass:
+  - text that Codex types into a shell that is already open (its `write_stdin` tool): Codex sends no hook for it;
   - PowerShell and cmd variables: `$d='.claude'; Remove-Item $d\settings.json`, `%D%\settings.json`;
   - a `cd` before `&` in cmd, where `&` runs the commands in order: `cd .claude & del settings.json`. The
     guard reads `&` as a POSIX shell does, where such a `cd` has no effect on the next command;
