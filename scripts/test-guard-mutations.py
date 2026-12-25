@@ -37,6 +37,8 @@ VECTORS = "VectorTests.test_golden_vectors_decide_as_recorded"
 EVERYDAY = "EverydayCommandTests.test_everyday_commands_stay_allowed"
 INTENDED = "EverydayCommandTests.test_each_intended_change_is_denied_by_its_rule"
 COST = "FollowingCostTests.test_the_work_for_one_call_is_bounded"
+DENIED = "EverydayCommandTests.test_what_was_denied_before_stays_denied"
+PIPED = "FollowingCostTests.test_a_group_piped_on_costs_one_pass"
 PAST = "FollowingCostTests.test_past_the_limit_the_other_checks_still_decide"
 GUARD_INSTALL = "scripts/test-guard-install.py"
 AUDIT = "scripts/test-artifact-audit.py"
@@ -252,6 +254,44 @@ MUTANTS: tuple[Mutant, ...] = (
            "label = _secret_label(path, None) if moved else None",
            "label = None",
            ((GUARD, (INTENDED,)),)),
+    Mutant("guard-quoted-body-not-read", "guard_core.py",
+           "if index in owners or (groups and not whole_words)]",
+           "if index in owners]",
+           ((GUARD, (DENIED,)),)),
+    Mutant("guard-quoted-body-followed", "guard_core.py",
+           "if index in owners or (groups and not whole_words)]",
+           "if index in owners or groups]",
+           ((GUARD, (EVERYDAY,)),)),
+    Mutant("guard-old-folder-name", "guard_core.py",
+           'elif args[:1] in (["-"], ["~-"]):',
+           'elif args[:1] == ["-"]:',
+           ((GUARD, (EVERYDAY,)),)),
+    Mutant("guard-background-cd-leaks", "guard_core.py",
+           'if "&" in token.replace("&&", "").replace("|&", ""):',
+           "if False:",
+           ((GUARD, (EVERYDAY,)),)),
+    Mutant("guard-background-takes-all", "guard_core.py",
+           """                elif not piped and "&&" not in token and "||" not in token:
+                    lists[-1] = len(groups)
+""",
+           "",
+           ((GUARD, (INTENDED,)),)),
+    Mutant("guard-background-brace-leaks", "guard_core.py",
+           "                lists.append(len(groups))\n",
+           "",
+           ((GUARD, (EVERYDAY,)),)),
+    Mutant("guard-function-body-cd-leaks", "guard_core.py",
+           "                if functions[-1]:\n",
+           "                if False:\n",
+           ((GUARD, (EVERYDAY,)),)),
+    Mutant("guard-empty-loop-crashes", "guard_core.py",
+           "            if not values:  #",
+           "            if values is None:  #",
+           ((GUARD, (EVERYDAY,)),)),
+    Mutant("guard-piped-group-not-joined", "guard_core.py",
+           "        if groups[index].pipeline > highest:",
+           "        if False:",
+           ((GUARD, (PIPED,)),)),
     Mutant("guard-follow-limit-off", "guard_core.py",
            "if self.steps > _MAX_STEPS:",
            "if self.steps > _MAX_STEPS * 20:",

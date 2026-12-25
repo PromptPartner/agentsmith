@@ -692,6 +692,16 @@ class EverydayCommandTests(GuardFixture):
                     decision = self.judge(self.wide, command)
                     self.assertEqual((decision.action, decision.rule_id), ("deny", change["rule_id"]))
 
+    def test_what_was_denied_before_stays_denied(self):
+        # Here-documents in quotes, $(...), backticks and nested scripts among them.
+        for rule_id, commands in self.everyday["denied"].items():
+            for command in commands:
+                with self.subTest(command=command):
+                    decision = self.judge(self.wide, command)
+                    self.assertEqual(decision.action, "deny")
+                    self.assertIn(decision.rule_id, (rule_id, "guard-integrity"))  # which wins a tie
+
+
 
 class FollowingCostTests(GuardFixture):
     """A hook runs before every call: following cd and variables has a fixed limit of steps."""
@@ -723,6 +733,20 @@ class FollowingCostTests(GuardFixture):
                 started = time.monotonic()
                 guard_core.decide(policy, {"kind": "shell", "command": command, "cwd": str(self.root)})
                 self.assertLess(time.monotonic() - started, 15)  # under 1 s on a laptop
+
+    def test_a_group_piped_on_costs_one_pass(self):
+        # v0.9.0 went over all commands again for each |: 20 s and more for 100,000 characters.
+        policy = self.compiled({"rules": {"outside-write": "off"}})
+        for name, command in {"( ) in a pipe": "(a)|" * 24_000 + "a",
+                              "{ } in a pipe": "{ a; } | b;" * 9_000,
+                              "nested groups": "(x;" * 4_000 + "a;" * 20_000 + ")|b;" * 4_000}.items():
+            with self.subTest(case=name):
+                started = time.monotonic()
+                guard_core.decide(policy, {"kind": "shell", "command": command, "cwd": str(self.root)})
+                self.assertLess(time.monotonic() - started, 15)  # under 1 s on a laptop
+        groups = guard_core._group("( a ; { b ; c ; } | d ; ) | e ; f".split())
+        self.assertEqual([group.pipeline for group in groups], [groups[0].pipeline] * 6 + [groups[-1].pipeline])
+        self.assertNotEqual(groups[0].pipeline, groups[-1].pipeline)
 
     def test_past_the_limit_the_other_checks_still_decide(self):
         policy = self.compiled({"rules": {"outside-write": "off"}})

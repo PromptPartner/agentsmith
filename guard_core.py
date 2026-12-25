@@ -337,9 +337,9 @@ def _agentsmith_protected(parts: list[str]) -> bool:
     """A path below .agentsmith/ that holds the guard, the state or the runtime. A ".." there is
     protected, because where it lands is not known without the file system."""
     for index, part in enumerate(parts):
-        rest = parts[index + 1:]
-        if part != ".agentsmith" or not rest:
+        if part != ".agentsmith" or index + 1 == len(parts):
             continue
+        rest = parts[index + 1:]
         if rest[0] not in _AGENTSMITH_OPEN or ".." in rest or any(item.startswith("guard") for item in rest):
             return True
     return False
@@ -517,8 +517,11 @@ def parse_shell(command: str, depth: int = 0, escapes: bool = True, hash_comment
     except ValueError as exc:
         raise ShellParseError(str(exc)) from exc
     groups = _group(tokens)
-    fed = [(bodies[index], position) for position, group in enumerate(groups) for index in group.bodies
-           if index < len(bodies)]
+    owners = {index: position for position, group in enumerate(groups) for index in group.bodies}
+    # A body no command here owns stands in a quoted word ("$(bash <<EOF ...)"): any shell may read it.
+    # Following leaves it out: there it is mostly a message that quotes a command.
+    fed = [(body, owners.get(index, len(groups) - 1)) for index, body in enumerate(bodies)
+           if index in owners or (groups and not whole_words)]
     fed.extend((text, position) for position, group in enumerate(groups) for text in group.here_strings)
     stdin_pipelines: dict[int, int] = {}
     for position, group in enumerate(groups):
@@ -540,8 +543,11 @@ def parse_shell(command: str, depth: int = 0, escapes: bool = True, hash_comment
     # An interpreter that reads its program from stdin gets it from a here-document or here-string of
     # its pipeline, or from another command in it: all of that text is possible program text. Commands
     # after ; && || or a newline are not.
+    pipelines: dict[int, list[Group]] = {}
+    for group in groups:
+        pipelines.setdefault(group.pipeline, []).append(group)
     for pipeline, position in sorted(stdin_pipelines.items()):
-        members = [group for group in groups if group.pipeline == pipeline]
+        members = pipelines[pipeline]
         code = [*(bodies[index] for group in members for index in group.bodies if index < len(bodies)),
                 *(text for group in members for text in group.here_strings),
                 *(word for group in members for word in group.words)]
@@ -725,12 +731,10 @@ def _group(tokens: list[str]) -> list[Group]:
     closed: int | None = None  # the number at the open of a group that just closed
     subshells: list[int] = []
     numbers = itertools.count(1)
+    lists = [0]  # where the command list of each open ( or { starts in groups; a & puts it in a subshell
+    functions: list[bool] = []  # whether each open { is a function body, which runs only when called
 
-    def merge(start: int) -> None:
-        nonlocal current
-        groups[:] = [group._replace(pipeline=min(group.pipeline, start)) if group.pipeline >= start else group
-                     for group in groups]
-        current = current._replace(pipeline=start)
+    merged: list[tuple[int, int]] = []  # (groups so far, their highest number from here on)
 
     i = 0
     while i < len(tokens):
@@ -762,6 +766,16 @@ def _group(tokens: list[str]) -> list[Group]:
                     if char == ")" and opened:
                         closed = opened.pop()
                 pipeline = current.pipeline + (0 if piped else 1)
+                del lists[max(len(lists) - token.count(")"), 1):]
+                if "&" in token.replace("&&", "").replace("|&", ""):
+                    level, number = max(len(subshells) - token.count(")"), 0), next(numbers)
+                    for index in range(max(lists[-1], len(groups) - 100), len(groups)):  # a longer list keeps its place
+                        scope = groups[index].scope
+                        groups[index] = groups[index]._replace(scope=(*scope[:level], number, *scope[level:]))
+                    lists[-1] = len(groups)
+                elif not piped and "&&" not in token and "||" not in token:
+                    lists[-1] = len(groups)
+                lists.extend(len(groups) for char in token if char == "(")
                 for char in token:
                     if char == "(" and len(subshells) < _MAX_SUBSHELLS:
                         subshells.append(next(numbers))
@@ -769,11 +783,24 @@ def _group(tokens: list[str]) -> list[Group]:
                         subshells.pop()
                 current = Group([], [], [], [], [], pipeline, tuple(subshells), piped)
                 if piped and closed is not None:
-                    merge(closed)  # (a; b) | c: a and b feed c too
+                    merged.append((len(groups), closed))  # (a; b) | c: a and b feed c too
+                    current = current._replace(pipeline=closed)
                 if piped or not any(char == ")" for char in token):
                     closed = None
                 opened.extend(current.pipeline for char in token if char == "(")
         else:
+            named = len(current.words) == 2 and current.words[0] == "function"
+            if token == "{" and (named or not current.words):
+                functions.append((named or (i > 0 and tokens[i - 1].startswith("()")))
+                                 and len(subshells) < _MAX_SUBSHELLS)
+                lists.append(len(groups))
+                if functions[-1]:
+                    subshells.append(next(numbers))
+                    current = current._replace(scope=tuple(subshells))
+            elif token == "}" and not current.words and functions:
+                del lists[max(len(lists) - 1, 1):]
+                if functions.pop() and subshells:
+                    subshells.pop()
             if not current.words and token == "{":
                 opened.append(current.pipeline)
             elif not current.words and token == "}" and opened:
@@ -784,6 +811,12 @@ def _group(tokens: list[str]) -> list[Group]:
         i += 1
     if any(current[:5]):
         groups.append(current)
+    highest = current.pipeline
+    for index in range(len(groups) - 1, -1, -1):  # once, at the end: a pass for each | is far too slow
+        while merged and merged[-1][0] > index:
+            highest = min(highest, merged.pop()[1])
+        if groups[index].pipeline > highest:
+            groups[index] = groups[index]._replace(pipeline=highest)
     return groups
 
 
@@ -1516,10 +1549,10 @@ class _Follower:
                 while end < len(text) and text[end] not in "$`":
                     end += 1
                 values = [text[i:end]]
-            if values is None:
+            if not values:  # unknown, or a loop over no words
                 outs = [out + (_UNKNOWN_NAME if out else _UNKNOWN) for out in outs]
             else:
-                count, longest = len(outs) * len(values), max(map(len, outs)) + max(map(len, values), default=0)
+                count, longest = len(outs) * len(values), max(map(len, outs)) + max(map(len, values))
                 self.spend(count - 1 + count * longest // 200)  # before the texts are built: A="$A$A" doubles
                 outs = [out + value for out in outs for value in values]
             i = end
@@ -1691,7 +1724,7 @@ class _Follower:
         before, pushes = shell.folders, name.startswith("push")
         if pushes and not args:  # swaps the two top folders
             shell.folders = shell.stack.pop() if shell.stack else [_UNKNOWN]
-        elif args[:1] == ["-"]:
+        elif args[:1] in (["-"], ["~-"]):
             shell.folders = shell.previous
         elif args and args[0].startswith("+"):
             shell.folders = [_UNKNOWN]
