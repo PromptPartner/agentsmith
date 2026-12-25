@@ -43,10 +43,10 @@ helpers and managed hooks native on macOS, Linux, and Windows without Git Bash o
   `--without-handoff-hooks` and `--without-ui-design-hook` remove them again.
 - `--with-hooks` installs the Python secret gate as a git pre-commit hook when no foreign hook would
   be overwritten.
-- `--with-guard` checks every Claude Code, Codex and FreeHand tool call before it runs
-  ([OpenClaw and Hermes](37-personal-assistants.md) are experimental). It blocks
+- `--with-guard` checks every Claude Code, Codex and FreeHand tool call before it runs. It blocks
   destructive Git, writes outside the project, secret reads and changes to the guard itself, and it
-  blocks the call when it cannot check it. It is a tripwire, not a boundary: a command it cannot see
+  blocks the call when it cannot check it. [OpenClaw and Hermes](37-personal-assistants.md) are
+  experimental, and for them the rule against writes outside the project is off. It is a tripwire, not a boundary: a command it cannot see
   through passes, and the sandbox is what stops it. Off by default; `--without-guard` removes it and
   puts the settings files back. See [the tool-call guard](../hooks/README.md#tool-call-guard).
 - Omitted `--safety` maps native clients to cautious approval/workspace settings;

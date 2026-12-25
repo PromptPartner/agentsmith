@@ -54,11 +54,22 @@ The plugins send each tool call to the same policy as the
 says "allow". It is blocked when the check finds a problem, crashes, takes too long, cannot start, or
 ends without an answer.
 
+**The rule against writes outside the project is off for the assistants.** A personal assistant works in
+your whole home folder, so the guard does not stop a write to `~/Documents` or `~/.zshrc`. The install
+says so too. The guard still protects its own files, the assistant's configuration and your keys.
+
 For the assistants, the guard also blocks:
 
 - reading `openclaw.json`, Hermes's `config.yaml` and `auth.json`, and AgentSmith's backups of them,
   because they hold tokens;
 - changing the OpenClaw configuration or user roles with the `gateway` tool;
+- switching off, removing or installing over the guard's plugin, with a tool or a command;
+- commands that start the assistant without its plugins, with another profile or with another home folder,
+  and commands that change its configuration from a file;
+- deleting or moving `~/.openclaw` or `~/.hermes`;
+- sending or opening a key file as media, an attachment or an image;
+- a patch with a file line that the guard does not know, and a relative path when Hermes does not say
+  which folder it is in;
 - key presses and raw bytes sent to a running terminal. The guard cannot read a command in them, so the
   assistant has to send text.
 
@@ -69,9 +80,14 @@ The guard has limits that you should know:
 - **Both tools run every call when the plugin is not loaded.** That happens when the plugin is switched
   off, and in Hermes also in safe mode. `agentsmith doctor --agent assistant --strict` finds a plugin
   that is switched off or changed. It reads files and cannot see whether a running assistant loaded it.
+- Because writes in your home folder are allowed, an assistant can change a shell start file such as
+  `~/.zshrc`. A setting there can start the assistant without plugins the next time.
+- A command that is typed into a running terminal in several pieces is checked piece by piece.
+- A file name in the assistant's chat answer, such as a `MEDIA:` line, is not a tool call. The guard does
+  not see it.
 - Another plugin that changes a call after the check is not checked again.
-- OpenClaw paths are judged from the installed workspace, and Hermes paths from the folder where Hermes
-  runs. AgentSmith manages one OpenClaw workspace at a time.
+- OpenClaw paths are judged from the installed workspace, and Hermes paths from the folder that the last
+  `cd` of the task left. AgentSmith manages one OpenClaw workspace at a time.
 
 ## Remove
 
@@ -83,9 +99,13 @@ agentsmith install --agent hermes --uninstall
 A file that nobody changed since the install gets its earlier bytes back, also a guard policy that you
 had before. In a file that you changed, only AgentSmith's part is removed, and `openclaw.json` keeps its
 layout when that is one of the common ones. When OpenClaw and Hermes use the same folder, the rules stay
-until the last of the two is removed. When `OPENCLAW_CONFIG_READONLY` or `OPENCLAW_NIX_MODE` is set,
-AgentSmith leaves `openclaw.json` alone and prints the step for you. Hermes rewrites `config.yaml` when it starts, so its uninstall often
-ends with one command for you: `hermes plugins disable agentsmith-guard`.
+until the last of the two is removed.
+
+When AgentSmith cannot edit `openclaw.json`, it stops before it removes anything. This happens when the
+file has comments, or when `OPENCLAW_CONFIG_READONLY` or `OPENCLAW_NIX_MODE` is set. The message names the
+file and the entries to take out. Take them out, then run the command again. Hermes rewrites `config.yaml`
+when it starts, so its uninstall often ends with one command for you:
+`hermes plugins disable agentsmith-guard`.
 
 AgentSmith keeps copies of the files it changed in `~/.agentsmith/assistant-backups/`. On macOS
 and Linux only you can read that folder. On Windows AgentSmith sets no access rights, so the folder has
@@ -107,9 +127,12 @@ For a comment of your own, doctor reports `assistant-rules-blocked` and names th
 | Claim | Evidence |
 |---|---|
 | Rules are in the prompt, skills are listed, the plugin is loaded | run of both pinned tools with a local stub model |
-| A denied command, a write to the assistant's configuration and a command that switches the plugin off are blocked; a normal command runs | the same runs |
-| Calls are blocked when the guard's Python is missing or hangs | the same runs |
-| `openclaw.json` gets its bytes back after uninstall | the same run |
-| Changed files, links, damaged records, skill findings, Windows paths | automated tests only |
+| OpenClaw: `git reset --hard`, a read of `openclaw.json`, a write to it as `file://` and as `@~/`, `openclaw config patch --file` and a move of `~/.openclaw` are blocked; a normal command and a normal write run | the same runs |
+| Hermes: a write to the plugin with `write_file` after a `cd`, a delete of it in a patch, and `rm -rf ~/.hermes` are blocked; a normal relative write runs | calls through Hermes's own tool function, without a model |
+| Calls are blocked when the guard's Python is missing or hangs | the installed Hermes plugin; automated tests for OpenClaw |
+| A second install changes nothing; `openclaw.json` and `config.yaml` get their bytes back after uninstall | the same runs |
+| The guard leaves Hermes's own plugins switched on | the plugin list before and after the install |
+| The other refusals above, changed files, links, damaged records, skill findings, Windows paths | automated tests only |
+| The gateway, chat apps and scheduled jobs | not tested |
 | A real model follows the rules or uses the skills well | not tested |
 | Linux and Windows with the real tools | not tested |
