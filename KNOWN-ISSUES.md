@@ -23,7 +23,21 @@ been authorized, so the entries are kept here.
   (`scripts/test-guard.py`, `tests/fixtures/guard/everyday.json`). The guard stays a filter for
   mistakes, not a sandbox: a path that the text does not spell out (`ls | xargs rm`, an array, a script
   argument), a writer the guard does not know (`curl -o`, `tar -x`), and `cd ~/.ssh && grep -r x .`
-  still pass.
+  still pass. `hooks/README.md` lists more forms that pass.
+
+- [ ] 2026-12-25 — Found in review: the guard has no limit on the time it needs for one command. Some
+  texts of 1,000,000 characters take longer than the hook's timeout of 30 seconds, and Codex lets a
+  call through when its hook fails. Measured on a laptop: `sudo ` repeated, 0.7 s for 100,000
+  characters, 3.1 s for 300,000 and 34 s for 1,000,000; `xargs ` repeated, 0.5, 2.2 and 23 s; one path
+  of `a/` repeated, 0.3, 2.1 and 24 s. v0.9.0 needs the same time for the first two at 300,000. No
+  everyday command comes near this length. Not changed: a limit has to choose between blocking a long
+  command and letting it pass unread.
+
+- [x] 2026-12-25 — Found in review: the guard in v0.8.0 and v0.9.0 took a long time for commands with many
+  piped groups, or with one very long path. `(a)|` repeated took more than 45 s for 100,000 characters,
+  `{ a; } | b;` 9,000 times 4 s, and a path of `$A/` repeated 21 s for 300,000 characters. Each pipe went
+  over all earlier commands again, and each part of a path copied the rest of the path. Fixed: now 0.4,
+  0.8 and 1.7 s (`scripts/test-guard.py`, `FollowingCostTests`).
 
 - [x] 2026-12-25 — `check xlsx` in v0.8.0 could make LibreOffice contact a server named in a workbook. Fixed in
   v0.9.0. Until you have v0.9.0, do not run `check xlsx` on files you do not trust. (In v0.8.0,
