@@ -803,6 +803,15 @@ class VerifyLockTests(unittest.TestCase):
         return subprocess.run([*command, *extra], cwd=self.root, env=self.env, capture_output=True, text=True,
                               encoding="utf-8", errors="replace", timeout=60)
 
+    def test_a_last_phase_without_a_line_end_still_runs(self) -> None:
+        (self.root / ".harness" / "verify.conf").write_text("first :: echo ran-first\nlast :: exit 1", encoding="utf-8", newline="")
+        for command in self.runners():
+            with self.subTest(runner=command[1]):
+                self.assertIn("last", self.run_gate(command, "--list").stdout)
+                result = self.run_gate(command)
+                self.assertIn("ran-first", result.stdout)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
     def test_a_second_gate_in_the_same_worktree_fails_fast_and_names_the_holder(self) -> None:
         for command in self.runners():
             with self.subTest(runner=command[1]):

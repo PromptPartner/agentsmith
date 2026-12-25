@@ -63,7 +63,7 @@ fi
 
 # Parse "Label :: command" lines (skip comments/blanks).
 LABELS=(); CMDS=(); IN_PACK=false; DECLARED="|"; NEEDS_CLI=""
-while IFS= read -r line; do
+while IFS= read -r line || [ -n "$line" ]; do
   [ -z "${line//[[:space:]]/}" ] && continue
   case "$line" in
     "# BEGIN AGENTSMITH PACK "*) IN_PACK=true ;;

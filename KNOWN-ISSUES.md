@@ -11,6 +11,10 @@ been authorized, so the entries are kept here.
   trial through a Git folder of its own, with new configuration and no hooks. A scenario's own verifier
   (`tests/grade.py`) that calls Git on the trial still has to take the same care.
 
+- [x] 2026-12-26 — Found in review: `scripts/verify.sh` skipped the last line of `.harness/verify.conf` when the
+  file did not end with a line end, so a failing last phase did not run and the script passed.
+  `agentsmith verify` reads that line. Fixed in the script, with a test for both.
+
 - [x] 2026-12-26 — Found in review: `agentsmith evaluate` threw away what a project's own verifier printed, so
   no record showed why a trial failed or that its grader could not read the result. It is now kept as
   `grader.txt` beside the other raw logs of the trial.
