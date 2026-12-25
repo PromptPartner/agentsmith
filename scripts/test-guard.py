@@ -12,13 +12,17 @@ import copy
 import hashlib
 import io
 import json
+import ntpath
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import time
+import types
 import unittest
 from unittest import mock
 
@@ -29,6 +33,7 @@ import guard_core  # noqa: E402
 
 GUARD = ROOT / "guard.py"
 VECTORS = json.loads((ROOT / "tests" / "fixtures" / "guard" / "vectors.json").read_text(encoding="utf-8"))
+VECTORS_DIR = ROOT / "tests" / "fixtures" / "guard"
 ADAPTERS = ("claude", "codex", "freehand")
 
 
@@ -614,6 +619,178 @@ class OutsideWriteOperandTests(GuardFixture):
                         """zsh -lc "w="'$(mktemp -d) && cp a "$w/check/"'"""):
             with self.subTest(command=command):
                 self.assertEqual(self.rule(command).action, "allow", self.rule(command).detail)
+
+
+class MovedFolderTests(GuardFixture):
+    """A cd or a variable in the same command moves a path; the guard's own files stay protected there."""
+
+    def test_a_write_to_a_protected_file_after_cd_or_through_a_variable_is_denied(self):
+        for command in ("cd .claude && echo x > settings.json", "cd .claude; rm settings.local.json",
+                        "pushd .codex && sed -i '' s/a/b/ hooks.json", "cd .agentsmith && echo x > guard-policy.json",
+                        "D=.claude; echo x > $D/settings.json", "S=settings.json; echo x > .claude/$S",
+                        "cd .claude && python3 -c \"open('settings.json','w')\"", 'sh -c "cd .claude && rm settings.json"',
+                        'cd "$ANY" && rm guard-policy.json', 'cd "$ANY/.claude" && echo x > settings.json',
+                        "cd .claude && echo 'x > settings.json", "cd .claude && rm *.json", "rm .claude/settings*",
+                        "git -C .claude checkout settings.json", "(cd src); (cd .claude && rm settings.json)",
+                        "for f in settings.json; do rm .claude/$f; done", 'D=.claude; cd "$D" && rm settings.json'):
+            with self.subTest(command=command):
+                decision = self.decide(command)
+                self.assertEqual((decision.action, decision.rule_id), ("deny", "guard-integrity"), decision.reason)
+
+    def test_a_secret_read_after_cd_is_denied(self):
+        for command in ("cd ~/.ssh && cat config", "D=~/.ssh; cat $D/config"):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command).rule_id, "secret-exposure")
+
+    def test_the_same_names_elsewhere_stay_allowed(self):
+        for command in ("cd src && echo x > settings.json", "cd .claude && cat settings.json",
+                        "D=src; echo x > $D/settings.json", "cd src && cat config", "cd .claude && echo x > notes.md",
+                        "rm *.json", "cd .claude && rm *.bak", "cd src && python3 -c \"print('settings')\"",
+                        "cd .claude && python3 -c 'print(1)'", "cd src && python3 build.py > out.log",
+                        "cd ~/.ssh && ls | head -5", 'cd "$ANY" && python3 -c "open(\'settings.json\', \'w\')"'):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command).action, "allow", self.decide(command).reason)
+
+
+    def test_a_common_name_in_a_folder_the_text_does_not_name_is_not_taken_for_a_client_file(self):
+        # settings.json and config.json are in most projects; only .claude in the text makes one a hook file.
+        policy = self.compiled({"rules": {"outside-write": "off"}})
+        for command in ('cd "$ANY" && echo x > settings.json', 'cd "$ANY" && rm -rf *',
+                        'cd "$(git rev-parse --show-toplevel)" && echo x > config.toml'):
+            with self.subTest(command=command):
+                self.assertEqual(self.judge(policy, command).action, "allow")
+
+    def judge(self, policy, command):
+        return guard_core.decide(policy, {"kind": "shell", "command": command, "cwd": str(self.root)})
+
+
+class EverydayCommandTests(GuardFixture):
+    """The guard is only kept on when it does not stop ordinary work: tests/fixtures/guard/everyday.json."""
+
+    def setUp(self):
+        super().setUp()
+        self.everyday = json.loads((VECTORS_DIR / "everyday.json").read_text(encoding="utf-8"))
+        # As in a --global install: the client files are listed, and outside-write is off.
+        listed = [str(self.root / ".codex-home" / name) for name in ("hooks.json", "config.toml")]
+        listed.append(str(self.root / ".freehand-home" / "config.json"))
+        self.wide = self.compiled({"rules": {"outside-write": "off"}, "protected_paths": listed})
+        self.project = self.compiled({"protected_paths": listed})
+
+    def judge(self, policy, command):
+        return guard_core.decide(policy, {"kind": "shell", "command": command, "cwd": str(self.root)})
+
+    def test_everyday_commands_stay_allowed(self):
+        self.assertGreater(len(self.everyday["allowed"]), 300)
+        for command in self.everyday["allowed"]:
+            with self.subTest(command=command):
+                decision = self.judge(self.wide, command)
+                self.assertEqual(decision.action, "allow", decision.reason)
+                # In a project, outside-write may block it, as before; the two other rules must not.
+                self.assertIn(self.judge(self.project, command).rule_id, (None, "outside-write"))
+
+    def test_each_intended_change_is_denied_by_its_rule(self):
+        for change in self.everyday["intended"]:
+            for command in change["commands"]:
+                with self.subTest(change=change["change"], command=command):
+                    decision = self.judge(self.wide, command)
+                    self.assertEqual((decision.action, decision.rule_id), ("deny", change["rule_id"]))
+
+    def test_what_was_denied_before_stays_denied(self):
+        # Here-documents in quotes, $(...), backticks and nested scripts among them.
+        for rule_id, commands in self.everyday["denied"].items():
+            for command in commands:
+                with self.subTest(command=command):
+                    decision = self.judge(self.wide, command)
+                    self.assertEqual(decision.action, "deny")
+                    self.assertIn(decision.rule_id, (rule_id, "guard-integrity"))  # which wins a tie
+
+
+
+class WindowsPathTests(GuardFixture):
+    """Windows puts a drive in front of /folder, also when this test runs on another system."""
+
+    def windows_hits(self, command):
+        paths = types.SimpleNamespace(**{name: getattr(ntpath, name) for name in (
+            "isabs", "join", "normpath", "normcase", "dirname", "basename", "splitdrive")})
+        paths.expanduser = lambda path: re.sub(r"^~", lambda _: "C:/Users/user", path)
+        paths.realpath = ntpath.normpath
+        system = types.SimpleNamespace(path=paths, sep="\\", name="nt", environ={})
+        policy = self.compiled()
+        with mock.patch.object(guard_core, "os", system):
+            return guard_core._followed_hits(policy, command, "D:\\work\\project")
+
+    def test_a_guard_file_in_a_folder_the_text_does_not_name_is_denied(self):
+        for command in ('cd "$ANY" && rm guard-policy.json', 'cd "$X" && rm -f settings.local.json',
+                        "cd .claude && echo x > settings.json"):
+            with self.subTest(command=command):
+                self.assertEqual([hit[0] for hit in self.windows_hits(command)], ["guard-integrity"])
+
+    def test_an_ordinary_file_there_is_allowed(self):
+        for command in ('cd "$X" && rm -f settings.json', 'cd "$X" && echo x > app.json', "cd src && rm -f a.json"):
+            with self.subTest(command=command):
+                self.assertEqual(self.windows_hits(command), [])
+
+
+class FollowingCostTests(GuardFixture):
+    """A hook runs before every call: following cd and variables has a fixed limit of steps."""
+
+    def commands(self):
+        words = " ".join(f"w{index}" for index in range(300))
+        return {
+            "a reused variable and cd": "\n".join(
+                f'X=y{index}; cd "$X"; cp a.json "b/$X.json"; cat "$X"' for index in range(2000)),
+            "nested loops": f"cd a; for a in {words}; do for b in {words}; do rm $a/$b; done; done",
+            "a doubling variable": "A=x\n" + 'A="$A$A"\n' * 60 + "rm $A",
+            "many operands": f"cd a; rm {words * 40}",
+            "ever deeper folders": "\n".join(["cd abcdefgh; rm x"] * 3000),
+            "a long program": "cd a; python3 - <<'EOF'\n" + "open('f.json', 'w')\n" * 5000 + "EOF",
+        }
+
+    def test_the_work_for_one_call_is_bounded(self):
+        policy = self.compiled({"rules": {"outside-write": "off"}})
+        for name, command in self.commands().items():
+            with self.subTest(case=name):
+                parsed = guard_core.parse_shell(command, whole_words=True)
+                follower = guard_core._Follower(policy, str(self.root))
+                with mock.patch.object(guard_core, "_resolve", wraps=guard_core._resolve) as resolve:
+                    try:
+                        follower.hits(parsed)
+                    except guard_core._TooMuch:
+                        pass
+                self.assertLessEqual(resolve.call_count, guard_core._MAX_STEPS)
+                started = time.monotonic()
+                guard_core.decide(policy, {"kind": "shell", "command": command, "cwd": str(self.root)})
+                self.assertLess(time.monotonic() - started, 15)  # under 1 s on a laptop
+
+    def test_a_group_piped_on_costs_one_pass(self):
+        # v0.9.0 went over all commands again for each |: 20 s and more for 100,000 characters.
+        policy = self.compiled({"rules": {"outside-write": "off"}})
+        for name, command in {"( ) in a pipe": "(a)|" * 24_000 + "a",
+                              "{ } in a pipe": "{ a; } | b;" * 9_000,
+                              "nested groups": "(x;" * 4_000 + "a;" * 20_000 + ")|b;" * 4_000}.items():
+            with self.subTest(case=name):
+                started = time.monotonic()
+                guard_core.decide(policy, {"kind": "shell", "command": command, "cwd": str(self.root)})
+                self.assertLess(time.monotonic() - started, 15)  # under 1 s on a laptop
+        groups = guard_core._group("( a ; { b ; c ; } | d ; ) | e ; f".split())
+        self.assertEqual([group.pipeline for group in groups], [groups[0].pipeline] * 6 + [groups[-1].pipeline])
+        self.assertNotEqual(groups[0].pipeline, groups[-1].pipeline)
+
+    def test_past_the_limit_the_other_checks_still_decide(self):
+        policy = self.compiled({"rules": {"outside-write": "off"}})
+        long = self.commands()["a reused variable and cd"]
+        for ending, action in (("", "allow"), ("\nrm .claude/settings.json", "deny"), ("\ngit reset --hard", "deny"),
+                               ("\ncd ~/app/.claude; rm settings.json", "allow")):
+            with self.subTest(ending=ending):
+                event = {"kind": "shell", "command": long + ending, "cwd": str(self.root)}
+                self.assertEqual(guard_core.decide(policy, event).action, action)
+
+    def test_a_very_long_text_is_not_split_a_second_time(self):
+        policy = self.compiled({"rules": {"outside-write": "off"}})
+        event = {"kind": "shell", "command": "cd " + "a/" * guard_core._MAX_TEXT + "; rm x", "cwd": str(self.root)}
+        with mock.patch.object(guard_core, "parse_shell", wraps=guard_core.parse_shell) as parse:
+            self.assertEqual(guard_core.decide(policy, event).action, "allow")
+        self.assertEqual(parse.call_count, 1)
 
 
 class ContrastTests(unittest.TestCase):

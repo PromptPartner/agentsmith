@@ -19,6 +19,58 @@ been authorized, so the entries are kept here.
   direction: accept both versions, require `mcp.json` and `hooks.json` to name the version
   `plugin.json` names, and check hook commands like the hooks of a Claude plugin.
 
+- [ ] 2026-12-25 — Found in review: two forms of a write to a protected file that the guard allows, and one
+  harmless form it blocks. (1) On Windows, a Git Bash drive path to a file that is protected only by its
+  full path, such as `rm /d/cx/hooks.json` when `CODEX_HOME` is `D:\cx`; `rm D:/cx/hooks.json` is blocked.
+  Files in `.claude`, `.codex` and `.agentsmith` are not affected. (2) `cd .claude && copy C:\x\settings.json .`
+  is allowed, but the same command with `cp` is blocked. (3) `copy` with a protected file as its source, such
+  as a backup of `settings.json`, is blocked although it changes nothing there. v0.9.0 does the same in all
+  three. Fix direction: read `/d/...` as `D:/...` on Windows, and give `copy` the rules of `cp`.
+
+- [ ] 2026-12-25 — Found when CI was started by hand for a release branch: the `native work-graph lifecycle`
+  jobs fail on all three systems. They run only on `workflow_dispatch` and last ran in September 2026. The
+  recorder refuses a phase with skipped tests, and the suite now skips tests on every system. On Windows
+  `test_verification_policy_and_baseline_tests_cannot_be_weakened` fails too, at the comparison of a file
+  hash. No pull request and no release depends on these jobs. Fix direction: let the recorder name the
+  skipped tests it accepts, and find out whether line endings change the hash on Windows.
+
+- [x] 2026-12-25 — Found in review: two ways an install damaged or lost the person's text in a rules file.
+  (1) A backslash in the operator bio (`C:\Users\user`) stopped every later install or `profiles switch`
+  with a Python error, or put a second copy of the block inside the first, because the new block was
+  used as a regular-expression replacement. Affected: v0.2.0 to v0.9.0. (2) `install --uninstall` on a
+  file whose end marker was gone cut the text at a wrong place and could write part of it twice.
+  Affected: v0.5.0 to v0.9.0; the backup next to the file holds the original. Fixed: the block is put
+  in as plain text, and an uninstall refuses a damaged block, names the file, and removes nothing
+  (`scripts/test-first-verified-loop-contracts.py`).
+
+- [x] 2026-12-25 — Found in review: the guard read a relative path from the folder the call started in,
+  also after a `cd` in the same command. `cd .claude && echo x > settings.json`, `D=.claude; echo x >
+  $D/settings.json` and `cd ~/.ssh && cat config` were allowed, so a session could rewrite its own hook
+  configuration or guard policy, or read a key folder. Affected: every client in v0.8.0 and v0.9.0,
+  the two releases with the guard. `update` keeps the old guard; run `install --with-guard` again to
+  get the fixed one. Fixed: guard-integrity and secret-exposure follow `cd`, `pushd`, `popd`, `( )`
+  and the variables the text sets. After a `cd` to a folder the text does not name (`cd "$DIR"`), only
+  names that belong to the guard are denied, so `cd "$DIR" && echo x > settings.json` is still allowed.
+  Over 400 everyday commands that v0.9.0 allows are kept as a test and stay allowed
+  (`scripts/test-guard.py`, `tests/fixtures/guard/everyday.json`). The guard stays a filter for
+  mistakes, not a sandbox: a path that the text does not spell out (`ls | xargs rm`, an array, a script
+  argument), a writer the guard does not know (`curl -o`, `tar -x`), and `cd ~/.ssh && grep -r x .`
+  still pass. `hooks/README.md` lists more forms that pass.
+
+- [ ] 2026-12-25 — Found in review: the guard has no limit on the time it needs for one command. Some
+  texts of 1,000,000 characters take longer than the hook's timeout of 30 seconds, and Codex lets a
+  call through when its hook fails. Measured on a laptop: `sudo ` repeated, 0.7 s for 100,000
+  characters, 3.1 s for 300,000 and 34 s for 1,000,000; `xargs ` repeated, 0.5, 2.2 and 23 s; one path
+  of `a/` repeated, 0.3, 2.1 and 24 s. v0.9.0 needs the same time for the first two at 300,000. No
+  everyday command comes near this length. Not changed: a limit has to choose between blocking a long
+  command and letting it pass unread.
+
+- [x] 2026-12-25 — Found in review: the guard in v0.8.0 and v0.9.0 took a long time for commands with many
+  piped groups, or with one very long path. `(a)|` repeated took more than 45 s for 100,000 characters,
+  `{ a; } | b;` 9,000 times 4 s, and a path of `$A/` repeated 21 s for 300,000 characters. Each pipe went
+  over all earlier commands again, and each part of a path copied the rest of the path. Fixed: now 0.4,
+  0.8 and 1.7 s (`scripts/test-guard.py`, `FollowingCostTests`).
+
 - [x] 2026-12-25 — `check xlsx` in v0.8.0 could make LibreOffice contact a server named in a workbook. Fixed in
   v0.9.0. Until you have v0.9.0, do not run `check xlsx` on files you do not trust. (In v0.8.0,
   `agentsmith check --help` and the docs list the command.) Found in review and reproduced with a local listener, in two steps.
