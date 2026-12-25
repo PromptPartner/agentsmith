@@ -17,6 +17,10 @@ The copy that `install` puts in a project can export too. It does not hold the s
 ships, so it cannot tell you that a skill or connector has a name `install --pack` would refuse;
 the output says so.
 
+**Claude Code reads only the skills of an exported plugin.** It does not read this layout's manifest or
+connectors, so an export is not a full Claude Code plugin. [Which tools read it](#which-tools-read-it)
+has the details.
+
 ## What the plugin holds
 
 | From the pack | In the plugin |
@@ -37,9 +41,11 @@ The output has one `Not carried` line for each of these:
 - **Verify phases.** The format has no place for checks. Whoever installs the plugin gets the
   skills without the checks that `agentsmith verify` would run.
 - **Other pack files**, such as the scripts the verify phases run.
-- **A connector that runs a project file**, for example `.agentsmith/packs/my-pack/server.js` or
-  `./server.js`. A plugin's server starts in the plugin folder, where that file is missing. A bare
-  file name such as `server.js` is not recognized, so check those connectors yourself.
+- **A connector whose command names a project file or a pack file left behind**, for example
+  `.agentsmith/packs/my-pack/server.js`, `./server.js` or `server/index.js`. A plugin's server starts
+  in the plugin folder, where that file is missing. A file inside a skill folder is carried, so a
+  connector may name `${PLUGIN_ROOT}/skills/my-skill/server.js`. A bare name that is not in the pack,
+  such as `other.js`, is not recognized.
 
 A `Note` line names each skill line that mentions a path under `.agentsmith/`. The description in
 `plugin.json` is the pack's own; if it promises a profile or checks, edit it before you share the
@@ -50,9 +56,12 @@ plugin.
 Everyone who gets a plugin can read every file in it. The export therefore accepts only an
 environment reference as the value of an `env` or `headers` entry: `${NAME}`, or in a header
 `Bearer ${NAME}` (also `Basic` and `Token`). Any other value is refused, also a harmless one such
-as `info`, because no check can tell a setting from a secret every time. The audit also refuses
-credentials it recognizes in a connector's arguments and URL. It cannot recognize every one, so
-read those before you share a plugin.
+as `info`, because no check can tell a setting from a secret every time.
+
+In connector arguments and URLs, in skill files and in the manifest, the audit refuses only the
+credentials it recognizes. It misses, for example, a secret in a URL path, one behind an unknown
+option, a password in a skill's `.env` file, or one in the pack description. Read all of these
+before you share a plugin. A `Note` line reminds you when the plugin has connectors.
 
 Agent Plugins clients replace only `${PLUGIN_ROOT}` and `${PLUGIN_DATA}`. They pass any other
 reference to the server as plain text: Codex 0.180.0 started a test server with the text

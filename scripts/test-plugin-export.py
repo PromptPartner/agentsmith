@@ -11,9 +11,11 @@ _fixture_git.isolate()
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -139,6 +141,42 @@ class ExportTests(ExportTestCase):
         self.assertEqual(set(tree(self.output)), {"plugin.json", "mcp.json", "skills/reconcile/SKILL.md"})
         self.assertEqual(list(json.loads((self.output / "mcp.json").read_bytes())["mcpServers"]), ["ledger"])
 
+    def test_a_connector_that_names_an_uncarried_file_is_left_out(self) -> None:
+        cases = (("node", "server/index.js"), ("node", "server"), ("node", "${PLUGIN_ROOT}/server/index.js"), ("node", ".."),
+                 ("node", "--import=./a.js?x=1"), ("node", "-r./hook.js"), ("node", "${PWD}/a.js"), ("node", ".agentsmith"),
+                 ("node", "."), ("node", "server/../server/index.js"), ("server/run", "x"))
+        for index, (command, argument) in enumerate(cases):
+            with self.subTest(command=command, argument=argument):
+                self.write(HEAD + f'\n[connectors.local]\ncommand = "{command}"\nargs = ["{argument}"]\n',
+                           {"server/index.js": b"//\n", "server/run": b"x\n"})
+                self.output = self.root / f"out-{index}"
+                self.assertIn("Not carried: connector local", self.exported())
+                self.assertFalse((self.output / "mcp.json").exists())
+
+    def test_a_connector_that_names_a_carried_file_stays(self) -> None:
+        for index, argument in enumerate(("${PLUGIN_ROOT}/skills/reconcile/serve.py", "./skills/reconcile/serve.py",
+                                          "skills/reconcile/serve.py", "${PLUGIN_DATA}/cache")):
+            with self.subTest(argument):
+                self.write(HEAD + f'\n[connectors.local]\ncommand = "python3"\nargs = ["{argument}"]\n',
+                           {"skills/reconcile/serve.py": b"print('ok')\n", "checks/a.py": b"print('ok')\n"})
+                self.output = self.root / f"out-{index}"
+                self.exported()
+                self.assertTrue((self.output / "mcp.json").exists())
+
+    def test_the_output_asks_for_a_review_of_arguments_and_urls(self) -> None:
+        self.write(HEAD + STDIO + REMOTE)
+        text = self.exported()
+        self.assertIn("read the arguments and URLs of ledger, reports", text)
+
+    def test_a_console_that_cannot_print_the_path_still_gets_the_whole_report(self) -> None:
+        self.write(HEAD + 'profile = "profile.md"\n', {"profile.md": b"## Data work\n"})
+        for encoding in ("cp1252", "ascii"):
+            with self.subTest(encoding):
+                self.env["PYTHONIOENCODING"] = encoding
+                result = self.run_export(self.root / f"{encoding}-\u6f22")
+                self.assertEqual(result.returncode, 0, result.stderr[-400:])
+                self.assertIn("Not carried: profile overlay", result.stdout)
+
     def test_without_connectors_there_is_no_mcp_json(self) -> None:
         self.write()
         self.assertNotIn("Not carried", self.exported())
@@ -190,6 +228,13 @@ class RefusalTests(ExportTestCase):
         self.write()
         self.refused("inside the pack", output=self.pack / "out")
         self.refused("does not exist", output=self.root / "missing" / "out")
+
+    def test_letter_case_does_not_hide_that_the_output_is_inside_the_pack(self) -> None:
+        self.write()
+        other = self.root / "PACK-SRC"
+        if not other.exists():
+            self.skipTest("this file system tells upper and lower case apart")
+        self.refused("inside the pack", output=other / "out")
 
     def test_only_environment_references_reach_env_and_headers(self) -> None:
         # Built here so no secret-shaped text is committed; the second value looks harmless on purpose.
@@ -245,6 +290,53 @@ class RefusalTests(ExportTestCase):
 class ModuleTests(ExportTestCase):
     def build(self) -> "plugin_export.Plugin":
         return plugin_export.build(packs.load(self.pack, origin="path", audit_module=artifact_audit), artifact_audit)
+
+    def test_a_folder_that_appears_during_the_write_is_kept(self) -> None:
+        self.write()
+        plugin = self.build()
+        real = plugin_export.write_files
+        for content in ({}, {"theirs.txt": b"someone else"}):
+            with self.subTest(content=content):
+                def interfere(files: dict, root: Path) -> None:
+                    real(files, root)
+                    self.output.mkdir(exist_ok=True)
+                    for name, data in content.items():
+                        (self.output / name).write_bytes(data)
+                with mock.patch.object(plugin_export, "write_files", interfere):
+                    with self.assertRaisesRegex(packs.PackError, "already exists"):
+                        plugin_export.write(plugin, self.output)
+                self.assertEqual(tree(self.output), content)
+                self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["home", "pack-src", "plugin-out"])
+
+    @unittest.skipIf(os.name == "nt", "Windows claims no name before the rename")
+    def test_an_interruption_at_the_rename_leaves_no_empty_folder(self) -> None:
+        self.write()
+        plugin = self.build()
+        with mock.patch.object(plugin_export.os, "rename", side_effect=SystemExit(143)):
+            with self.assertRaises(SystemExit):
+                plugin_export.write(plugin, self.output)
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["home", "pack-src"])
+
+    @unittest.skipIf(os.name == "nt", "Windows ends a process without a signal it could handle")
+    def test_a_termination_signal_leaves_nothing_behind(self) -> None:
+        self.write()
+        before = signal.getsignal(signal.SIGTERM)
+        def stop(files: dict, root: Path) -> None:
+            (root / "partial.txt").write_bytes(b"x")
+            os.kill(os.getpid(), signal.SIGTERM)
+            threading.Event().wait(5)
+        plugin = self.build()
+        # Without a handler SIGTERM would end this test run, so the outer one turns that into a failure.
+        signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(AssertionError("SIGTERM was not handled")))
+        try:
+            with mock.patch.object(plugin_export, "build", return_value=plugin), \
+                    mock.patch.object(plugin_export, "write_files", stop):
+                with self.assertRaises(SystemExit) as raised:
+                    plugin_export.export(self.pack, self.output, audit_module=artifact_audit)
+        finally:
+            signal.signal(signal.SIGTERM, before)
+        self.assertEqual(raised.exception.code, 128 + signal.SIGTERM)
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["home", "pack-src"])
 
     def test_a_failed_write_removes_only_the_new_folder(self) -> None:
         self.write()

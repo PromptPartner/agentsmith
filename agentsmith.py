@@ -10070,6 +10070,7 @@ def cmd_pack_lock(args: argparse.Namespace) -> int:
 
 def cmd_export(args: argparse.Namespace) -> int:
     """`export plugin`: write a pack folder as an Agent Plugins folder."""
+    tolerate_narrow_stdout()
     sys.dont_write_bytecode = True
     packs = packs_module()
     import artifact_audit

@@ -14,14 +14,18 @@ The target is 1.0.0 because Codex documents that version and Codex 0.180.0 refus
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import shutil
+import signal
 import tempfile
-from typing import Any, Iterable
+import threading
+from typing import Any, Iterable, Iterator
 
 import packs
 
@@ -46,10 +50,24 @@ class Plugin:
         return [line.encode("ascii", "backslashreplace").decode("ascii") for line in lines]
 
 
-def names_project_file(word: str) -> bool:
-    """True when a command word points at a file of the project the pack was meant to be installed in."""
-    value = word.rsplit("=", 1)[-1].replace("\\", "/")
-    return value.startswith(("./", "../")) or ".agentsmith/" in value
+def names_missing_file(word: str, pack_files: Iterable[str], carried: Iterable[str]) -> bool:
+    """True when a command word names a file or folder the plugin does not hold: one of the project the
+    pack was meant to be installed in, or a pack file that stays behind. The server starts in the plugin
+    folder, so a relative path is read from there."""
+    word = re.sub(r"^-[A-Za-z](?=\.{1,2}/)", "", word.replace("\\", "/"))  # -r./hook.js
+    for value in {word, word.partition("=")[2]}:
+        value = value.partition("?")[0]
+        rooted = value.startswith(("./", "${PLUGIN_ROOT}/"))
+        path = posixpath.normpath(value.removeprefix("${PLUGIN_ROOT}/")) if value else ""
+        if (path in {".", "..", ".agentsmith"} or path.startswith("../") or ".agentsmith/" in path
+                or re.match(r"(?:\$\{?(?:PWD|CLAUDE_PROJECT_DIR)\b)", value)):
+            return True
+
+        def held(files: Iterable[str]) -> bool:
+            return any(file == path or file.startswith(path + "/") for file in files)
+        if path and not held(carried) and (rooted or held(pack_files)):
+            return True
+    return False
 
 
 def server_entry(name: str, connector: dict[str, Any]) -> dict[str, Any]:
@@ -99,9 +117,10 @@ def build(pack: packs.Pack, audit_module: Any) -> Plugin:
     servers: dict[str, Any] = {}
     for name, connector in pack.connectors.items():
         entry = server_entry(name, connector)
-        if "command" in entry and any(map(names_project_file, [entry["command"], *entry.get("args", [])])):
-            plugin.not_carried.append(f"connector {name}; it runs a project file, and a plugin's server starts in the "
-                                      "plugin folder, where that file is missing")
+        if "command" in entry and any(
+                names_missing_file(word, pack.files, plugin.files) for word in [entry["command"], *entry.get("args", [])]):
+            plugin.not_carried.append(f"connector {name}; its command names a project or pack file, and a plugin's server "
+                                      "starts in the plugin folder, where that file is missing")
             continue
         servers[name] = entry
         references = {match.group(0) for match in audit_module.ENV_REFERENCE.finditer(json.dumps(entry))}
@@ -113,6 +132,9 @@ def build(pack: packs.Pack, audit_module: Any) -> Plugin:
     if pack.profile is not None or pack.verify:
         plugin.notes.append("plugin.json has the pack's own description; edit it if it promises a part named above")
     if servers:
+        plugin.notes.append(f"read the arguments and URLs of {', '.join(servers)} in mcp.json before you share the plugin: "
+                            "the audit knows common credential forms only, not a secret in a URL path or behind an "
+                            "unknown option")
         plugin.files["mcp.json"] = (render({"$schema": schema + "mcp.schema.json", "mcpServers": servers}), False)
     plugin.not_carried += [f"pack file {relative}" for relative in sorted(set(pack.files) - used)]
     if not pack.skills and not servers:
@@ -144,30 +166,80 @@ def write_files(files: dict[str, tuple[bytes, bool]], root: Path) -> None:
         path.chmod(0o755 if executable else 0o644)
 
 
-def write(plugin: Plugin, output: Path) -> None:
-    """Write into a folder this call creates. mkdir fails on anything already there, so no file of the
-    person's can be replaced; after an error only the new folder is removed."""
+def put_in_place(built: Path, output: Path) -> None:
+    """Rename built to output, never onto anything already there. A POSIX rename replaces an empty folder,
+    so the name is claimed with mkdir first, which only one process can win; if a file arrives in the
+    claimed folder the rename fails and rmdir leaves that folder alone. Windows refuses any existing name."""
+    claimed = False
     try:
-        output.mkdir()
-    except FileExistsError as exc:
-        raise packs.PackError(f"{output} already exists; name a new folder") from exc
-    except FileNotFoundError as exc:
-        raise packs.PackError(f"{output.parent} does not exist; create it first") from exc
-    try:
-        write_files(plugin.files, output)
-    except BaseException:
-        shutil.rmtree(output, ignore_errors=True)
+        if os.name != "nt":
+            output.mkdir()
+            claimed = True
+        os.rename(built, output)
+    except BaseException as exc:
+        if claimed:
+            try:
+                output.rmdir()
+            except OSError:
+                pass
+        if isinstance(exc, OSError) and os.path.lexists(output):
+            raise packs.PackError(f"{output} already exists; name a new folder") from exc
         raise
+
+
+def write(plugin: Plugin, output: Path) -> None:
+    """Build the plugin in a temporary folder beside output, then rename it into place, so output is
+    either complete or absent and cleaning up touches only that temporary folder."""
+    if not output.parent.is_dir():
+        raise packs.PackError(f"{output.parent} does not exist or is not a folder; create it first")
+    staging: str | None = None
+    try:
+        staging = tempfile.mkdtemp(prefix=".agentsmith-export-", dir=output.parent)
+        built = Path(staging) / "plugin"
+        built.mkdir()  # mkdtemp folders are private; this one gets the person's usual mode
+        write_files(plugin.files, built)
+        put_in_place(built, output)
+    finally:
+        if staging is not None:
+            shutil.rmtree(staging, ignore_errors=True)
+
+
+@contextmanager
+def termination_unwinds() -> Iterator[None]:
+    """Turn SIGTERM into SystemExit, so that the temporary folders are removed on the way out."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def stop(number: int, _frame: Any) -> None:
+        raise SystemExit(128 + number)
+    before = signal.signal(signal.SIGTERM, stop)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, before if before is not None else signal.SIG_DFL)
+
+
+def inside(folder: Path, output: Path) -> bool:
+    """Whether output lies in folder, by file identity: names differ in case or Unicode form on some systems."""
+    for parent in output.resolve().parents:
+        try:
+            if os.path.samefile(parent, folder):
+                return True
+        except OSError:
+            continue  # a parent that does not exist yet
+    return False
 
 
 def export(source: Path, output: Path, *, audit_module: Any, reserved_skills: Iterable[str] = (),
            reserved_connectors: Iterable[str] = ()) -> Plugin:
-    if source.resolve() in output.resolve().parents:
+    if inside(source, output):
         raise packs.PackError(f"{output} is inside the pack; name a folder outside it")
     if os.path.lexists(output):
         raise packs.PackError(f"{output} already exists; name a new folder")
-    pack = packs.load(source, origin="path", audit_module=audit_module, reserved_skills=reserved_skills,
-                      reserved_connectors=reserved_connectors)
-    plugin = build(pack, audit_module)
-    write(plugin, output)
+    with termination_unwinds():
+        pack = packs.load(source, origin="path", audit_module=audit_module, reserved_skills=reserved_skills,
+                          reserved_connectors=reserved_connectors)
+        plugin = build(pack, audit_module)
+        write(plugin, output)
     return plugin
