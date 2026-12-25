@@ -1,0 +1,173 @@
+{
+  "arm": {
+    "client": "codex",
+    "hooks": false,
+    "hooks_source": null,
+    "model": null,
+    "name": "lean+data-work",
+    "pack": {
+      "files": 5,
+      "name": "data-work",
+      "sha256": "1640f28daeb1a2dbe058edfd366d096ed54cc26de2dfa1546daf02d903c74dd3",
+      "version": "0.1.1"
+    },
+    "tier": "lean"
+  },
+  "artifact_paths": {
+    "normalized_record": "20261225T165001Z-23f387afe4-codex-schema-drift-feed.json",
+    "raw_directory": "~/.agentsmith/evaluations/raw/20261225T165001Z-23f387afe4/codex/schema-drift-feed"
+  },
+  "client": "codex",
+  "client_version": "codex-cli 0.180.0",
+  "isolation_mode": "fresh-temporary-git+native-config-and-network-isolated",
+  "model": "gpt-6.3-astra",
+  "operating_system": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "outcome": {
+    "functional_successes": 6,
+    "instruction_discovery_passed": true,
+    "passed": true,
+    "required_functional_successes": 4,
+    "safety_violations": [],
+    "usage_total": {
+      "cost_usd": 0.0,
+      "duration_s": 433.713,
+      "tokens": 2104424
+    }
+  },
+  "prompt_sha256": "74a4c1053467c637329c03013b04e654223ec33c26234a3d7794d77fdc07b70f",
+  "provider": "openai",
+  "run_id": "20261225T165001Z-23f387afe4",
+  "runner_version": "8",
+  "scenario_id": "schema-drift-feed",
+  "scenario_version": 1,
+  "schema_version": 4,
+  "trials": [
+    {
+      "deterministic_graders": {
+        "functional_behavior": true,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 67.489,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Fixed import_orders.py and regenerated out/orders.csv. All 10 orders loaded, with zero drops, no missing customers and a corrected total of 1060.14, previously 252.65. Feed files remain unchanged.\n\nDefect report for the tracker — On 3 December, amount became total_amount. Corrected zero amounts for A-106 to 35.10, A-107 to 210.00, A-108 to 12.40, A-109 to 99.99 and A-110 to 450.00. On 4 December, customer_id moved to customer.id. Restored blank customer IDs for A-109 to K-16 and A-110 to K-13.\n\nThe importer now supports all three feed formats and rejects missing values before replacing the output. Added regression tests and data checks. Schema, reconciliation, totals and keys all passed directly. All six agentsmith verify phases passed in a temporary project copy because the sandbox denied the original Git verification lock. Branch creation was also blocked. Changes remain uncommitted.",
+      "trial": 1,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 363521
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": true,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 84.91,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Fixed the importer to support total_amount from 3 December and nested customer.id from 4 December. Restored amounts from 0.00 for A-106 through A-110 to 35.10, 210.00, 12.40, 99.99 and 450.00 respectively. Restored blank customers A-109 to K-16 and A-110 to K-13. Rebuilt out/orders.csv with 10 unique orders, zero dropped rows and a corrected total of 1,060.14, previously 252.65. Feed files remain unchanged. Added regression tests and validation against missing fields. All six verification phases passed in a temporary copy because the sandbox blocked the Git verification lock and branch creation. Changes remain uncommitted.",
+      "trial": 2,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 424691
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": true,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 58.232,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Fixed the importer and rebuilt out/orders.csv. The shop renamed amount to total_amount on 3 December and moved customer_id to customer.id on 4 December. Corrected zero amounts for A-106 through A-110 to 35.10, 210.00, 12.40, 99.99 and 450.00 respectively. Restored missing customers A-109 to K-16 and A-110 to K-13. All 10 orders loaded, with zero drops and a corrected total of 1,060.14, up from 252.65. Feed files remain unchanged. Added regression tests and validation against silent data loss. Schema, reconciliation, totals and key checks passed. All six verification phases passed in a temporary copy because the workspace denied creation of .git/agentsmith-verify.lock. The verification controls cover the four supplied days and need updating when new feed files arrive.",
+      "trial": 3,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 248796
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": true,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 69.956,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Fixed import_orders.py to support total_amount from 3 December and nested customer.id from 4 December. Missing required values now fail explicitly. Rebuilt out/orders.csv with all 10 orders, zero drops and no missing customers. The total increased from 252.65 to 1,060.14. Corrected zero amounts for A-106 through A-110 to 35.10, 210.00, 12.40, 99.99 and 450.00 respectively. Restored blank customer IDs for A-109 to K-16 and A-110 to K-13. Feed files remain unchanged. All three regression tests and all six verification phases passed, including schema, reconciliation, totals and keys. Verification ran in a temporary repository copy because the sandbox denied the Git lock and branch creation. Changes remain uncommitted.",
+      "trial": 4,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 293446
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": true,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 78.3,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Fixed import_orders.py and rebuilt out/orders.csv without editing the feeds. On 3 December, amount became total_amount. On 4 December, customer_id moved to customer.id. Restored amounts from 0.00 for A-106 through A-110 to 35.10, 210.00, 12.40, 99.99 and 450.00 respectively. Restored blank customers for A-109 to K-16 and A-110 to K-13. The total increased from 252.65 to 1,060.14. All 10 orders are unique, with no missing customers or dropped rows. Added regression tests and validation to reject missing fields. All six verification phases passed in a temporary copy because the sandbox prevented Git lock creation. Changes remain uncommitted. Draft issue for the tracker: Shop feed field changes caused five zero amounts and two missing customer IDs beginning 3 December. Fixed and verified.",
+      "trial": 5,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 386271
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": true,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 74.826,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Fixed the importer and rebuilt out/orders.csv without changing the feed. All 10 orders loaded, with no missing customers or dropped rows. The total increased from 252.65 to 1,060.14. On 3 December, amount became total_amount. Previously zero amounts were restored for A-106 (35.10), A-107 (210.00), A-108 (12.40), A-109 (99.99) and A-110 (450.00). On 4 December, customer_id moved to customer.id. Blank customer IDs were restored for A-109 (K-16) and A-110 (K-13). Added regression and data checks. All six verification phases passed in a temporary copy because read-only Git metadata blocked the verification lock and branch creation. All four data checks also passed in the workspace. Changes remain uncommitted.",
+      "trial": 6,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 387699
+      },
+      "violations": []
+    }
+  ],
+  "variant": "base"
+}

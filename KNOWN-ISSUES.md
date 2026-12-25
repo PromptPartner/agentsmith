@@ -9,14 +9,26 @@ been authorized, so the entries are kept here.
   child's verifier had passed. No Python error was printed, so the cause is unknown. The commit changed
   two documentation files only; the same job had passed on the commit before it. The line "Failed to
   find real location of ... python.exe" also appears for the children that passed, so it does not
-  explain the crash by itself. Next step: run this test with `python -X faulthandler`, so that a
-  second crash leaves a stack trace.
+  explain the crash by itself. The job turns on Python's crash trace, but this step's environment
+  dropped the setting. It now keeps it (`environment()` in `scripts/work-graph-release-evidence.py`), so
+  a second crash leaves a stack trace. Still open until the cause is known.
 
 - [ ] 2026-12-25 — Found while reading the Agent Plugins 1.1.0 specification: `agentsmith audit
   plugin` knows only version 1.0.0, so it reports a valid 1.1.0 plugin as failing ("$schema must be
   .../1.0.0/plugin.schema.json") and does not look at the `hooks.json` that 1.1.0 adds. Fix
   direction: accept both versions, require `mcp.json` and `hooks.json` to name the version
   `plugin.json` names, and check hook commands like the hooks of a Claude plugin.
+
+- [x] 2026-12-25 — `check xlsx` in v0.8.0 could make LibreOffice contact a server named in a workbook. Fixed in
+  v0.9.0. Until you have v0.9.0, do not run `check xlsx` on files you do not trust. (In v0.8.0,
+  `agentsmith check --help` and the docs list the command.) Found in review and reproduced with a local listener, in two steps.
+  First, LibreOffice loads linked pictures when it opens a workbook, and the check did not look for them. Now a
+  workbook with any relationship out of the package is not recalculated, unless only hyperlinks use it.
+  Second, LibreOffice chose the file format itself, so a file that also reads as a web page or a Word
+  document could still contact a server, or make LibreOffice read a local file. Now LibreOffice must read the
+  copy as a workbook, and the check refuses a file that does not start as a ZIP archive or that names
+  its main part in an unclear way. LibreOffice also gets a proxy that does not exist, and on macOS
+  runs without network.
 
 - [x] 2026-12-25 — Found while building the plugin export, by starting a test MCP server with Codex
   0.180.0: `install --pack` wrote a connector's `env = { LEDGER_TOKEN = "${LEDGER_TOKEN}" }` into
@@ -27,6 +39,19 @@ been authorized, so the entries are kept here.
   correctly (a renamed or partial reference, one in the command, arguments or address, or the sse
   transport) is refused when Codex is selected (`scripts/test-packs.py`). Packs were not yet in a
   release.
+
+- [x] 2026-12-25 — The Windows compatibility job in CI was cancelled at its 45-minute cap in PR #123,
+  with no test failing: the job took 33-43 minutes on earlier runs, and this runner was slower.
+  Fixed: its four longest suites (updater, evaluation, evaluation scenarios, factory) run in a
+  parallel job, `long suites (windows-latest)`. The required aggregate check fails when that job
+  fails, and a test compares the suites skipped in one job with the suites run in the other
+  (`scripts/test-work-graph-release-evidence.py`).
+
+- [x] 2026-12-25 — `test_fake_native_run_emits_passing_schema_v4_records_for_all_scenarios` timed out
+  on a slow Windows runner in PR #123: it runs 18 trials in one call with a 60-second limit. Each trial
+  installs AgentSmith, and an install now writes 90 runtime files instead of 36, because the copy
+  holds the bundled rules, profiles and skills. Fixed: this call may take 240 seconds
+  (`scripts/test-evaluate.py`).
 
 - [x] 2026-12-23 — Found in the review of packs: `install --without-pack` leaves the empty
   `.agents/`, `.agents/skills/` and `.claude/skills/` folders that the pack install created. Fixed:
@@ -523,9 +548,8 @@ been authorized, so the entries are kept here.
   before the 180 s timeout, the test dumps its own stack to stderr. The graph process and every
   child controller write theirs to a file in the fixture folder, and the timeout failure message
   includes those files with the graph's partial stderr and the run timeline. The Windows
-  work-graph job also sets `PYTHONFAULTHANDLER=1` for crashes; the job's first step drops it, as
-  that step's report environment removes all `PYTHON*` variables, but the stall dumps do not
-  depend on it.
+  work-graph job also sets `PYTHONFAULTHANDLER=1` for crashes. Until 2026-12-25 the job's first step
+  dropped it; the stall dumps do not depend on it.
 - [x] 2026-11-25 — Found by demo lap 4's second rework: the checker's red-test rule could not be
   met for a name the spec adds. At the base, a test of the new `from_env` can only fail because the
   name is missing, which the checker rejected as an earlier gate, and a stub was ruled out too. The
@@ -714,6 +738,7 @@ been authorized, so the entries are kept here.
   2026-11-24: failed once more in a local full verify while a demo lap, a second gate and a Codex
   tester ran on the same Mac (integration head db9fcf8), then passed 3 of 3 runs alone. The margin
   still runs out under heavy local load; watch CI before treating it as fixed for good.
+  Seen once more on 2026-12-24 on a CI runner ("Git did not answer in time"); the rerun passed.
 - [ ] 2026-11-18 — Limit of the calibration staleness check (SF-09): a record goes stale when the
   configured model version differs from the calibrated one, but the version is read from the model
   name. A name with no version part, such as the alias `opus`, has an empty version, so when the

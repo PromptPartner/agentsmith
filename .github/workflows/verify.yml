@@ -86,12 +86,15 @@ jobs:
       - name: CI watch end states from recorded gh output
         run: python scripts/test-ci-watch.py
       - name: Factory readiness and numbers from fixtures
+        if: runner.os != 'Windows'  # there it runs in windows-long-suites
         run: python scripts/test-factory.py
       - name: Evaluation statistics and gate
         run: python scripts/test-eval-stats.py
       - name: Evaluation scenario folders, oracles and import
+        if: runner.os != 'Windows'  # there it runs in windows-long-suites
         run: python scripts/test-eval-scenarios.py
       - name: Stable release updater
+        if: runner.os != 'Windows'  # there it runs in windows-long-suites
         timeout-minutes: 12
         run: python scripts/test-update.py
       - name: Installer ownership and containment
@@ -121,6 +124,7 @@ jobs:
       - name: Cross-platform feedback and handoff scaffolds
         run: python scripts/test-scaffolds.py
       - name: Cross-platform evaluation fixtures
+        if: runner.os != 'Windows'  # there it runs in windows-long-suites
         run: python scripts/test-evaluate.py
       - name: Cross-platform statusline fixtures
         run: python scripts/test-statusline.py
@@ -180,20 +184,41 @@ jobs:
         timeout-minutes: 25
         run: python scripts/test-work-graph-dispatch.py
 
+  # In December 2026 the Windows compatibility job took 33-43 minutes and one slow runner hit the
+  # 45-minute cap. Its longest suites run here in parallel, unchanged; Linux and macOS keep them above.
+  windows-long-suites:
+    name: long suites (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Factory readiness and numbers from fixtures
+        run: python scripts/test-factory.py
+      - name: Evaluation scenario folders, oracles and import
+        run: python scripts/test-eval-scenarios.py
+      - name: Stable release updater
+        timeout-minutes: 12
+        run: python scripts/test-update.py
+      - name: Cross-platform evaluation fixtures
+        run: python scripts/test-evaluate.py
+
   fvl08-release-evidence:
     name: aggregate native First Verified Loop evidence
-    needs: [compatibility, posix-guardrails, windows-work-graph]
-    # This job is a required check; the Windows work-graph job is not. Running it whenever the run was
-    # not cancelled, and failing on any unsuccessful need, keeps that job gating the merge: a job skipped
+    needs: [compatibility, posix-guardrails, windows-work-graph, windows-long-suites]
+    # This job is a required check; the two extra Windows jobs are not. Running it whenever the run was
+    # not cancelled, and failing on any unsuccessful need, keeps those jobs gating the merge: a job skipped
     # because a need failed would count as passing.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every gating job succeeded
-        if: needs.compatibility.result != 'success' || needs.posix-guardrails.result != 'success' || needs.windows-work-graph.result != 'success'
+        if: needs.compatibility.result != 'success' || needs.posix-guardrails.result != 'success' || needs.windows-work-graph.result != 'success' || needs.windows-long-suites.result != 'success'
         run: |
-          echo "compatibility=${{ needs.compatibility.result }} posix-guardrails=${{ needs.posix-guardrails.result }} windows-work-graph=${{ needs.windows-work-graph.result }}"
+          echo "compatibility=${{ needs.compatibility.result }} posix-guardrails=${{ needs.posix-guardrails.result }} windows-work-graph=${{ needs.windows-work-graph.result }} windows-long-suites=${{ needs.windows-long-suites.result }}"
           exit 1
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
