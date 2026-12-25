@@ -2086,6 +2086,8 @@ def _shell_hits(policy: dict[str, Any], command: str, cwd: str | None) -> list[t
 def _fallback_hits(policy: dict[str, Any], command: str, cwd: str | None) -> list[tuple[str, str, str]]:
     """Text that does not parse: deny when an enabled rule's trigger words appear, allow otherwise."""
     rules = policy["rules"]
+    if _CONTINUED.search(command):  # the shell may join these lines, or not
+        command += "\n" + _CONTINUED.sub("", command)
     words = [word for word in re.split(r"[\s;&|<>()'\"`]+", command) if word]
     names = {_exe(word) for word in words}
     hits: list[tuple[str, str, str]] = []

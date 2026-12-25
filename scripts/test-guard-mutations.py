@@ -273,6 +273,8 @@ MUTANTS: tuple[Mutant, ...] = (
            "            pass", ((GUARD, (INTENDED,)),)),
     Mutant("escaped-backslash-joins-lines", "guard_core.py", '(len(line) - len(line.rstrip("\\\\"))) % 2',
            'line.endswith("\\\\")', ((GUARD, (INTENDED,)),)),
+    Mutant("fallback-joined-lines-missed", "guard_core.py", 'command += "\\n" + _CONTINUED.sub("", command)', "pass",
+           ((GUARD, (INTENDED,)),)),
     Mutant("quoted-body-joins-lines", "guard_core.py",
            "match.group(4) is not None))",
            "True))", ((GUARD, (INTENDED,)),)),

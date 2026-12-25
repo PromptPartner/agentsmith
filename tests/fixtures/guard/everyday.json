@@ -699,6 +699,14 @@
     "true # note \\\nrm .claude/settings.json",
     "cat <<EOF > a.txt\nfoo \\\\\nEOF\nrm .claude/settings.json"
    ]
+  },
+  {
+   "change": "a joined line in a text that does not parse",
+   "rule_id": "destructive-git",
+   "commands": [
+    "git reset --hard\\\n # it's \\\n \"$({ a",
+    "git reset --ha\\\nrd\necho 'open"
+   ]
   }
  ],
  "denied": {
