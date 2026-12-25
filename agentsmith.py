@@ -5506,7 +5506,13 @@ def announce_unwired_verification(target: Path) -> None:
     if not conf.is_file() or conf.is_symlink():
         return
     phases = parse_verify_conf(conf)
-    if not phases or not all(verification_is_placeholder(label, command) for label, command in phases):
+    placeholders = [phase for phase in phases if verification_is_placeholder(*phase)]
+    if placeholders and pack_phase_details(conf):
+        sys.stdout.flush()
+        warn("`agentsmith verify` runs the pack's phases, but it stays red until you replace the `unwired` line in "
+             ".harness/verify.conf with a check of this project")
+        return
+    if not phases or len(placeholders) < len(phases):
         return
     sys.stdout.flush()  # keep the warning after the install lines when output is piped
     warn("verification is not configured yet: .harness/verify.conf holds only the `unwired` placeholder, "
@@ -9120,7 +9126,9 @@ def cmd_verify(args: argparse.Namespace) -> int:
     conf = root / ".harness" / "verify.conf"
     if not conf.exists():
         raise CliError(f"No verification config at {conf}")
-    phases = [(label, cmd) for label, cmd in parse_verify_conf(conf) if not args.only or args.only in label]
+    details = pack_phase_details(conf)
+    phases = [(label, cmd) for label, cmd in verify_run_order(parse_verify_conf(conf), details)
+              if not args.only or args.only in label]
     if args.record and args.list:
         raise CliError("--record cannot be combined with --list")
     if args.record and not tree_class:
@@ -9147,7 +9155,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         return 2
     lock = acquire_verify_lock(root, wait=getattr(args, "wait", False))
     try:
-        return execute_verification(args, root, conf, phases, tree_class)
+        return execute_verification(args, root, conf, phases, tree_class, details)
     finally:
         release_verify_lock(lock)
 
@@ -9174,11 +9182,20 @@ def report_not_proven(label: str, return_code: int) -> None:
           "its output above says why.", flush=True)
 
 
-def report_failed_phase(label: str, return_code: int, not_proven: list[str]) -> int:
+def verify_run_order(phases: list[tuple[str, str]], details: dict[tuple[str, str], Any]) -> list[tuple[str, str]]:
+    """The placeholder always fails, and a failed phase ends the run: pack phases after it go before it."""
+    first = next((index for index, phase in enumerate(phases) if verification_is_placeholder(*phase)), len(phases))
+    late = [phase for phase in phases[first:] if phase in details]
+    return phases[:first] + late + [phase for phase in phases[first:] if phase not in details]
+
+
+def report_failed_phase(label: str, command: str, return_code: int, not_proven: list[str], *, packs: bool) -> int:
     """Name the failed phase and return the run's exit code: the phase's own, except the one that means
     "not proven" for the whole run, which becomes 1."""
     warn(f"verification phase '{label}' failed with exit {return_code}"
-         + (f"; also not proven: {', '.join(not_proven)}" if not_proven else ""))
+         + (f"; also not proven: {', '.join(not_proven)}" if not_proven else "")
+         + ("; the pack phases above ran. To finish, replace the `unwired` line in .harness/verify.conf with a "
+            "check of this project" if packs and verification_is_placeholder(label, command) else ""))
     return 1 if return_code == NOT_PROVEN_EXIT else return_code
 
 
@@ -9193,8 +9210,7 @@ def report_finished_verification(total: int, not_proven: list[str]) -> int:
 
 
 def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phases: list[tuple[str, str]],
-                         tree_class: str | None) -> int:
-    details = pack_phase_details(conf)
+                         tree_class: str | None, details: dict[tuple[str, str], Any]) -> int:
     not_proven: list[str] = []
     if args.record:
         record_dir = Path(args.record).expanduser()
@@ -9286,7 +9302,7 @@ def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phase
                     receipt["status"] = "failed"
                     receipt["completed_at"] = verify_timestamp()
                     write_verification_receipt(receipt_path, receipt)
-                    return report_failed_phase(safe_label, return_code, not_proven)
+                    return report_failed_phase(safe_label, command, return_code, not_proven, packs=bool(details))
                 if phase["status"] == "not-proven":
                     not_proven.append(safe_label)
                     report_not_proven(safe_label, return_code)
@@ -9317,7 +9333,7 @@ def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phase
         result = subprocess.run(command, cwd=root, shell=True, env=verify_phase_env())
         status = verify_phase_status(result.returncode, details.get((label, command)))
         if status == "failed":
-            return report_failed_phase(label, result.returncode, not_proven)
+            return report_failed_phase(label, command, result.returncode, not_proven, packs=bool(details))
         if status == "not-proven":
             not_proven.append(label)
             report_not_proven(label, result.returncode)

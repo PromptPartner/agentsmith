@@ -10,12 +10,11 @@ been authorized, so the entries are kept here.
   declare `not_proven = 3`. Verify then reports the phase as not proven, goes on, and ends with exit 3,
   never as passed. Without the declaration exit 3 is still a failure.
 
-- [ ] 2026-12-25 — Found while installing a pack into a project with the default `verify.conf`: `agentsmith
-  verify` stops at the first phase that fails. The default phase `unwired` always fails, so the phases a
-  pack adds never run until someone replaces it, and `install --pack` does not say so.
-  The trial repositories of `evaluate --pack` have the same placeholder, so the data pack gate of 2026-12-23
-  measured its phases only where an agent replaced it or ran their commands. Fix direction: say it
-  after the install, or run the remaining phases and report each one.
+- [x] 2026-12-25 — Found while installing a pack into a project with the default `verify.conf`: `agentsmith
+  verify` stopped at the default phase `unwired`, which always fails, so the phases a pack adds never ran
+  until someone replaced it, and `install --pack` did not say so. The trial repositories of `evaluate --pack`
+  had the same placeholder in the data pack gate of 2026-12-23 (see the note in its results). Fixed: the
+  pack's phases run first and are reported, the run still ends as failed, and the install says so.
 
 - [ ] 2026-12-25 — `test_parallel_roots_and_dependent_checkpoint` failed once on Windows in CI (PR #125,
   run `51837058848`, job "work-graph lifecycle"). The graph controller process ended with exit code

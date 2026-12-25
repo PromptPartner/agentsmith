@@ -739,6 +739,65 @@ class NotProvenTests(PhaseTestCase):
         self.assertEqual(self.conf.read_bytes(), before)
 
 
+class PlaceholderTests(PhaseTestCase):
+    """A fresh project keeps the `unwired` phase, which always fails. It must not hide a pack's phases."""
+
+    def test_pack_phases_run_before_the_placeholder_and_the_run_still_fails(self) -> None:
+        self.install_phases(self.phase("first", 0), self.phase("second", 3, "not_proven = 3"), own=None)
+        code, output = self.verify()
+        self.assertEqual(code, 1, output)
+        order = [output.index(text) for text in ("[1/3] pack-phases-first", "ran first", "[2/3] pack-phases-second",
+                                                 "ran second", "[3/3] unwired")]
+        self.assertEqual(order, sorted(order))
+        last = output.strip().splitlines()[-1]
+        self.assertIn("'unwired' failed", last)
+        self.assertIn("not proven: pack-phases-second", last)
+        self.assertIn("replace the `unwired` line", last)
+        self.assertNotIn("all 3", output)
+
+    def test_the_receipt_keeps_the_order_in_which_the_phases_ran(self) -> None:
+        self.install_phases(self.phase("first", 0), own=None)
+        code, output = self.verify("--record", str(self.root / "receipt"), "--tree-class", "disposable-fixture")
+        self.assertEqual(code, 1, output)
+        receipt = json.loads((self.root / "receipt" / "receipt.json").read_text(encoding="utf-8"))
+        self.assertEqual([(phase["label"], phase["status"]) for phase in receipt["phases"]],
+                         [("pack-phases-first", "passed"), ("unwired", "failed")])
+        self.assertEqual(receipt["status"], "failed")
+
+    def test_a_failing_pack_phase_stops_the_run_as_before(self) -> None:
+        self.install_phases(self.phase("first", 1), self.phase("second", 0), own=None)
+        code, output = self.verify()
+        self.assertEqual(code, 1, output)
+        self.assertIn("'pack-phases-first' failed", output)
+        self.assertNotIn("ran second", output)
+        self.assertNotIn("[3/3]", output)
+
+    def test_only_the_placeholder_moves(self) -> None:
+        python = f'"{sys.executable}" -c'
+        self.install_phases(self.phase("first", 0), own=None)
+        text = self.conf.read_text(encoding="utf-8")
+        self.conf.write_text(f'before :: {python} "print(1)"\n{text}after :: {python} "print(2)"\n', encoding="utf-8")
+        code, output = self.verify("--list")
+        self.assertEqual(code, 0, output)
+        self.assertEqual([line.split(" :: ")[0] for line in output.strip().splitlines()],
+                         ["1. before", "2. pack-phases-first", "3. unwired", "4. after"])
+
+    def test_install_says_that_verify_stays_red(self) -> None:
+        self.assertNotIn("stays red", self.install().stdout)
+        result = self.install("--pack", str(self.phase_pack(self.phase("first", 0))))
+        self.assert_ok(result)
+        said = [line for line in (result.stdout + result.stderr).splitlines() if "stays red" in line]
+        self.assertEqual(len(said), 1, result.stdout + result.stderr)
+        self.assertIn("unwired", said[0])
+        self.assertIn(".harness/verify.conf", said[0])
+        # Once the project has its own check, there is nothing to say.
+        text = self.conf.read_text(encoding="utf-8")
+        self.conf.write_text("\n".join("own :: true" if line.startswith("unwired ::") else line
+                                       for line in text.splitlines()) + "\n", encoding="utf-8")
+        again = self.install()
+        self.assertNotIn("stays red", again.stdout + again.stderr)
+
+
 class LockTests(PackTestCase):
     def test_lock_pins_the_copy_and_install_refuses_a_different_one(self) -> None:
         self.assert_ok(self.install("--pack", str(self.make_pack())))

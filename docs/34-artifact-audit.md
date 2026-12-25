@@ -107,6 +107,10 @@ and names the phase in its last line. The run ends with exit 3 and never says th
 phase fails, the run fails. Without the declaration every exit code except 0 is a failure, also 3,
 because other tools use 3 for errors (pytest: internal error).
 
+**In a new project.** `.harness/verify.conf` starts with a phase named `unwired`, which always fails
+until you replace it with a check of your project. Verify runs the pack's phases before it, so you see
+their results, and the run still ends as failed. The install says so in one line.
+
 ## Packs
 
 `agentsmith install --profile software-dev --pack ./my-pack` installs a pack into one project.
