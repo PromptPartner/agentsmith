@@ -1215,9 +1215,11 @@ def uninstall(host: Host, agent: str, *, target: str | None, guard_only: bool, d
 
 
 def _remove_bytecode(host: Host, place: Place) -> None:
-    """Hermes compiles the plugin when it loads it; that copy goes with the plugin."""
+    """Hermes compiles the plugin when it loads it; that copy goes with the plugin. A link anywhere on
+    the way below the home could lead to somebody else's files, so nothing is deleted through one."""
     cache = plugin_folder(host, place) / "__pycache__"
-    if place.agent == "hermes" and cache.is_dir() and not cache.is_symlink():
+    linked = any(path.is_symlink() for path in (cache, *cache.parents) if path.is_relative_to(place.home) and path != place.home)
+    if place.agent == "hermes" and cache.is_dir() and not linked:
         for path in cache.glob("__init__.*.pyc"):
             path.unlink()
         remove_empty([str(cache)])

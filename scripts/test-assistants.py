@@ -641,6 +641,19 @@ class OwnershipTests(Fixture):
         data = json.loads(self.config.read_text(encoding="utf-8"))
         self.assertEqual(data["plugins"], {"load": {"paths": [plugin, "/mine"]}})
 
+    @unittest.skipIf(os.name == "nt", "links need POSIX here")
+    def test_the_bytecode_clean_up_stays_inside_the_home(self):
+        self.ok("install", "--agent", "hermes", "--with-guard")
+        outside = self.base / "elsewhere" / "__pycache__"
+        outside.mkdir(parents=True)
+        victim = outside / "__init__.cpython-314.pyc"
+        victim.write_bytes(b"mine")
+        plugin = self.hermes / "plugins" / PLUGIN
+        shutil.rmtree(plugin)
+        plugin.symlink_to(outside.parent, target_is_directory=True)
+        self.run_core("install", "--agent", "hermes", "--without-guard")
+        self.assertTrue(victim.is_file())
+
 
 class PluginTests(Fixture):
     """The written plugins, with the real guard process behind them."""

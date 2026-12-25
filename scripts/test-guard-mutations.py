@@ -718,6 +718,8 @@ MUTANTS: tuple[Mutant, ...] = (
            ((ASSISTANTS, ("OwnershipTests.test_a_plugin_file_agentsmith_did_not_write_is_never_replaced_or_deleted",)),)),
     Mutant("assistant-shared-rules-removed", ASSISTANT, "        if partner:\n            host.say(", "        if False:\n            host.say(",
            ((ASSISTANTS, ("OwnershipTests.test_two_assistants_in_one_folder_keep_their_rules_until_the_last_leaves",)),)),
+    Mutant("assistant-bytecode-through-a-link", ASSISTANT, "cache.is_dir() and not linked:", "cache.is_dir():",
+           ((ASSISTANTS, ("OwnershipTests.test_the_bytecode_clean_up_stays_inside_the_home",)),)),
     Mutant("assistant-hermes-drops-rules", 'agentsmith.py', 'if not re.fullmatch(r"<!--.*-->", line.strip())]',
            'if True]',
            ((ASSISTANTS, ("HermesTests.test_no_rule_text_trips_the_filter_that_makes_hermes_drop_the_file",)),)),
