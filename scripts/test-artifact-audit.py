@@ -525,6 +525,10 @@ class McpTests(TempCase):
             ["-H", f"X-Key: {literal}"], [f"--header=X-Api-Key: {literal}${{X}}"], [f"Authorization: {literal}"],
             [f"--header=X-Api-Key:{literal}"], [f"-HX-Api-Key:{literal}"], ["--header", f"Authorization: SSWS {literal}"],
             ["--password", "hunter ${X}"], ["--api-key", "hunter ${X}"],
+            [f"--http-header=Authorization:Bearer {literal}"], [f"--custom-header=X-Api-Key:{literal}"],
+            ["--custom-header", f"X-Api-Key:{literal}"], [f"--extra_headers=X-Api-Key:{literal}"],
+            ["--airtable-pat", literal], [f"--notion-pat={literal}"], [f"GITHUB_PAT={literal}"], ["-e", f"NOTION_PAT={literal}"],
+            ["--api-key=$X"], ["--password", "$uperS3cretPw"], ["DB_PASSWORD=$uperS3cretPw"], ["--private-key", "$HOME/.ssh/id"],
             ["--private-key", literal], ["--private-key", f"{literal}${{X}}"], ["--private-key", f"${{X}}{literal}"],
             [f"--private-key=${{HOME}}/{literal}"], ["--private-key", pasted], ["--private-key", "${HOME}/" + pasted],
         )
@@ -535,7 +539,8 @@ class McpTests(TempCase):
             ("Authorization", "horse-battery ${X}"), ("X-Key", literal), ("Key", f"{literal}${{X}}"), ("Auth", f"Bearer {literal}"),
         )
         environment = (("SSH_PRIVATE_KEY", literal), ("SSH_PRIVATE_KEY", f"{literal}${{X}}"), ("SSH_PRIVATE_KEY", pasted),
-                       ("SSH_PRIVATE_KEY", f"${{HOME}}/{literal}"), ("AUTH_TOKEN", f"JWT {literal}"), ("DB_PASSWORD", "hunter ${X}"))
+                       ("SSH_PRIVATE_KEY", f"${{HOME}}/{literal}"), ("AUTH_TOKEN", f"JWT {literal}"), ("DB_PASSWORD", "hunter ${X}"),
+                       ("DB_PASSWORD", "$uperS3cretPw"), ("GITHUB_PAT", literal))
         queries = (f"token={literal}${{X}}", f"auth={literal}", f"access_key={literal}", f"client_secret={literal}",
                    f"token=${{X}}&api_key={literal}")
         return ([{"command": "node", "args": args} for args in arguments]
@@ -546,7 +551,7 @@ class McpTests(TempCase):
     @staticmethod
     def harmless_servers() -> list[dict]:
         arguments = (
-            ["--api-key", "${X}"], ["--api-key=$X"], ["--token", "${A}${B}"], ["--password", "${USER_NAME}:${X}"],
+            ["--api-key", "${X}"], ["--token", "${A}${B}"], ["--password", "${USER_NAME}:${X}"],
             ["--header", "Authorization: Bearer ${X}"], ["--header", "Authorization:${X}"], ["-H", "X-Api-Key: ${X}"],
             ["--header", "Authorization: Token token=${X}"], ["--header", "Authorization: SSWS ${X}"],
             ["--header", "Accept: application/json"], ["note: read the token"],
@@ -560,14 +565,17 @@ class McpTests(TempCase):
             ["--credentials", "${HOME}/service.json"], ["--credentials", "${HOME}/My Files/s.json"],
             ["--credentials", "${HOME}/my-project-123456-a1b2c3d4e5f6.json"],
             ["GOOGLE_APPLICATION_CREDENTIALS=${HOME}/service.json"],
-            ["--pat", "${X}"], ["--include-pat", "*.md"], ["--exclude-pat=*.md"], ["--max-tokens", "4000"], ["--port", "8080"],
+            ["--pat", "${X}"], ["--include-pat", "*.md"], ["--exclude-pat=*.md"],
+            ["--exclude-pat", "release-2024-10-01-notes.md"], ["--file-pat", "*.csv"], ["--airtable-pat", "${X}"], ["GITHUB_PAT=${X}"],
+            ["--http-header=Authorization:Bearer ${X}"], ["--custom-header=Accept:text/html"], ["--name", "$USER"],
+            ["--max-tokens", "4000"], ["--port", "8080"],
         )
         schemes = ("Bearer ", "Basic ", "Bot ", "SSWS ", "JWT ", "OAuth ", "GenieKey ", "Token token=", "Klaviyo-API-Key ",
                    "Splunk ", "DeepL-Auth-Key ")
         headers = [("Authorization", scheme + "${X}") for scheme in schemes]
         headers += [("Auth", "none"), ("Key", "prod"), ("Accept", "application/json")]
         environment = (("SSH_PRIVATE_KEY", "${HOME}/.ssh/id"), ("GOOGLE_APPLICATION_CREDENTIALS", "${HOME}/s.json"),
-                       ("AUTH_TOKEN", "JWT ${X}"), ("LOG_LEVEL", "info"), ("NODE_ENV", "production"))
+                       ("AUTH_TOKEN", "JWT ${X}"), ("GITHUB_PAT", "${X}"), ("LOG_LEVEL", "info"), ("NODE_ENV", "production"))
         queries = ("token=${X}", "auth=none", "auth=oauth", "tokens=5", "page=2&key=${X}", "project=abc123", "sort=key",
                    "token=${X}&region=eu", "features=docs,token", "api_key=${X}&x=1")
         return ([{"command": "node", "args": args} for args in arguments]
@@ -641,7 +649,8 @@ class PackTests(TempCase):
         value = "plain" + "-looking words"
         for name in (".env", "skills/.env", "checks/deep/.ENV", ".env.local", "a/.Env.Production", ".env.example.local",
                      ".env.examples", ".env.dist.bak", "prod.env", "a/My.ENV", "dist.env", "app.example.env", ".envrc", ".EnvRC",
-                     ".env~", ".env-local", ".env-example", ".env_prod", ".env/local", "a/.ENV/deep/readme.txt",
+                     ".env~", ".env-local", ".env_prod", "prod.env.local", "prod.env.bak", "a/Prod.Env.Local.bak", "prod.env~",
+                     ".envrc.local", ".envrc.bak", ".env/local", "a/.ENV/deep/readme.txt",
                      ".env/.env.example"):
             with self.subTest(name):
                 self.fresh()
@@ -654,7 +663,8 @@ class PackTests(TempCase):
     def test_sample_env_files_and_similar_names_pass(self):
         pack = self.pack()
         for name in (".env.example", "a/.env.sample", "b/.ENV.Template", ".env.dist", "example.env", "a/Sample.env",
-                     "b/template.ENV", "env", "a/env/readme.txt", "environment.md", "my-env", ".environment", "env.py"):
+                     "b/template.ENV", ".env-example", ".env_sample", ".env.production.example", "c/.env.local.template",
+                     "prod.env.example", "jest.env.js", "env", "a/env/readme.txt", "environment.md", "my-env", ".environment", "env.py"):
             write(pack, name, "NAME=\n")
         self.assertEqual(gating(artifact_audit.audit("pack", pack)), set())
 

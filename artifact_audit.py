@@ -66,18 +66,22 @@ SECRET_QUERY = re.compile(r"(?i)[?&](?:(?:access_|auth_)?token|(?:api|access)[_-
                           r"=([^&#]+)")
 # These names hold a method or a plain setting (none, oauth, prod) as often as a credential, so only a
 # value that looks random counts.
-AUTH_FLAG = re.compile(r"(?i)--?auth")
+VAGUE_NAME = re.compile(r"(?i)--?auth|(?!--?(?:in|ex)clude)(?:.*[-_])?pat")
 VAGUE_HEADER = re.compile(r"(?i)(?:x-)?(?:key|auth)")
 AUTH_QUERY = re.compile(r"(?i)[?&]auth=([^&#]+)")
-HEADER_FLAG = re.compile(r"-H=?|(?i:--headers?)=?")
+HEADER_FLAG = re.compile(r"-H=?|(?i:--?(?:[a-z0-9]+[-_])*headers?)=?")
 # "Name: value", alone or attached to its flag. Without a header flag the colon needs a space after it,
 # so that a scope such as token:read is not read as a header.
-HEADER_ARGUMENT = re.compile(r"(?s)(--?[A-Za-z][A-Za-z-]*=|-H)?([A-Za-z][A-Za-z0-9_-]*):(\s*)(.+)")
+HEADER_ARGUMENT = re.compile(r"(?s)(--?[A-Za-z][\w-]*=|-H)?([A-Za-z][A-Za-z0-9_-]*):(\s*)(.+)")
 ASSIGNMENT_ARGUMENT = re.compile(r"(?s)(?:--?[A-Za-z][A-Za-z-]*=|-e)?([A-Za-z_][A-Za-z0-9_]*)=(.+)")
-# These files hold real values by convention: .env, .env.local, .env-prod, .env_prod, .env~, .envrc, prod.env.
-# Only the sample names are meant to be shared.
-ENV_FILE = re.compile(r"(?is)\.env(?:[._-].*|~|rc)?|.*\.env")
-ENV_SAMPLE = re.compile(r"(?i)\.env\.(?:example|sample|template|dist)|(?:example|sample|template)\.env")
+# These files hold real values by convention: .env, .env.local, .env-prod, .envrc, prod.env, prod.env.bak. After
+# "prod.env" only known endings count, because jest.env.js is code. Sample names are meant to be shared.
+ENV_FILE = re.compile(r"(?is)\.env(?:rc)?(?:[._-].*|~)?|.*\.env(?:\.(?:local|dev|development|test|ci|stag(?:e|ing)|prod|production"
+                      r"|bak|backup|old|orig|save|swp|tmp))*~?")
+ENV_SAMPLE = re.compile(r"(?i)\.env(?:[._-][\w-]+)*[._-](?:example|sample|template|dist)|(?:example|sample|template)\.env")
+# Claude Code passes a plain $NAME on as text (seen with 2.1.358), and a pack install converts only ${NAME}
+# for Codex, so in a credential $NAME is no reference.
+FILLED_REFERENCE = r"\$\{[A-Za-z_][A-Za-z0-9_]*\}"
 ENV_REFERENCE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Za-z_][A-Za-z0-9_]*")
 
 # Download-and-execute shapes the shared recognizer cannot see: a download piped through `sudo`, `env`,
@@ -573,7 +577,7 @@ def _strict_json(text: str) -> Any:
     return json.loads(text, object_pairs_hook=no_duplicates)
 
 
-_REFERENCES = rf"[\"']?(?:{ENV_REFERENCE.pattern})(?:[\s:.,;/@\"'-]*(?:{ENV_REFERENCE.pattern}))*[\s:.,;/@\"'-]*"
+_REFERENCES = rf"[\"']?{FILLED_REFERENCE}(?:[\s:.,;/@\"'-]*{FILLED_REFERENCE})*[\s:.,;/@\"'-]*"
 _KNOWN_SCHEME = r"(?:bearer|basic|token|digest|apikey|api-key|key)"
 # Services invent their own words (SSWS, GenieKey, DeepL-Auth-Key). Ten letters without a digit keep a real
 # credential out of this place.
@@ -581,7 +585,7 @@ _ANY_SCHEME = r"(?:[a-z]{1,10}|(?:[a-z]{1,10}-){1,2}(?:key|token))"
 ONLY_REFERENCES = re.compile(rf"(?i)\s*(?:{_KNOWN_SCHEME}\s+)?(?:(?:token|key)=)?{_REFERENCES}")
 SCHEME_AND_REFERENCES = re.compile(rf"(?i)\s*(?:{_ANY_SCHEME}\s+)?(?:(?:token|key)=)?{_REFERENCES}")
 KEY_FILE_NAME = re.compile(r"(?i)(?:credentials?|private[-_]?key)$")
-KEY_FILE_PATH = re.compile(rf"(?:{ENV_REFERENCE.pattern})((?:[/\\][\w .@~()-]+)+)")
+KEY_FILE_PATH = re.compile(rf"{FILLED_REFERENCE}((?:[/\\][\w .@~()-]+)+)")
 
 
 def _literal(value: str, *, scheme: bool = False) -> bool:
@@ -595,7 +599,7 @@ def _literal(value: str, *, scheme: bool = False) -> bool:
 def _random_looking(value: str) -> bool:
     """Whether a word of value, references left out, looks generated: long, with letters and several digits."""
     return any(re.fullmatch(r"[A-Za-z0-9+/=_.-]{16,}", word) and re.search(r"[A-Za-z]", word)
-               and sum(character.isdigit() for character in word) >= 3 for word in ENV_REFERENCE.sub("", value).split())
+               and sum(character.isdigit() for character in word) >= 3 for word in re.sub(FILLED_REFERENCE, "", value).split())
 
 
 def _literal_for(name: str, value: str) -> bool:
@@ -605,6 +609,13 @@ def _literal_for(name: str, value: str) -> bool:
     if path and not any(_random_looking(part) and "." not in part for part in re.split(r"[/\\]", path[1])):
         return False
     return _literal(value, scheme=name.lower().endswith("token"))
+
+
+def _credential_setting(name: str, value: str) -> bool:
+    """Whether a flag (--api-key) or a variable (API_KEY) of this name holds a literal credential."""
+    if SECRET_FLAG.fullmatch(name) if name.startswith("-") else SECRET_NAME.search(name):
+        return _literal_for(name, value)
+    return bool(VAGUE_NAME.fullmatch(name)) and _random_looking(value)
 
 
 def _credential_header(name: str, value: str) -> bool:
@@ -619,7 +630,7 @@ def _credential_argument(argument: str, before: str) -> bool:
     if header and (header[3] or HEADER_FLAG.fullmatch(header[1] or before)) and _credential_header(header[2], header[4]):
         return True
     assignment = ASSIGNMENT_ARGUMENT.fullmatch(argument)
-    return bool(assignment and SECRET_NAME.search(assignment[1]) and _literal_for(assignment[1], assignment[2]))
+    return bool(assignment) and _credential_setting(assignment[1], assignment[2])
 
 
 def _env_file(relative: str) -> bool:
@@ -1050,7 +1061,7 @@ class _Audit:
                 self.gate("mcp-config", relative, f"{location} must be text")
             elif agentsmith.redact_secret_text(value)[1] or config_audit._transport_credential(str(key), value):
                 flag(location, "secret-shaped literal")
-            elif SECRET_NAME.search(str(key)) and _literal_for(str(key), value):
+            elif _credential_setting(str(key), value):
                 flag(location, "a credential written inline")
         for index, argument in enumerate(args):
             location = f"{label}.args[{index}]"
@@ -1058,9 +1069,8 @@ class _Audit:
             inline = _credential_argument(argument, before)
             # The value attached to a flag, or the argument after a flag without one.
             for flag_text, value in ((argument.partition("=")[0], argument.partition("=")[2]), (before, argument)):
-                if value and not (flag_text is before and argument.startswith("-")):
-                    inline = (inline or bool(SECRET_FLAG.fullmatch(flag_text) and _literal_for(flag_text, value))
-                              or bool(AUTH_FLAG.fullmatch(flag_text) and _random_looking(value)))
+                if value and flag_text.startswith("-") and not (flag_text is before and argument.startswith("-")):
+                    inline = inline or _credential_setting(flag_text, value)
             if inline:
                 flag(location, "a credential written inline")
                 continue
