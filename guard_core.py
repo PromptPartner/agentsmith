@@ -1646,7 +1646,8 @@ class _Follower:
             if glob and _GLOB_CHARS.search(parts[-1]):  # a pattern changes each protected file it matches
                 items = [os.path.join(os.path.dirname(path), name) for name in self.names
                          if fnmatch.fnmatchcase(name.casefold(), parts[-1])]
-            if set(parts[:-1]) == {_UNKNOWN_NAME}:  # only a name that is the guard's own means it there
+            # Windows puts the current drive in front of the unknown folder.
+            if set(_parts(os.path.splitdrive(path)[1])[:-1]) == {_UNKNOWN_NAME}:  # only the guard's own names count
                 if bare and moved and parts[-1] in _GUARD_ONLY:
                     return f"a file named {parts[-1]}, in a folder this check cannot name"
                 continue

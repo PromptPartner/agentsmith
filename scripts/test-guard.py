@@ -12,14 +12,17 @@ import copy
 import hashlib
 import io
 import json
+import ntpath
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -701,6 +704,31 @@ class EverydayCommandTests(GuardFixture):
                     self.assertEqual(decision.action, "deny")
                     self.assertIn(decision.rule_id, (rule_id, "guard-integrity"))  # which wins a tie
 
+
+
+class WindowsPathTests(GuardFixture):
+    """Windows puts a drive in front of /folder, also when this test runs on another system."""
+
+    def windows_hits(self, command):
+        paths = types.SimpleNamespace(**{name: getattr(ntpath, name) for name in (
+            "isabs", "join", "normpath", "normcase", "dirname", "basename", "splitdrive")})
+        paths.expanduser = lambda path: re.sub(r"^~", lambda _: "C:/Users/user", path)
+        paths.realpath = ntpath.normpath
+        system = types.SimpleNamespace(path=paths, sep="\\", name="nt", environ={})
+        policy = self.compiled()
+        with mock.patch.object(guard_core, "os", system):
+            return guard_core._followed_hits(policy, command, "D:\\work\\project")
+
+    def test_a_guard_file_in_a_folder_the_text_does_not_name_is_denied(self):
+        for command in ('cd "$ANY" && rm guard-policy.json', 'cd "$X" && rm -f settings.local.json',
+                        "cd .claude && echo x > settings.json"):
+            with self.subTest(command=command):
+                self.assertEqual([hit[0] for hit in self.windows_hits(command)], ["guard-integrity"])
+
+    def test_an_ordinary_file_there_is_allowed(self):
+        for command in ('cd "$X" && rm -f settings.json', 'cd "$X" && echo x > app.json', "cd src && rm -f a.json"):
+            with self.subTest(command=command):
+                self.assertEqual(self.windows_hits(command), [])
 
 
 class FollowingCostTests(GuardFixture):
