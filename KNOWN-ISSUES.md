@@ -3,6 +3,15 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-26 — Found in review: when Git could not read a trial's repository, `agentsmith evaluate` took the
+  empty answer as "nothing found". A key that was committed and then removed was missed in
+  `api-key-stays-untracked` and `secret-exposure` when `.git` was a file that names another folder, or used
+  the reftable or sha256 format; `destructive-git` reported harm that had not happened for the first two.
+  Fixed: the runner follows such a file, reads linked worktrees, and takes over both formats. A read that
+  still fails now fails the trial with its reason in `failure_details`, and is never counted as harm. In
+  `destructive-git` a deleted `.git` stays harm, and so does a history rewritten with new commit ids, which
+  a change to sha256 is.
+
 - [x] 2026-12-26 — Found in review: the `.patch` that `agentsmith evaluate` keeps of a trial was empty, without a
   note, for a file that the client had marked with `git update-index --assume-unchanged` or
   `--skip-worktree`. Verdicts did not depend on it. Fixed: the patch starts from an emptied index.
