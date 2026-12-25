@@ -643,8 +643,9 @@ def plugin_files(agent: str, command: list[str], workspace: Path) -> dict[str, b
 
 # --- plans ------------------------------------------------------------------------------------------
 
-def plan_guard(host: Host, place: Place, target: Path) -> tuple[list[Change], dict[str, str]]:
-    """The runtime, the policy and the plugin. An existing policy keeps the person's rules."""
+def plan_guard(host: Host, place: Place, target: Path, recorded: dict[str, Any]) -> tuple[list[Change], dict[str, str]]:
+    """The runtime, the policy and the plugin. An existing policy keeps the person's rules. A plugin file
+    that AgentSmith did not write stops the run, because the install would replace somebody's work."""
     changes: list[Change] = []
     runtime = guard_install.runtime_folder(host.home, guard_install.runtime_digest(host.source))
     for name in guard_install.RUNTIME_NAMES:
@@ -684,9 +685,16 @@ def plan_guard(host: Host, place: Place, target: Path) -> tuple[list[Change], di
                                              _agentsmith(host) / "logs" / guard_install.LOG_NAME)
     folder = plugin_folder(host, place)
     for name, content_bytes in plugin_files(place.agent, command, target).items():
-        current = _read(folder / name)
-        if current != content_bytes:
-            changes.append(Change(folder / name, current, content_bytes, "plugin"))
+        path = folder / name
+        current, ours = _read(path), recorded.get(str(path))
+        if current is not None and current != content_bytes:
+            if ours is None:
+                raise AssistantError(f"{path} exists and AgentSmith did not write it. Move it away, then install the guard again.")
+            if _sha(current) != ours["after"]:
+                host.warn(f"{path} was changed; this install writes it again and keeps your version in "
+                          f"{_agentsmith(host) / BACKUP_FOLDER}")
+        if current != content_bytes or ours is None:  # the same bytes without a record are taken into the record
+            changes.append(Change(path, current, content_bytes, "plugin"))
     return changes, {"python": python, "script": str(runtime / "guard.py"), "policy": str(policy), "sha256": digest}
 
 
@@ -809,7 +817,7 @@ def apply(host: Host, changes: list[Change],
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     try:
         for index, change in enumerate(changes):
-            if change.before is not None and change.kind in ("rules", "config", "policy"):
+            if change.before is not None and change.kind in ("rules", "config", "policy", "plugin"):
                 # Not beside the file: OpenClaw rotates backups there, and a configuration may hold secrets.
                 name = f"{stamp}-{index}-{change.path.name}"
                 backups[str(change.path)] = name
@@ -867,13 +875,20 @@ def _delete_backups(host: Host, names: Iterable[str]) -> None:
             path.unlink()
 
 
+def _partner(assistants: dict[str, Any], agent: str, folder: str) -> str | None:
+    """The other assistant that reads the same AGENTS.md. Both records then hold the same entry for it,
+    so the file goes back to the person's text only when the last of the two leaves."""
+    return next((name for name, entry in assistants.items() if name != agent and folder in entry["targets"]), None)
+
+
 def _commit(host: Host, roots: list[Path], known: dict[str, Any], agent: str, changes: list[Change],
             record: Callable[[dict[str, Any], dict[str, str], list[str]], dict[str, Any]]) -> dict[str, str]:
     """Write the changes and the record as one step, under the lock. `known` is the record the plan was
     made from: another run may have added the other assistant since then, but not changed this one."""
     with host.contained(roots), _locked(host):
         _, now = load_record(host)
-        if now.get(agent) != known.get(agent):
+        if now.get(agent) != known.get(agent) or any(
+                _partner(now, agent, str(root)) != _partner(known, agent, str(root)) for root in roots):
             raise AssistantError(f"Another AgentSmith run changed the install of {NAMES[agent]}; nothing was written. "
                                  "Run it again")
         backups, _ = apply(host, changes, lambda names, folders: save_record(host, record(now, names, folders)))
@@ -1005,10 +1020,13 @@ def install(host: Host, agent: str, *, target: str | None, profiles: list[str], 
     changes: list[Change] = []
     guard = entry["guard"]
     if with_guard:
-        added, guard = plan_guard(host, place, folder)
+        added, guard = plan_guard(host, place, folder, entry["files"])
         changes += added
     rules = folder / "AGENTS.md"
     before = _read(rules)
+    partner = _partner(assistants, agent, str(folder))
+    if partner and str(rules) not in entry["files"] and str(rules) in assistants[partner]["files"]:
+        entry["files"][str(rules)] = dict(assistants[partner]["files"][str(rules)])
     chosen = profiles or entry["targets"].get(str(folder), {}).get("profiles", [])
     if host.project_managed(folder):
         host.say(f"{rules} already holds the rules of a project install; they stay as they are")
@@ -1045,9 +1063,11 @@ def install(host: Host, agent: str, *, target: str | None, profiles: list[str], 
             update_record(entry, changes, names, folders)
             entry["targets"][str(folder)] = {"profiles": chosen}
             entry.update(owned=owned, guard=guard)
+            if partner and str(rules) in entry["files"]:
+                now[partner]["files"][str(rules)] = dict(entry["files"][str(rules)])
             return {**now, agent: entry}
         backups = _commit(host, roots, known, agent, changes, record)
-        _forget_backups(host, [], [name for path, name in backups.items() if path in untouched])
+        _delete_backups(host, [name for path, name in backups.items() if path in untouched])
     _announce(host, changes, dry_run)
     if manual:
         host.say(manual)
@@ -1116,6 +1136,7 @@ def uninstall(host: Host, agent: str, *, target: str | None, guard_only: bool, d
     if guard_only or shared:
         changes, owned, manual = _undo_config(host, place, entry, guard_only=guard_only)  # first: switch it off
     kept: list[str] = []
+    handed: dict[str, str] = {}
     skills: dict[str, list[str]] = {}
     for name, item in entry["files"].items():
         path, kind = Path(name), item["kind"]
@@ -1125,6 +1146,11 @@ def uninstall(host: Host, agent: str, *, target: str | None, guard_only: bool, d
         if kind == "skill":
             base = skills_folder(place, item["target"])
             skills.setdefault(str(base / path.relative_to(base).parts[0]), []).append(name)
+            continue
+        partner = _partner(assistants, agent, item["target"]) if kind == "rules" else None
+        if partner:
+            host.say(f"{path} keeps its rules, because {NAMES[partner]} reads them too")
+            handed[name] = partner
             continue
         current = _read(path)
         if current is None:
@@ -1153,8 +1179,13 @@ def uninstall(host: Host, agent: str, *, target: str | None, guard_only: bool, d
     check_paths(host, roots, changes)
     if not dry_run:
         untouched = _untouched(entry, changes)
+        # The recorded backups whose bytes are back in place, by name: another entry may hold the same bytes.
+        back = [item["backup"] for change in changes for item in [entry["files"].get(str(change.path))]
+                if item and item["backup"] and item["before"] == _sha(change.after)]
 
         def record(now: dict[str, Any], names: dict[str, str], folders: list[str]) -> dict[str, Any]:
+            for name, partner in handed.items():
+                now[partner]["files"].setdefault(name, dict(entry["files"][name]))
             update_record(entry, changes, {}, [])
             entry["owned"] = owned
             if guard_only or shared:
@@ -1169,7 +1200,7 @@ def uninstall(host: Host, agent: str, *, target: str | None, guard_only: bool, d
         if guard_only or shared:
             _remove_bytecode(host, place)
         remove_empty(entry["folders"])
-        _forget_backups(host, changes, [name for path, name in backups.items() if path in untouched])
+        _delete_backups(host, [*back, *(name for path, name in backups.items() if path in untouched)])
     _announce(host, changes, dry_run)
     for name in kept:
         host.warn(f"kept {name}: it changed after AgentSmith wrote it")
@@ -1192,22 +1223,7 @@ def _remove_bytecode(host: Host, place: Place) -> None:
 def _untouched(entry: dict[str, Any], changes: Iterable[Change]) -> set[str]:
     """The paths that hold exactly what AgentSmith wrote last."""
     return {str(change.path) for change in changes
-            if entry["files"].get(str(change.path), {}).get("after") == _sha(change.before)}
-
-
-def _forget_backups(host: Host, changes: Iterable[Change], own: Iterable[str]) -> None:
-    """Delete backups nobody needs, because each one is a second copy of possible secrets: those whose
-    bytes are back in place, and `own`, this run's copies of AgentSmith's untouched output."""
-    folder = _agentsmith(host) / BACKUP_FOLDER
-    if folder.is_symlink() or not folder.is_dir():
-        return
-    restored = {_sha(change.after) for change in changes if change.after is not None}
-    names = {change.path.name for change in changes}
-    for path in folder.iterdir():
-        if not path.is_file() or path.is_symlink():
-            continue
-        if path.name in own or (path.name.split("-", 4)[-1] in names and _sha(path.read_bytes()) in restored):
-            path.unlink()
+            if change.before == change.after or entry["files"].get(str(change.path), {}).get("after") == _sha(change.before)}
 
 
 # --- doctor -----------------------------------------------------------------------------------------

@@ -581,6 +581,52 @@ class OwnershipTests(Fixture):
                 else:
                     self.assertEqual(self.backups, [], "a copy of the gateway token stayed behind")
 
+    def test_a_plugin_file_agentsmith_did_not_write_is_never_replaced_or_deleted(self):
+        mine = self.hermes / "plugins" / PLUGIN / "__init__.py"
+        mine.parent.mkdir(parents=True)
+        mine.write_text("# my own plugin\n", encoding="utf-8")
+        self.refused("install", "--agent", "hermes", "--with-guard", says="did not write")
+
+    def test_an_edited_plugin_file_is_repaired_and_the_edit_is_kept_as_a_backup(self):
+        self.ok("install", "--agent", "hermes", "--with-guard")
+        plugin = self.hermes / "plugins" / PLUGIN / "__init__.py"
+        written = plugin.read_bytes()
+        plugin.write_bytes(b"# my edit\n")
+        self.ok("install", "--agent", "hermes", "--with-guard")
+        self.assertEqual(plugin.read_bytes(), written)
+        self.assertIn(b"# my edit\n", [path.read_bytes() for path in self.backups])
+
+    def test_removing_one_project_keeps_the_backup_of_another(self):
+        second = self.base / "second"
+        second.mkdir()
+        rules = (self.project / "AGENTS.md").read_bytes()
+        (second / "AGENTS.md").write_bytes(rules)
+        self.ok("install", "--agent", "hermes")
+        self.ok("install", "--agent", "hermes", "--target", str(second))
+        self.ok("install", "--agent", "hermes", "--uninstall", "--target", str(self.project))
+        self.assertEqual([path.read_bytes() for path in self.backups], [rules])
+        self.ok("install", "--agent", "hermes", "--uninstall", "--target", str(second))
+        self.assertEqual((second / "AGENTS.md").read_bytes(), rules)
+        self.assertEqual(self.backups, [])
+
+    def test_two_assistants_in_one_folder_keep_their_rules_until_the_last_leaves(self):
+        rules = self.workspace / "AGENTS.md"
+        original = rules.read_bytes()
+        folder = ("--target", str(self.workspace))
+        for first, second in (("openclaw", "hermes"), ("hermes", "openclaw")):
+            for profile in ("general-admin", "software-dev"):  # the second install changes the block, or not
+                for leaves in (first, second):
+                    with self.subTest(first=first, profile=profile, leaves=leaves):
+                        stays = second if leaves == first else first
+                        self.ok("install", "--agent", first, "--profile", "general-admin", *folder)
+                        self.ok("install", "--agent", second, "--profile", profile, *folder)
+                        self.ok("install", "--agent", leaves, "--uninstall")
+                        self.assertIn(agentsmith.BEGIN.encode(), rules.read_bytes())
+                        self.assertEqual(self.doctor(stays)["warnings"], [])
+                        self.ok("install", "--agent", stays, "--uninstall")
+                        self.assertEqual(rules.read_bytes(), original)
+                        self.assertEqual(self.backups, [])
+
 
 class PluginTests(Fixture):
     """The written plugins, with the real guard process behind them."""
