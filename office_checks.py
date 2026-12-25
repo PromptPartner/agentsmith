@@ -810,9 +810,9 @@ DOCX_DESCRIPTION = (
     "footers, footnotes and endnotes. Exit codes: 0 pass, 1 fail, 2 error."
 )
 PPTX_DESCRIPTION = (
-    "Check a finished presentation (.pptx) for comments, empty layout placeholders, placeholder text, TODO "
-    "markers, and linked media or files that do not travel with it. Covers the slides and the speaker notes. "
-    "Hidden slides are reported as advice. Exit codes: 0 pass, 1 fail, 2 error."
+    "Check a finished presentation (.pptx) for comments, placeholder text, TODO markers, and linked media or "
+    "files that do not travel with it. Covers the slides and the speaker notes. Empty layout placeholders and "
+    "hidden slides are reported as advice. Exit codes: 0 pass, 1 fail, 2 error."
 )
 
 # Element names from ISO/IEC 29500-4 (wml.xsd, pml.xsd, dml-main.xsd); the second address is the strict form.
@@ -1126,7 +1126,7 @@ def _check_slide(package: Package, part: str, report: Report, slide: str, *, not
     for entering, name, element in walk(package.xml(part)):
         if name == "p:sp":
             if not entering and not filled and not notes and placeholder in FILLABLE:
-                report.add("empty-placeholder", GATING, slide,
+                report.add("empty-placeholder", ADVISORY, slide,
                            f"the {FILLABLE[placeholder]} placeholder is empty, so the layout's prompt shows when the file is "
                            "edited; fill it or delete it")
             placeholder, filled = "", False
@@ -1400,7 +1400,7 @@ GATING_CODES = {
              "text-number", "error-after-recalc", "stale-value"),
     "docx": ("tracked-change", "comment", "broken-reference", "placeholder-text", "todo-marker", "linked-media",
              "linked-content", "local-link", "attached-template"),
-    "pptx": ("comment", "empty-placeholder", "placeholder-text", "todo-marker", "linked-media", "linked-content",
+    "pptx": ("comment", "placeholder-text", "todo-marker", "linked-media", "linked-content",
              "local-link"),
 }
 

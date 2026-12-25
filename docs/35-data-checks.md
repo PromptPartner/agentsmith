@@ -92,7 +92,6 @@ LibreOffice counts `TRUE` as 1 in some totals where Excel skips it, so confirm s
 | A tracked change was not accepted or rejected | `tracked-change` | docx |
 | A comment was left in | `comment` | both |
 | A reference shows "Error! Reference source not found" or similar, or points to a bookmark that does not exist | `broken-reference` | docx |
-| A layout placeholder was left empty | `empty-placeholder` | pptx |
 | Lorem ipsum, a prompt such as "Click to add title", or a content control that still shows its prompt | `placeholder-text` | both |
 | `TODO`, `TBD`, `TBC`, `FIXME` or `TKTK` in capitals | `todo-marker` | both |
 | A picture, sound or video is linked, not stored in the file | `linked-media` | both |
@@ -100,7 +99,8 @@ LibreOffice counts `TRUE` as 1 in some totals where Excel skips it, so confirm s
 | A link opens a local file, a network share or `localhost`, or lacks `https://` | `local-link` | both |
 | The document loads its template from another machine | `attached-template` | docx |
 
-Advice: resolved comments (`resolved-comment`), hidden slides (`hidden-slide`), fields that read another file
+Advice: empty layout placeholders (`empty-placeholder`; their prompt shows only while the file is edited, not in
+a slideshow, a print or a PDF), resolved comments (`resolved-comment`), hidden slides (`hidden-slide`), fields that read another file
 when they update (`linked-field`), a template path on the author's machine, a linked picture that is also
 stored in the file, and a video that plays from the web. Ordinary web and mail links are not reported.
 

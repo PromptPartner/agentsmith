@@ -412,7 +412,7 @@ MUTANTS: tuple[Mutant, ...] = (
            ((OFFICE, ("DocxTests.test_placeholder_text_and_markers_fail",
                       "PptxTests.test_placeholder_text_on_slides_and_in_notes_fails")),)),
     Mutant("pptx-empty-placeholder", XLSX, "if not entering and not filled and not notes and placeholder in FILLABLE:", "if False:",
-           ((OFFICE, ("PptxTests.test_empty_layout_placeholders_fail",)),)),
+           ((OFFICE, ("PptxTests.test_empty_layout_placeholders_are_advice",)),)),
     Mutant("pptx-notes-skipped", XLSX, '"notesSlide", "comments", "diagramData"):', '"comments", "diagramData"):',
            ((OFFICE, ("PptxTests.test_placeholder_text_on_slides_and_in_notes_fails",)),)),
     Mutant("office-linked-media", XLSX, 'return "linked-media", GATING,', 'return "linked-media", ADVISORY,',

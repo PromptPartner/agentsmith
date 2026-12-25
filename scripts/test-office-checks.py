@@ -855,12 +855,12 @@ class PptxTests(DocumentBase):
         report = self.report(pptx(self.tmp / "clean.pptx", [body], notes=shape('type="body"')))
         self.assertEqual((report["result"], report["findings"]), ("pass", []), report)
 
-    def test_empty_layout_placeholders_fail(self) -> None:
+    def test_empty_layout_placeholders_are_advice(self) -> None:
         slides = [shape('type="title"', "Fine"), shape('type="title"', " ") + shape('idx="1"') + shape('type="pic" idx="2"')]
         path = pptx(self.tmp / "empty.pptx", slides)
         report = self.report(path)
-        self.assertEqual((report["result"], self.where(report, "empty-placeholder")), ("fail", ["slide 2"] * 3))
-        self.assertEqual(self.report(path, "empty-placeholder")["result"], "pass")
+        self.assertEqual((report["result"], self.where(report, "empty-placeholder")), ("pass", ["slide 2"] * 3))
+        self.assertEqual(self.codes(report, "gating"), [])
 
     def test_placeholder_text_on_slides_and_in_notes_fails(self) -> None:
         split = "<p:sp><p:txBody><a:p><a:r><a:t>Price: T</a:t></a:r><a:r><a:t>BD</a:t></a:r></a:p></p:txBody></p:sp>"
@@ -907,7 +907,7 @@ class DocumentCliTests(DocumentBase):
     def test_exit_codes_json_and_allow_through_agentsmith(self) -> None:
         clean = docx(self.tmp / "clean.docx", para("Done"))
         draft = docx(self.tmp / "draft.docx", para("Launch: TBD"))
-        deck = pptx(self.tmp / "deck.pptx", [shape('type="title"')])
+        deck = pptx(self.tmp / "deck.pptx", [shape('type="title"', "Click to add title")])
         self.assertEqual(self.agentsmith("docx", str(clean)).returncode, 0)
         self.assertEqual(self.agentsmith("pptx", str(deck)).returncode, 1)
         self.assertEqual(self.agentsmith("pptx", str(clean)).returncode, 2)
