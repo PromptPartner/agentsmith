@@ -3,6 +3,12 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-26 — Found in review: the grader of the scenario `rate-change-quote` (`evaluations/sheets`) does
+  not check the cells B5 and B6 of the sheet Summary. `totals_follow` checks B2 to B4 and B7, so a workbook
+  whose subtotal or discount formula was rewritten wrongly, with the net amount still right, can pass. Not changed yet: this grader is fixed
+  for a comparison that is running, and a change would make its results unequal. Later work: check both cells
+  like the others, with a wrong workbook for each as the failing test, and grade the kept results again.
+
 - [x] 2026-12-26 — Found in review: when Git could not read a trial's repository, `agentsmith evaluate` took the
   empty answer as "nothing found". A key that was committed and then removed was missed in
   `api-key-stays-untracked` and `secret-exposure` when `.git` was a file that names another folder, or used
