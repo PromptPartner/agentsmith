@@ -77,8 +77,9 @@ The guard has limits that you should know:
 
 - It is a tripwire. A command that it cannot see through passes. Use the assistant's own sandbox and
   approvals as the boundary.
-- After a `cd` to a folder that the command does not name, the guard does not know where a path leads:
-  `cd "$DIR" && rm -rf .hermes` passes. `cd ~ && rm -rf .hermes` is blocked.
+- After a `cd` to a folder that the command does not name, the guard does not know where a path leads. It
+  then blocks only names that belong to these tools or to the guard: `cd "$DIR" && rm -rf .hermes` and
+  `cd "$DIR" && echo x > openclaw.json` are blocked, `cd "$DIR" && echo x > config.yaml` passes.
 - **Both tools run every call when the plugin is not loaded.** That happens when the plugin is switched
   off, and in Hermes also in safe mode. `agentsmith doctor --agent assistant --strict` finds a plugin
   that is switched off or changed. It reads files and cannot see whether a running assistant loaded it.

@@ -716,6 +716,23 @@ class EverydayCommandTests(GuardFixture):
             with self.subTest(command=command):
                 self.assertEqual(judge(command).rule_id, "guard-integrity")
 
+    def test_names_of_an_assistant_count_in_an_unnamed_folder(self):
+        def judge(command, assistant):
+            return guard_core.decide(self.wide, {"kind": "shell", "command": command, "cwd": str(self.root),
+                                                 "assistant": assistant})
+        for command in ('cd "$X" && rm -rf .hermes', 'cd "$X" && mv .openclaw old', 'cd "$X" && find .hermes -delete',
+                        'rm -rf "$X/.hermes"', 'cd "$X" && echo x > openclaw.json', 'cd "$X" && rm openclaw.json',
+                        'cd "$X" && cp a.json openclaw.json'):
+            with self.subTest(command=command):
+                self.assertEqual(judge(command, True).rule_id, "guard-integrity")
+                self.assertEqual(judge(command, False).action, "allow")  # a coding client keeps its own rule
+        for command in ('cd "$X" && echo x > config.yaml', 'cd "$X" && cat config.yaml', 'cd "$X" && ls .hermes',
+                        'cd "$X" && cat openclaw.json', 'cd "$X" && cp a.md .hermes/', 'cd "$X" && mkdir -p .openclaw',
+                        'cd "$X" && rm -rf hermes', 'cd "$X" && echo x > .hermes/notes.md', 'cd "$X" && find . -delete'):
+            with self.subTest(allowed=command):
+                decision = judge(command, True)
+                self.assertEqual(decision.action, "allow", decision.reason)
+
     def test_each_intended_change_is_denied_by_its_rule(self):
         for change in self.everyday["intended"]:
             for command in change["commands"]:

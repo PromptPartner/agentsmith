@@ -217,7 +217,8 @@ outside the sandbox and the link could point anywhere.
 `for`), `$HOME` and `$(pwd)`. Variables set in PowerShell or cmd syntax are not followed. So
 `cd .claude && rm settings.json` and `D=~/.ssh; cat $D/config` are blocked. After a `cd` to a folder
 the text does not name, such as `cd "$DIR"`, only names that belong to the guard are blocked:
-`guard-policy.json`, `guard-events.jsonl` and `settings.local.json`. `cd "$DIR" && echo x > settings.json`
+`guard-policy.json`, `guard-events.jsonl` and `settings.local.json` (for OpenClaw and Hermes also
+`openclaw.json`, and a delete or move of `.openclaw` or `.hermes`). `cd "$DIR" && echo x > settings.json`
 is allowed, because most projects have files with that name; `cd "$DIR/.claude" && echo x > settings.json`
 is blocked.
 

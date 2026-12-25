@@ -1597,6 +1597,8 @@ _UNKNOWN = f"/{_UNKNOWN_NAME}" * 8  # a folder the text does not name; deep, so 
 _MAX_STEPS = 3000  # paths and texts looked at for one call; past it, only the checks above count
 _MAX_TEXT = 100_000  # characters; a longer text is not followed, since splitting it again costs too much
 _GUARD_ONLY = {"guard-policy.json", "guard-events.jsonl", "settings.local.json"}
+# For a command from an assistant: its configuration, and the folder that holds the guard's plugin.
+_ASSISTANT_ONLY, _ASSISTANT_FOLDERS = {"openclaw.json"}, {".openclaw", ".hermes"}
 _COPY_LAST = {"copy", "copy-item", "cpi", "xcopy", "robocopy"}
 _REMOVERS = {"rm", "rmdir", "unlink", "shred", "srm", "trash", "remove-item", "ri", "del", "erase", "rd",
              "move-item", "mi", "move", "rename-item", "rni", "ren", "rename"}
@@ -1763,7 +1765,7 @@ class _Follower:
         if self.assistant and argv and _exe(argv[0]) == "find":  # the folders it empties
             for root in _changed_paths(argv):
                 for path, moved in self.paths(root, place):
-                    label = _protected_label(path, None, self.policy) if moved else None
+                    label = (_protected_label(path, None, self.policy) or self.unnamed(path, True)) if moved else None
                     if label and not _picks_by_name(argv, path):
                         return f"it empties {label}"
         if place.folders == [self.cwd]:
@@ -1789,10 +1791,10 @@ class _Follower:
             if glob and _GLOB_CHARS.search(parts[-1]):  # a pattern changes each protected file it matches
                 items = [os.path.join(os.path.dirname(path), name) for name in self.names
                          if fnmatch.fnmatchcase(name.casefold(), parts[-1])]
-            # Windows puts the current drive in front of the unknown folder.
-            if set(_parts(os.path.splitdrive(path)[1])[:-1]) == {_UNKNOWN_NAME}:  # only the guard's own names count
-                if bare and moved and parts[-1] in _GUARD_ONLY:
-                    return f"a file named {parts[-1]}, in a folder this check cannot name"
+            if _in_unknown_folder(path):  # only the guard's own names count
+                label = self.unnamed(path, removes) if bare and moved else None
+                if label:
+                    return label
                 continue
             if parts[-1] in _HOOK_FOLDERS and not removes:
                 continue  # putting a file into the folder; the file's own path is checked instead
@@ -1801,6 +1803,14 @@ class _Follower:
                 label = _protected_label(item, None, self.policy)
                 if label:
                     return label
+        return None
+
+    def unnamed(self, path: str, removes: bool) -> str | None:
+        """What a name says about a path in a folder the text does not name, or None."""
+        name = (_parts(path) or [""])[-1]
+        if _in_unknown_folder(path) and (name in _GUARD_ONLY or (
+                self.assistant and (name in _ASSISTANT_ONLY or (removes and name in _ASSISTANT_FOLDERS)))):
+            return f"{name}, in a folder this check cannot name"
         return None
 
     def read(self, simple: Simple, shell: _Shell) -> str | None:
@@ -1877,6 +1887,11 @@ class _Follower:
         if pushes:
             shell.stack.append(before)
         shell.previous = before
+
+
+def _in_unknown_folder(path: str) -> bool:
+    # Windows puts the current drive in front of the unknown folder.
+    return set(_parts(os.path.splitdrive(path)[1])[:-1]) == {_UNKNOWN_NAME}
 
 
 def _file_changes(argv: tuple[str, ...]) -> list[tuple[str, bool, bool]]:
