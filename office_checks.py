@@ -34,6 +34,7 @@ import subprocess
 import sys
 import tempfile
 from typing import Any, Callable, Iterator
+from urllib.parse import unquote
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -176,6 +177,11 @@ MAIN_PART_TYPES = frozenset({  # ISO/IEC 29500, the transitional and the strict 
 })
 
 
+def part_name(name: str) -> str:
+    """The plain spelling of a part name: header%31.xml is header1.xml. An encoded slash is not a separator."""
+    return unquote(re.sub(r"%(?=2f|5c)", "%25", name, flags=re.IGNORECASE), errors="surrogateescape")
+
+
 class Package:
     """A ZIP package read under fixed limits. Nothing is extracted to disk."""
 
@@ -195,6 +201,7 @@ class Package:
         self.names: dict[str, zipfile.ZipInfo] = {}
         total = 0
         for info in infos:
+            info.filename = part_name(info.filename)  # zipfile keeps the stored spelling for itself
             folded = info.filename.casefold()
             if folded in self.names:  # OPC part names compare ignoring case
                 raise WorkbookError(f"refused: the entry {shown(info.filename)} appears twice")
@@ -246,8 +253,11 @@ class Package:
             target = item.get("Target", "")
             external = item.get("TargetMode", "") == "External"
             if not external:
+                target = part_name(target)
                 joined = target[1:] if target.startswith("/") else posixpath.join(folder, target)
                 target = posixpath.normpath(joined)
+            if item.get("Id", "") in found:
+                raise WorkbookError(f"refused: {shown(rels_name)} uses the id {shown(item.get('Id', ''))} twice")
             found[item.get("Id", "")] = (item.get("Type", ""), target, external)
         return found
 
@@ -1044,12 +1054,12 @@ def compare(original: Workbook, formulas: dict[tuple[str, str], Cell], recalcula
 DOCX_DESCRIPTION = (
     "Check a finished Word document (.docx) for unresolved tracked changes, comments, broken cross-references, "
     "placeholder text, TODO markers, and linked files that do not travel with it. Covers the body, headers, "
-    "footers, footnotes and endnotes. Exit codes: 0 pass, 1 fail, 2 error."
+    "footers, footnotes and endnotes. Exit codes: 0 pass, 1 fail, 2 error, 3 incomplete."
 )
 PPTX_DESCRIPTION = (
     "Check a finished presentation (.pptx) for comments, placeholder text, TODO markers, and linked media or "
     "files that do not travel with it. Covers the slides and the speaker notes. Empty layout placeholders and "
-    "hidden slides are reported as advice. Exit codes: 0 pass, 1 fail, 2 error."
+    "hidden slides are reported as advice. Exit codes: 0 pass, 1 fail, 2 error, 3 incomplete."
 )
 
 # Element names from ISO/IEC 29500-4 (wml.xsd, pml.xsd, dml-main.xsd); the second address is the strict form.
@@ -1257,6 +1267,18 @@ def related(rels: dict[str, tuple[str, str, bool]], *kinds: str) -> list[tuple[s
                               if not external and kind.rpartition("/")[2] in kinds))
 
 
+def readable(package: Package, report: Report, rels: dict[str, tuple[str, str, bool]], *kinds: str,
+             location: str = "") -> Iterator[tuple[str, str]]:
+    """The related parts that are in the package. One that is named but not there was not checked, so no pass."""
+    for kind, part in related(rels, *kinds):
+        if package.has(part):
+            yield kind, part
+        else:
+            report.add("part-not-read", ADVISORY, location or shown(part),
+                       f"the file names a part ({shown(kind, 40)}: {shown(part)}) that is not in it, so its text was not checked")
+            report.partial = True
+
+
 class _Fields:
     """Word's cross-references: which bookmarks exist, and which fields ask for one."""
 
@@ -1358,18 +1380,16 @@ def _check_drawn_text(package: Package, part: str, report: Report, location: str
 def _check_docx(package: Package, main: str, report: Report) -> None:
     rels = package.relationships(main)
     fields = _Fields()
-    stories = [main] + [part for _, part in related(rels, "header", "footer", "footnotes", "endnotes")]
+    stories = [main] + [part for _, part in readable(package, report, rels, "header", "footer", "footnotes", "endnotes")]
     for part in dict.fromkeys(stories):  # a header may serve several sections
-        if package.has(part):
-            _check_story(package, part, report, fields)
+        _check_story(package, part, report, fields)
     for location, name, bookmark in fields.wanted:
         if bookmark.casefold() not in fields.bookmarks:
             report.add("broken-reference", GATING, location,
                        lambda: f"the {name} field points to the bookmark {shown(bookmark)}, which does not exist; "
                                "it shows an error when the fields are updated")
-    for _, part in related(rels, "diagramData"):
-        if package.has(part):
-            _check_drawn_text(package, part, report, shown(part))
+    for _, part in readable(package, report, rels, "diagramData"):
+        _check_drawn_text(package, part, report, shown(part))
 
     done: dict[str, bool] = {}
     parents: dict[str, str] = {}
@@ -1379,8 +1399,8 @@ def _check_docx(package: Package, main: str, report: Report) -> None:
                 paragraph = _attribute(element.attrib, "paraId") or ""
                 done[paragraph] = (_attribute(element.attrib, "done") or "0").lower() not in FALSE_VALUES
                 parents[paragraph] = _attribute(element.attrib, "paraIdParent") or ""
-    for _, part in related(rels, "comments"):
-        for element in package.xml(part) if package.has(part) else ():
+    for _, part in readable(package, report, rels, "comments"):
+        for element in package.xml(part):
             if qname(element.tag) != "w:comment":
                 continue
             # The extension names a comment by the id of its last paragraph; a reply follows its parent.
@@ -1437,8 +1457,9 @@ def _check_pptx(package: Package, main: str, report: Report) -> None:
         if (package.xml(part).get("show") or "1").lower() in FALSE_VALUES:
             report.add("hidden-slide", ADVISORY, slide, "the slide is hidden in the show, but it is in the file")
         _check_slide(package, part, report, slide)
-        for kind, target in related(package.relationships(part), "notesSlide", "comments", "diagramData"):
-            if not package.has(target) or target in read:
+        for kind, target in readable(package, report, package.relationships(part), "notesSlide", "comments", "diagramData",
+                                     location=slide):
+            if target in read:
                 continue
             read.add(target)
             if kind == "notesSlide":

@@ -10685,7 +10685,7 @@ def parser() -> argparse.ArgumentParser:
     check = sub.add_parser(
         "check", help="experimental: run one check on data files, a workbook, a document or a presentation",
         description="Experimental. Run one check on data files, a workbook, a document or a presentation, for a "
-                    "verify phase. Exit 0 passed, 1 failed, 2 could not run, 3 incomplete (xlsx only). "
+                    "verify phase. Exit 0 passed, 1 failed, 2 could not run, 3 incomplete (office files only). "
                     "Each kind has its own --help.")
     register_check_kinds(check)
     integration = sub.add_parser(

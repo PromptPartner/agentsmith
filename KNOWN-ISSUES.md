@@ -23,6 +23,25 @@ been authorized, so the entries are kept here.
   user to the group". A docx or pptx could also name a clean part under a made-up type, which was then checked
   in place of the real document; such a package is now refused.
 
+- [x] 2026-12-25 — Found in review: `check docx` and `check pptx` skipped a header, footer, note, comment or
+  diagram part without a word when the file named it but did not hold it, when its name was written with
+  percent codes (`header%31.xml` for `header1.xml`), or when two entries shared one id. A `TODO` in such a part
+  passed. Fixed: the percent codes are read, a missing part makes the result incomplete, and an id used
+  twice is refused.
+
+- [ ] 2026-12-25 — Found in review: `check xlsx` fails a correct workbook when years stored as text are row labels
+  inside a totalled block, for example `SUM(A1:B3)` with `2024` and `2025` as text in column A. Only the first
+  filled cell of a range counts as a heading. `--allow text-number` accepts it, but then accepts real
+  amounts stored as text too. Fix direction: treat a column of years beside numbers as labels.
+
+- [ ] 2026-12-25 — Found in review: a crafted workbook with 1,000 ranges in one formula, filled over 25,000 rows,
+  kept `check xlsx` busy for 29 seconds and used 620 MB before it ended as incomplete. Fix direction: count the
+  ranges of the whole filled group against the limit before working them out.
+
+- [ ] 2026-12-25 — Found while fixing the missing parts: `check xlsx` passes a workbook whose text cells point to a
+  shared strings part that is missing. The text cannot be read, so an amount stored as text is not found.
+  Fix direction: make the result incomplete when a text cell has no entry in the table.
+
 - [ ] 2026-12-25 — Found by running `check xlsx` on real workbooks: LibreOffice counts `TRUE` as 1 in
   `SUBTOTAL(109, Table[Column])` over a column of logical values, and Excel skips it, so a correct
   workbook gets a `stale-value` finding. One of 98 real workbooks with formulas showed it.

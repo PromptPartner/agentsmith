@@ -1023,6 +1023,31 @@ class DocxTests(DocumentBase):
         self.assertEqual((report["result"], self.codes(report)), ("pass", ["linked-media"]))
         self.assertEqual(picture("web")["result"], "fail")  # both names lead outside, so nothing is stored
 
+    def test_a_percent_encoded_part_name_is_read(self) -> None:
+        # %31 is 1: the package rules treat both spellings as one name, in the target and in the archive.
+        for target, stored in (("header%31.xml", "header1.xml"), ("header1.xml", "header%31.xml"), ("/word/header%31.xml", "header1.xml")):
+            with self.subTest(target=target, stored=stored):
+                path = docx(self.tmp / "encoded.docx", para("Done"), links=(("h", REL_NS + "/header", target, ""),),
+                            extra={f"word/{stored}": word("hdr", para("TODO"))})
+                self.assertEqual(self.codes(self.report(path)), ["todo-marker"])
+
+    def test_two_spellings_of_one_part_name_are_refused(self) -> None:
+        path = docx(self.tmp / "twice.docx", para("Done"), links=(("h", REL_NS + "/header", "header1.xml", ""),),
+                    extra={"word/header1.xml": word("hdr", para("Done")), "word/header%31.xml": word("hdr", para("TODO"))})
+        self.assertEqual(self.report(path)["result"], "error")
+
+    def test_an_id_used_twice_is_refused(self) -> None:
+        # Only one of the two parts would be read, and the other one could hold anything.
+        path = docx(self.tmp / "id.docx", para("Done"), extra={"word/header1.xml": word("hdr", para("TODO")), "word/header2.xml": word("hdr", para("Done"))},
+                    links=(("h", REL_NS + "/header", "header1.xml", ""), ("h", REL_NS + "/header", "header2.xml", "")))
+        self.assertEqual(self.report(path)["result"], "error")
+
+    def test_a_named_part_that_is_missing_is_not_a_pass(self) -> None:
+        for kind in ("header", "footer", "footnotes", "endnotes", "comments", "diagramData"):
+            with self.subTest(kind=kind):
+                report = self.report(docx(self.tmp / "gone.docx", para("Done"), links=(("x", f"{REL_NS}/{kind}", "gone.xml", ""),)))
+                self.assertEqual((report["result"], self.codes(report)), ("incomplete", ["part-not-read"]))
+
     def test_a_decoy_main_part_is_refused(self) -> None:
         # A clean part under a made-up type must not be checked in place of the document that Word opens.
         for kind in ("urn:x/officeDocument", REL_NS + "/officeDocument"):
@@ -1102,6 +1127,12 @@ def pptx(path: Path, slides: list[str], *, attributes: str = "", notes: str = ""
 
 class PptxTests(DocumentBase):
     kind = "pptx"
+
+    def test_a_named_part_that_is_missing_is_not_a_pass(self) -> None:
+        for kind in ("notesSlide", "comments", "diagramData"):
+            with self.subTest(kind=kind):
+                report = self.report(pptx(self.tmp / "gone.pptx", [""], links=(("x", f"{REL_NS}/{kind}", "../gone.xml", ""),)))
+                self.assertEqual((report["result"], self.codes(report)), ("incomplete", ["part-not-read"]))
 
     def test_clean_presentation_passes(self) -> None:
         body = (shape('type="title"', "Results") + shape('type="sldNum" idx="12"') + shape('type="ftr"') + shape(None)

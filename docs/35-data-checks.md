@@ -56,7 +56,7 @@ agentsmith check pptx deck.pptx --json
 Each command takes one or more files. A gating finding fails the check; advice is printed and does not.
 `--allow CODE` accepts one kind of gating finding: it is still listed, marked `(allowed)`, and no longer
 fails the check. Repeat it for more codes. Exit codes: `0` passed, `1` failed, `2` could not run (not
-an office file, damaged, password-protected, or refused as unsafe), and for `xlsx` only `3` incomplete.
+an office file, damaged, password-protected, or refused as unsafe), `3` incomplete: something was not checked, so it is no pass.
 
 The files are treated as untrusted. They are read in memory under size limits, entity declarations are
 refused, and no link is followed. `docx` and `pptx` files are never opened in an office program. For `xlsx`,
@@ -113,6 +113,8 @@ stored in the file, and a video that plays from the web. Ordinary web and mail l
 
 `docx` covers the body, headers, footers, footnotes, endnotes and text boxes. `pptx` covers the slides, hidden
 ones included, and the speaker notes. Empty placeholders in the notes are not reported.
+When the file names a header, footer, note, comment or diagram part that is not in it, the result is incomplete
+(`part-not-read`).
 
 Text inside charts (in both kinds of file) and on slide layouts and masters is not read, so a `TODO` there is not found.
 
