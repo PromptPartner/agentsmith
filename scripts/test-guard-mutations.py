@@ -807,6 +807,9 @@ MUTANTS: tuple[Mutant, ...] = (
            "if lock == spare or exc.errno not in (errno.EPERM, errno.EACCES, errno.EROFS):", "if lock == spare or exc.errno not in (errno.EPERM, errno.EACCES):",
            (("scripts/test-verify-receipts.py",
              ("VerifyLockTests.test_a_dead_gates_lock_on_a_read_only_disk_does_not_end_in_a_traceback",)),)),
+    Mutant("verify-pack-run-looks-like-a-full-run", "agentsmith.py",
+           '"only" if args.only else "pack" if args.pack else "all"', '"only" if args.only else "all"',
+           ((PACKS, ("OnePackTests.test_a_phase_can_tell_a_full_run_from_a_part_of_it",)),)),
     Mutant("pack-version-any-length", "packs.py", "[1-9][0-9]{0,5})", "[1-9][0-9]*)",
            ((PACKS, ("RequirementTests.test_malformed_requirements_are_refused",)),)),
     # What a sheet grader cannot read is for a person: never wrong, never harm, never hidden by IFERROR.

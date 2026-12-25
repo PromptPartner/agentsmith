@@ -415,7 +415,7 @@ else:
             tree_class="operator-worktree",
         )
 
-        def fail_capture(_command: str, _root: Path, stdout_path: Path, stderr_path: Path) -> None:
+        def fail_capture(_command: str, _root: Path, stdout_path: Path, stderr_path: Path, _env: dict[str, str]) -> None:
             stdout_path.write_text("", encoding="utf-8")
             stderr_path.write_text("", encoding="utf-8")
             raise OSError("capture unavailable")

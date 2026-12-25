@@ -8975,15 +8975,19 @@ INHERITED_GIT_ENV = frozenset({
 })
 
 
-def verify_phase_env() -> dict[str, str]:
-    """The environment every verification phase starts from: this one, minus inherited Git repository state."""
-    return {key: value for key, value in os.environ.items()
+def verify_phase_env(args: argparse.Namespace) -> dict[str, str]:
+    """The environment every verification phase starts from: this one, minus inherited Git repository state,
+    plus what the run covers. A check with nothing to look at is fine in a full run (all), but proves
+    nothing when somebody asked for exactly this check (pack, only)."""
+    kept = {key: value for key, value in os.environ.items()
             if key.upper() not in INHERITED_GIT_ENV
             and not key.upper().startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))}
+    kept["AGENTSMITH_VERIFY_SCOPE"] = "only" if args.only else "pack" if args.pack else "all"
+    return kept
 
 
 def recorded_verify_phase(command: str, root: Path, stdout_path: Path,
-                          stderr_path: Path) -> tuple[int, set[str]]:
+                          stderr_path: Path, env: dict[str, str]) -> tuple[int, set[str]]:
     categories: set[str] = set()
     failures: list[BaseException] = []
     process: subprocess.Popen[str] | None = None
@@ -8995,7 +8999,7 @@ def recorded_verify_phase(command: str, root: Path, stdout_path: Path,
             command,
             cwd=root,
             shell=True,
-            env=verify_phase_env(),
+            env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -9390,7 +9394,7 @@ def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phase
                 stdout_path = record_dir / phase["output_paths"]["stdout"]
                 stderr_path = record_dir / phase["output_paths"]["stderr"]
                 return_code, output_categories = recorded_verify_phase(
-                    verify_shell_command(command, details.get((label, command))), root, stdout_path, stderr_path
+                    verify_shell_command(command, details.get((label, command))), root, stdout_path, stderr_path, verify_phase_env(args)
                 )
                 phase["completed_at"] = verify_timestamp()
                 phase["duration_seconds"] = round(time.monotonic() - phase_started, 6)
@@ -9434,7 +9438,7 @@ def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phase
     for index, (label, command) in enumerate(phases, 1):
         print(f"[{index}/{len(phases)}] {label}\n  {command}", flush=True)
         result = subprocess.run(verify_shell_command(command, details.get((label, command))), cwd=root, shell=True,
-                                env=verify_phase_env())
+                                env=verify_phase_env(args))
         status = verify_phase_status(result.returncode, details.get((label, command)))
         if status == "failed":
             return report_failed_phase(label, command, result.returncode, not_proven, packs=bool(details))

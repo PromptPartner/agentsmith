@@ -851,6 +851,17 @@ class OnePackTests(PhaseTestCase):
         self.assertEqual(code, 3, output)
         self.assertNotIn("passed", output)
 
+    def test_a_phase_can_tell_a_full_run_from_a_part_of_it(self) -> None:
+        source = self.phase_pack("[[verify]]\nlabel = \"scope\"\ncommand = '{python} .agentsmith/packs/phases/checks/scope.py'\n")
+        (source / "checks" / "scope.py").write_text(
+            "import os\nprint('scope ' + os.environ.get('AGENTSMITH_VERIFY_SCOPE', 'none'))\n", encoding="utf-8", newline="")
+        self.assert_ok(self.install("--pack", str(source)))
+        self.env["AGENTSMITH_VERIFY_SCOPE"] = "from outside"  # an outer run's value does not reach this one
+        for extra, wanted in (((), "all"), (("--pack", "phases"), "pack"), (("--only", "scope"), "only"),
+                              (("--pack", "phases", "--record", str(self.root / "scoped"), "--tree-class", "disposable-fixture"), "pack")):
+            with self.subTest(extra=extra[:1]):
+                self.assertIn(f"scope {wanted}\n", self.verify(*extra)[1])
+
     def test_the_receipt_names_the_pack(self) -> None:
         self.install_two()
         code, output = self.verify("--pack", "second", "--record", str(self.root / "receipt"),

@@ -130,6 +130,12 @@ because other tools use 3 for errors (pytest: internal error).
 for "not proven". If a pack phase uses either, it stops before the first phase with exit 2 and names
 `agentsmith verify`. `--only` still runs the project's own phases.
 
+**Nothing to look at.** A check that finds no work must not look like a proof. Verify sets
+`AGENTSMITH_VERIFY_SCOPE` for each phase: `all` in a full run, `pack` with `--pack` and `only` with
+`--only`. A useful rule: in a full run, pass and print that nothing was checked, so that a project or
+a CI job without such work can still finish. Otherwise use the exit code for "not proven", because
+somebody asked for exactly this check.
+
 **In a new project.** `.harness/verify.conf` starts with a phase named `unwired`, which always fails
 until you replace it with a check of your project. Verify runs the pack's phases before it, so you see
 their results, and the run still ends as failed. The install says so in one line.
