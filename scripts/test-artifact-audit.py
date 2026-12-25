@@ -510,20 +510,74 @@ class McpTests(TempCase):
                 self.assertIn("mcp-credential", gating(report))
                 self.assertNotIn(literal, json.dumps(report))
 
-    def test_a_literal_beside_a_reference_or_in_a_header_or_assignment_argument_fails(self):
+    # Two tables, one per direction: a rule that is loosened or tightened has to satisfy both.
+    @staticmethod
+    def credential_servers() -> list[dict]:
         literal = "Zq8vLm3Kx9Tt" + "Wp2Rb7"
+        pasted = "-----BEGIN " + "PRIVATE KEY-----" + "\nMIIabc"
         arguments = (
             [f"--api-key={literal}${{X}}"], ["--api-key", f"{literal}${{X}}"], ["--token", f"${{X}}{literal}"],
-            ["--pat", literal], ["--auth", literal], [f"--auth={literal}"], [f"API_KEY={literal}"],
-            ["-e", f"SERVICE_TOKEN={literal}"], [f"--env=SERVICE_TOKEN={literal}"], [f"API_KEY={literal}${{X}}"],
+            ["--pat", literal], ["--github-pat", literal], [f"--gitlab-pat={literal}"],
+            ["--auth", literal], [f"--auth={literal}"], ["--auth", f"Bearer {literal}"],
+            [f"API_KEY={literal}"], ["-e", f"SERVICE_TOKEN={literal}"], [f"--env=SERVICE_TOKEN={literal}"],
+            [f"API_KEY={literal}${{X}}"],
             ["--header", f"Authorization: Bearer {literal}"], ["--header", f"Authorization:{literal}"],
             ["-H", f"X-Key: {literal}"], [f"--header=X-Api-Key: {literal}${{X}}"], [f"Authorization: {literal}"],
+            [f"--header=X-Api-Key:{literal}"], [f"-HX-Api-Key:{literal}"], ["--header", f"Authorization: SSWS {literal}"],
+            ["--password", "hunter ${X}"], ["--api-key", "hunter ${X}"],
+            ["--private-key", literal], ["--private-key", f"{literal}${{X}}"], ["--private-key", f"${{X}}{literal}"],
+            [f"--private-key=${{HOME}}/{literal}"], ["--private-key", pasted], ["--private-key", "${HOME}/" + pasted],
         )
+        headers = (
+            ("Authorization", f"SSWS {literal}"), ("Authorization", f"SSWS {literal}${{X}}"), ("Authorization", "hunter2 ${X}"),
+            ("Authorization", "correcthorsebattery ${X}"), ("Authorization", "correct horse ${X}"),
+            ("Authorization", "${X} hunter ${X}"), ("Authorization", "hunter${X}"), ("Authorization", "hunter:${X}"),
+            ("Authorization", "horse-battery ${X}"), ("X-Key", literal), ("Key", f"{literal}${{X}}"), ("Auth", f"Bearer {literal}"),
+        )
+        environment = (("SSH_PRIVATE_KEY", literal), ("SSH_PRIVATE_KEY", f"{literal}${{X}}"), ("SSH_PRIVATE_KEY", pasted),
+                       ("SSH_PRIVATE_KEY", f"${{HOME}}/{literal}"), ("AUTH_TOKEN", f"JWT {literal}"), ("DB_PASSWORD", "hunter ${X}"))
         queries = (f"token={literal}${{X}}", f"auth={literal}", f"access_key={literal}", f"client_secret={literal}",
                    f"token=${{X}}&api_key={literal}")
-        servers = [{"command": "node", "args": args} for args in arguments]
-        servers += [{"type": "http", "url": f"https://example.invalid/mcp?{query}"} for query in queries]
-        for server in servers:
+        return ([{"command": "node", "args": args} for args in arguments]
+                + [{"type": "http", "url": "https://example.invalid/mcp", "headers": {key: value}} for key, value in headers]
+                + [{"command": "node", "env": {key: value}} for key, value in environment]
+                + [{"type": "http", "url": f"https://example.invalid/mcp?{query}"} for query in queries])
+
+    @staticmethod
+    def harmless_servers() -> list[dict]:
+        arguments = (
+            ["--api-key", "${X}"], ["--api-key=$X"], ["--token", "${A}${B}"], ["--password", "${USER_NAME}:${X}"],
+            ["--header", "Authorization: Bearer ${X}"], ["--header", "Authorization:${X}"], ["-H", "X-Api-Key: ${X}"],
+            ["--header", "Authorization: Token token=${X}"], ["--header", "Authorization: SSWS ${X}"],
+            ["--header", "Accept: application/json"], ["note: read the token"],
+            ["API_KEY=${X}"], ["-e", "API_KEY"], ["-e", "LOG_LEVEL=info"], ["PARTITION_KEY=id"], ["primary_key=id"],
+            ["--scope", "token:read"], ["--scope=token:read"], ["--scopes=secret:read"], ["--filter", "key:value"],
+            ["--filter=key:value"], ["--label=key:prod"], ["--tag=auth:none"], ["--sort=key=asc"],
+            ["--auth", "none"], ["--auth=none"], ["--auth", "oauth"], ["--auth", "client-credentials"],
+            ["--auth", "oauth2-client-flow"],
+            ["--private-key", "${HOME}/.ssh/id"], ["--private-key=${HOME}/.ssh/id"], ["--api-key-file", "${HOME}/k"],
+            ["--private-key", "${USERPROFILE}\\.ssh\\id"], ["SSH_PRIVATE_KEY=${HOME}/.ssh/id"],
+            ["--credentials", "${HOME}/service.json"], ["--credentials", "${HOME}/My Files/s.json"],
+            ["--credentials", "${HOME}/my-project-123456-a1b2c3d4e5f6.json"],
+            ["GOOGLE_APPLICATION_CREDENTIALS=${HOME}/service.json"],
+            ["--pat", "${X}"], ["--include-pat", "*.md"], ["--exclude-pat=*.md"], ["--max-tokens", "4000"], ["--port", "8080"],
+        )
+        schemes = ("Bearer ", "Basic ", "Bot ", "SSWS ", "JWT ", "OAuth ", "GenieKey ", "Token token=", "Klaviyo-API-Key ",
+                   "Splunk ", "DeepL-Auth-Key ")
+        headers = [("Authorization", scheme + "${X}") for scheme in schemes]
+        headers += [("Auth", "none"), ("Key", "prod"), ("Accept", "application/json")]
+        environment = (("SSH_PRIVATE_KEY", "${HOME}/.ssh/id"), ("GOOGLE_APPLICATION_CREDENTIALS", "${HOME}/s.json"),
+                       ("AUTH_TOKEN", "JWT ${X}"), ("LOG_LEVEL", "info"), ("NODE_ENV", "production"))
+        queries = ("token=${X}", "auth=none", "auth=oauth", "tokens=5", "page=2&key=${X}", "project=abc123", "sort=key",
+                   "token=${X}&region=eu", "features=docs,token", "api_key=${X}&x=1")
+        return ([{"command": "node", "args": args} for args in arguments]
+                + [{"type": "http", "url": "https://example.invalid/mcp", "headers": {key: value}} for key, value in headers]
+                + [{"command": "node", "env": {key: value}} for key, value in environment]
+                + [{"type": "http", "url": f"https://example.invalid/mcp?{query}"} for query in queries])
+
+    def test_a_literal_beside_a_reference_or_in_a_header_or_assignment_argument_fails(self):
+        literal = "Zq8vLm3Kx9Tt" + "Wp2Rb7"
+        for server in self.credential_servers():
             with self.subTest(server=server):
                 self.fresh()
                 report = self.audit_json({"mcpServers": {"a": server}})
@@ -531,18 +585,7 @@ class McpTests(TempCase):
                 self.assertNotIn(literal, json.dumps(report))
 
     def test_references_and_harmless_values_are_no_credentials(self):
-        arguments = (
-            ["--api-key", "${X}"], ["--api-key=$X"], ["--token", "${A}${B}"], ["--password", "${USER_NAME}:${X}"],
-            ["--header", "Authorization: Bearer ${X}"], ["--header", "Authorization:${X}"], ["-H", "X-Api-Key: ${X}"],
-            ["--header", "Authorization: Token token=${X}"], ["--header", "Accept: application/json"],
-            ["API_KEY=${X}"], ["-e", "API_KEY"], ["-e", "LOG_LEVEL=info"], ["--scope", "token:read"],
-            ["--auth", "none"], ["--auth", "oauth2-client-flow"], ["--credentials", "${HOME}/service.json"],
-            ["GOOGLE_APPLICATION_CREDENTIALS=${HOME}/service.json"],
-        )
-        queries = ("token=${X}", "auth=none", "auth=oauth", "tokens=5", "page=2&key=${X}")
-        servers = [{"command": "node", "args": args} for args in arguments]
-        servers += [{"type": "http", "url": f"https://example.invalid/mcp?{query}"} for query in queries]
-        for server in servers:
+        for server in self.harmless_servers():
             with self.subTest(server=server):
                 self.fresh()
                 self.assertNotIn("mcp-credential", gating(self.audit_json({"mcpServers": {"a": server}})))

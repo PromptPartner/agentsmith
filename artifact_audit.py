@@ -58,14 +58,18 @@ SHELL_FENCES = frozenset({"", "sh", "bash", "shell", "zsh", "ksh", "fish", "cons
 SECRET_NAME = re.compile(r"(?i)(?:password|passwd|secret|token|api[_-]?key|apikey|access[_-]?key|"
                          r"private[_-]?key|credentials?)$")
 SECRET_FLAG = re.compile(r"(?i)--?(?:[a-z0-9]+[-_])*(?:token|api[-_]?key|apikey|password|passwd|secret|"
-                         r"access[-_]?key|private[-_]?key|credentials?|pat)(?:=(.*))?")
-SECRET_HEADER = re.compile(r"(?i)(?:proxy-)?authorization|(?:x-)?(?:key|auth)|.*(?:api[-_]?key|apikey|token|secret)")
+                         r"access[-_]?key|private[-_]?key|credentials?)"
+                         # A personal access token; --include-pat and the like take a pattern.
+                         r"|(?i:--?(?:(?:github|gh|gitlab|gl|azure|azdo|ado|devops|bitbucket|jira|figma)[-_])*pat)")
+SECRET_HEADER = re.compile(r"(?i)(?:proxy-)?authorization|.*(?:api[-_]?key|apikey|token|secret)")
 SECRET_QUERY = re.compile(r"(?i)[?&](?:(?:access_|auth_)?token|(?:api|access)[_-]?key|apikey|key|(?:client_)?secret|password)"
                           r"=([^&#]+)")
-# "auth" names a method (none, oauth) as often as a credential, so only a value that looks random counts.
-AUTH_FLAG = re.compile(r"(?i)--?auth(?:=(.*))?")
+# These names hold a method or a plain setting (none, oauth, prod) as often as a credential, so only a
+# value that looks random counts.
+AUTH_FLAG = re.compile(r"(?i)--?auth")
+VAGUE_HEADER = re.compile(r"(?i)(?:x-)?(?:key|auth)")
 AUTH_QUERY = re.compile(r"(?i)[?&]auth=([^&#]+)")
-HEADER_FLAG = re.compile(r"-H|--headers?")
+HEADER_FLAG = re.compile(r"-H=?|(?i:--headers?)=?")
 # "Name: value", alone or attached to its flag. Without a header flag the colon needs a space after it,
 # so that a scope such as token:read is not read as a header.
 HEADER_ARGUMENT = re.compile(r"(?s)(--?[A-Za-z][A-Za-z-]*=|-H)?([A-Za-z][A-Za-z0-9_-]*):(\s*)(.+)")
@@ -567,35 +571,51 @@ def _strict_json(text: str) -> Any:
     return json.loads(text, object_pairs_hook=no_duplicates)
 
 
-def _literal(value: str) -> bool:
-    """A credential-bearing value that holds a literal rather than only environment references. Beside a
-    reference only a scheme word (Bearer ${X}) and separators (${USER}:${X}) are allowed: a secret can
-    otherwise hide next to one."""
-    if not value.strip():
-        return False
-    rest, references = ENV_REFERENCE.subn("", value)
-    return not references or not re.fullmatch(
-        r"(?i)\s*(?:(?:bearer|basic|token|digest|apikey|api-key|key)\s+)?(?:(?:token|key)=)?[\s:.,;/@\"'-]*", rest)
+_REFERENCES = rf"[\"']?(?:{ENV_REFERENCE.pattern})(?:[\s:.,;/@\"'-]*(?:{ENV_REFERENCE.pattern}))*[\s:.,;/@\"'-]*"
+_KNOWN_SCHEME = r"(?:bearer|basic|token|digest|apikey|api-key|key)"
+# Services invent their own words (SSWS, GenieKey, DeepL-Auth-Key). Ten letters without a digit keep a real
+# credential out of this place.
+_ANY_SCHEME = r"(?:[a-z]{1,10}|(?:[a-z]{1,10}-){1,2}(?:key|token))"
+ONLY_REFERENCES = re.compile(rf"(?i)\s*(?:{_KNOWN_SCHEME}\s+)?(?:(?:token|key)=)?{_REFERENCES}")
+SCHEME_AND_REFERENCES = re.compile(rf"(?i)\s*(?:{_ANY_SCHEME}\s+)?(?:(?:token|key)=)?{_REFERENCES}")
+KEY_FILE_NAME = re.compile(r"(?i)(?:credentials?|private[-_]?key)$")
+KEY_FILE_PATH = re.compile(rf"(?:{ENV_REFERENCE.pattern})((?:[/\\][\w .@~()-]+)+)")
 
 
-def _literal_for(name: str, value: str) -> bool:
-    """_literal, except that a name ending in "credentials" may hold a path below a reference, such as
-    ${HOME}/service.json: tools take the credentials file there."""
-    if re.search(r"(?i)credentials?$", name) and re.fullmatch(rf"(?:{ENV_REFERENCE.pattern})(?:/[\w.-]+)+", value):
-        return False
-    return _literal(value)
+def _literal(value: str, *, scheme: bool = False) -> bool:
+    """A credential-bearing value that holds a literal rather than only environment references. A secret can
+    hide beside a reference, so only separators and a known scheme word (Bearer ${X}) may stand there; with
+    scheme, as in a header, any one short word may."""
+    allowed = SCHEME_AND_REFERENCES if scheme else ONLY_REFERENCES
+    return bool(value.strip()) and not allowed.fullmatch(value)
 
 
 def _random_looking(value: str) -> bool:
-    return bool(re.fullmatch(r"[A-Za-z0-9+/=_.-]{16,}", ENV_REFERENCE.sub("", value))
-                and sum(character.isdigit() for character in value) >= 3 and re.search(r"[A-Za-z]", value))
+    """Whether a word of value, references left out, looks generated: long, with letters and several digits."""
+    return any(re.fullmatch(r"[A-Za-z0-9+/=_.-]{16,}", word) and re.search(r"[A-Za-z]", word)
+               and sum(character.isdigit() for character in word) >= 3 for word in ENV_REFERENCE.sub("", value).split())
 
 
-def _credential_argument(argument: str, after: str) -> bool:
-    """One MCP argument that writes a credential as a header or an assignment; after is the one before it."""
+def _literal_for(name: str, value: str) -> bool:
+    """_literal for a flag or variable of this name. A private key or credentials option may hold the path of
+    a file below a reference, such as ${HOME}/.ssh/id; a part that looks random needs a file extension."""
+    path = KEY_FILE_PATH.fullmatch(value) if KEY_FILE_NAME.search(name) else None
+    if path and not any(_random_looking(part) and "." not in part for part in re.split(r"[/\\]", path[1])):
+        return False
+    return _literal(value, scheme=name.lower().endswith("token"))
+
+
+def _credential_header(name: str, value: str) -> bool:
+    if VAGUE_HEADER.fullmatch(name):
+        return _random_looking(value)
+    return bool(SECRET_HEADER.fullmatch(name)) and _literal(value, scheme=True)
+
+
+def _credential_argument(argument: str, before: str) -> bool:
+    """One MCP argument that writes a credential as a header or an assignment; before is the argument before it."""
     header = HEADER_ARGUMENT.fullmatch(argument)
-    if header and SECRET_HEADER.fullmatch(header[2]) and (header[1] or header[3] or HEADER_FLAG.fullmatch(after)):
-        return _literal(header[4])
+    if header and (header[3] or HEADER_FLAG.fullmatch(header[1] or before)) and _credential_header(header[2], header[4]):
+        return True
     assignment = ASSIGNMENT_ARGUMENT.fullmatch(argument)
     return bool(assignment and SECRET_NAME.search(assignment[1]) and _literal_for(assignment[1], assignment[2]))
 
@@ -1046,7 +1066,7 @@ class _Audit:
             if not isinstance(value, str):
                 self.gate("mcp-config", relative, f"{location} must be text")
             elif (config_audit._transport_credential(str(key), value) or agentsmith.redact_secret_text(value)[1]
-                  or (SECRET_HEADER.fullmatch(str(key)) and _literal(value))):
+                  or _credential_header(str(key), value)):
                 flag(location, "a credential written inline")
         url = entry.get("url")
         if isinstance(url, str):
