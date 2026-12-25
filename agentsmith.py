@@ -9152,8 +9152,50 @@ def cmd_verify(args: argparse.Namespace) -> int:
         release_verify_lock(lock)
 
 
+NOT_PROVEN_EXIT = 3  # for the whole run: nothing failed, and at least one phase is not proven
+
+
+def pack_phase_details(conf: Path) -> dict[tuple[str, str], Any]:
+    """packs.pack_phases of this verify.conf; empty, without loading packs, when it holds no pack block."""
+    text = conf.read_text(encoding="utf-8")
+    return packs_module().pack_phases(text) if "# BEGIN AGENTSMITH PACK " in text else {}
+
+
+def verify_phase_status(return_code: int, detail: Any) -> str:
+    """passed, failed or not-proven. Only a pack phase that declared this exit code is not proven."""
+    if return_code == 0:
+        return "passed"
+    return "not-proven" if detail is not None and return_code == detail.not_proven else "failed"
+
+
+def report_not_proven(label: str, return_code: int) -> None:
+    sys.stdout.flush()
+    print(f"[not proven] {label}: exit {return_code}. It found nothing wrong, but it could not prove its result; "
+          "its output above says why.", flush=True)
+
+
+def report_failed_phase(label: str, return_code: int, not_proven: list[str]) -> int:
+    """Name the failed phase and return the run's exit code: the phase's own, except the one that means
+    "not proven" for the whole run, which becomes 1."""
+    warn(f"verification phase '{label}' failed with exit {return_code}"
+         + (f"; also not proven: {', '.join(not_proven)}" if not_proven else ""))
+    return 1 if return_code == NOT_PROVEN_EXIT else return_code
+
+
+def report_finished_verification(total: int, not_proven: list[str]) -> int:
+    """The last line of a run without a failed phase, and its exit code."""
+    if not_proven:
+        warn(f"nothing failed, but {len(not_proven)} of {total} verification phases not proven: "
+             f"{', '.join(not_proven)}. This does not count as verified")
+        return NOT_PROVEN_EXIT
+    ok(f"all {total} verification phases passed")
+    return 0
+
+
 def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phases: list[tuple[str, str]],
                          tree_class: str | None) -> int:
+    details = pack_phase_details(conf)
+    not_proven: list[str] = []
     if args.record:
         record_dir = Path(args.record).expanduser()
         if not record_dir.is_absolute():
@@ -9219,7 +9261,7 @@ def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phase
                 phase_started = time.monotonic()
                 safe_label, label_categories = redact_secret_text(label)
                 safe_command, command_categories = redact_secret_text(command)
-                print(f"[{index}/{len(phases)}] {safe_label}\n  {safe_command}")
+                print(f"[{index}/{len(phases)}] {safe_label}\n  {safe_command}", flush=True)
                 phase["redactions"] = sorted(
                     set(phase["redactions"]) | set(label_categories) | set(command_categories)
                 )
@@ -9234,18 +9276,20 @@ def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phase
                 phase["completed_at"] = verify_timestamp()
                 phase["duration_seconds"] = round(time.monotonic() - phase_started, 6)
                 phase["exit_code"] = return_code
-                phase["status"] = "passed" if return_code == 0 else "failed"
+                phase["status"] = verify_phase_status(return_code, details.get((label, command)))
                 phase["redactions"] = sorted(set(phase["redactions"]) | output_categories)
                 phase["output_hashes"] = {
                     "stdout": file_sha256(stdout_path),
                     "stderr": file_sha256(stderr_path),
                 }
-                if return_code:
+                if phase["status"] == "failed":
                     receipt["status"] = "failed"
                     receipt["completed_at"] = verify_timestamp()
                     write_verification_receipt(receipt_path, receipt)
-                    warn(f"verification phase '{safe_label}' failed with exit {return_code}")
-                    return return_code
+                    return report_failed_phase(safe_label, return_code, not_proven)
+                if phase["status"] == "not-proven":
+                    not_proven.append(safe_label)
+                    report_not_proven(safe_label, return_code)
                 write_verification_receipt(receipt_path, receipt)
                 active_phase = None
         except KeyboardInterrupt:
@@ -9264,19 +9308,20 @@ def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phase
             write_verification_receipt(receipt_path, receipt)
             safe_error, _ = redact_secret_text(str(exc))
             raise CliError(f"Verification recording failed: {safe_error}") from exc
-        receipt["status"] = "passed"
+        receipt["status"] = "not-proven" if not_proven else "passed"
         receipt["completed_at"] = verify_timestamp()
         write_verification_receipt(receipt_path, receipt)
-        ok(f"all {len(phases)} verification phases passed")
-        return 0
+        return report_finished_verification(len(phases), not_proven)
     for index, (label, command) in enumerate(phases, 1):
-        print(f"[{index}/{len(phases)}] {label}\n  {command}")
+        print(f"[{index}/{len(phases)}] {label}\n  {command}", flush=True)
         result = subprocess.run(command, cwd=root, shell=True, env=verify_phase_env())
-        if result.returncode:
-            warn(f"verification phase '{label}' failed with exit {result.returncode}")
-            return result.returncode
-    ok(f"all {len(phases)} verification phases passed")
-    return 0
+        status = verify_phase_status(result.returncode, details.get((label, command)))
+        if status == "failed":
+            return report_failed_phase(label, result.returncode, not_proven)
+        if status == "not-proven":
+            not_proven.append(label)
+            report_not_proven(label, result.returncode)
+    return report_finished_verification(len(phases), not_proven)
 
 
 def slug(value: str) -> str:

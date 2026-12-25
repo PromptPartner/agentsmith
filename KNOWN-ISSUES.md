@@ -3,12 +3,12 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
-- [ ] 2026-12-25 — Found while building a pack whose phase runs `check xlsx`: `agentsmith verify` counts
+- [x] 2026-12-25 — Found while building a pack whose phase runs `check xlsx`: `agentsmith verify` counted
   exit code 3 ("incomplete", nothing wrong found but not proven) as a failed phase, like exit code 1. In the
-  command sandboxes of Claude Code and Codex LibreOffice does not start, so such a phase can never pass
-  there, and an agent may look for a fault that does not exist. The phase's own text is the only place that
-  can say so. Fix direction: let verify report a phase that ends with 3 as "not proven", still not as
-  passed, and name it in the last line. This belongs in the pack format before it is frozen.
+  command sandboxes of Claude Code and Codex LibreOffice does not start, so such a phase could never pass
+  there, and an agent might look for a fault that does not exist. Fixed: a pack's `[[verify]]` entry can
+  declare `not_proven = 3`. Verify then reports the phase as not proven, goes on, and ends with exit 3,
+  never as passed. Without the declaration exit 3 is still a failure.
 
 - [ ] 2026-12-25 — Found while installing a pack into a project with the default `verify.conf`: `agentsmith
   verify` stops at the first phase that fails. The default phase `unwired` always fails, so the phases a

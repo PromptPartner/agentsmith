@@ -97,7 +97,15 @@ args = ["-y", "ledger-mcp@1.2.3"]
 [[verify]]                       # optional verify phases
 label = "reconcile"
 command = "python3 .agentsmith/packs/my-pack/checks/reconcile.py"
+not_proven = 3                   # optional: this exit code means "nothing wrong, but not proven"
 ```
+
+**Not proven.** Some checks end without a fault and without a proof, for example when the program
+that recalculates a workbook cannot start. Such a phase can declare the exit code it uses for that,
+from 3 to 125. `agentsmith verify` then prints `[not proven]` for the phase, runs the next phases,
+and names the phase in its last line. The run ends with exit 3 and never says that it passed. If any
+phase fails, the run fails. Without the declaration every exit code except 0 is a failure, also 3,
+because other tools use 3 for errors (pytest: internal error).
 
 ## Packs
 

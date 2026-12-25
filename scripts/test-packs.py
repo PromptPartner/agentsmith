@@ -615,6 +615,130 @@ headers = { Authorization = "Bearer ${BOOKS_TOKEN}", X-Team = "${TEAM_ID}", X-Cl
                 self.assert_ok(self.install("--without-pack", "data-checks"))
 
 
+PHASE_SCRIPT = """\
+import sys
+print("ran " + sys.argv[1])
+sys.exit(int(sys.argv[2]))
+"""
+
+
+class PhaseTestCase(PackTestCase):
+    """A pack whose verify phases end with the exit code each test asks for."""
+
+    def phase(self, label: str, code: int, *extra: str, python: str | None = None) -> str:
+        """One [[verify]] entry. The command is a TOML literal string: Windows paths hold backslashes."""
+        python = f'"{sys.executable}"' if python is None else python
+        lines = ["[[verify]]", f'label = "{label}"',
+                 f"command = '{python} .agentsmith/packs/phases/checks/phase.py {label} {code}'", *extra]
+        return "\n".join(lines) + "\n"
+
+    def phase_pack(self, *entries: str, name: str = "phases", folder: str = "phase-src", head: str = "") -> Path:
+        manifest = (f'schema_version = 0\n\n[pack]\nname = "{name}"\nversion = "0.1.0"\n'
+                    f'description = "Phases for tests."\nskills = []\n\n{head}\n' + "\n".join(entries))
+        source = self.root / folder
+        (source / "checks").mkdir(parents=True)
+        (source / "agentsmith-pack.toml").write_text(manifest, encoding="utf-8")
+        (source / "checks" / "phase.py").write_text(PHASE_SCRIPT, encoding="utf-8", newline="")
+        return source
+
+    @property
+    def conf(self) -> Path:
+        return self.target / ".harness" / "verify.conf"
+
+    def install_phases(self, *entries: str, own: str | None = "", **options: str) -> None:
+        """Install the pack. `own` replaces the project's own phases; None keeps the placeholder."""
+        self.assert_ok(self.install("--pack", str(self.phase_pack(*entries, **options))))
+        if own is not None:
+            text = self.conf.read_text(encoding="utf-8")
+            kept = [line for line in text.splitlines() if not line.startswith("unwired ::")]
+            self.conf.write_text("\n".join([*own.splitlines(), *kept]) + "\n", encoding="utf-8")
+
+    def verify(self, *arguments: str) -> tuple[int, str]:
+        result = self.run_core("verify", "--target", str(self.target), *arguments)
+        return result.returncode, result.stdout + result.stderr
+
+
+class NotProvenTests(PhaseTestCase):
+    """A phase may say "nothing wrong found, but not proven". That is never a pass, and never a guess:
+    without the declared code the same exit code is a failure, because other tools use 3 for errors."""
+
+    def test_a_declared_code_is_not_proven_and_the_run_continues(self) -> None:
+        self.install_phases(self.phase("first", 3, "not_proven = 3"), self.phase("second", 0))
+        code, output = self.verify()
+        self.assertEqual(code, 3, output)
+        self.assertIn("ran second", output)
+        self.assertIn("[not proven] pack-phases-first", output)
+        last = output.strip().splitlines()[-1]
+        self.assertIn("pack-phases-first", last)
+        self.assertIn("not proven", last)
+        self.assertNotIn("passed", output)
+
+    def test_the_same_code_without_the_declaration_is_a_failure(self) -> None:
+        self.install_phases(self.phase("first", 3), self.phase("second", 0))
+        code, output = self.verify()
+        self.assertEqual(code, 1, output)  # 3 means "not proven" for the whole run, so a failure never returns it
+        self.assertIn("failed with exit 3", output)
+        self.assertNotIn("ran second", output)
+        self.assertNotIn("not proven", output)
+
+    def test_another_code_of_a_declaring_phase_is_a_failure(self) -> None:
+        self.install_phases(self.phase("first", 4, "not_proven = 3"), self.phase("second", 0))
+        code, output = self.verify()
+        self.assertEqual(code, 4, output)
+        self.assertNotIn("ran second", output)
+
+    def test_a_failure_after_a_not_proven_phase_wins_and_still_names_it(self) -> None:
+        self.install_phases(self.phase("first", 3, "not_proven = 3"), self.phase("second", 1))
+        code, output = self.verify()
+        self.assertEqual(code, 1, output)
+        self.assertIn("'pack-phases-second' failed with exit 1", output)
+        self.assertIn("not proven: pack-phases-first", output.strip().splitlines()[-1])
+
+    def test_a_declaration_never_covers_a_phase_outside_the_pack(self) -> None:
+        own = f'mine :: "{sys.executable}" -c "raise SystemExit(3)"'
+        self.install_phases(self.phase("first", 0, "not_proven = 3"),
+                            own="# exit 3 from mine means not proven\n" + own)
+        code, output = self.verify()
+        self.assertEqual(code, 1, output)
+        self.assertIn("'mine' failed with exit 3", output)
+
+    def test_the_receipt_says_not_proven(self) -> None:
+        self.install_phases(self.phase("first", 3, "not_proven = 3"), self.phase("second", 0))
+        code, output = self.verify("--record", str(self.root / "receipt"), "--tree-class", "disposable-fixture")
+        self.assertEqual(code, 3, output)
+        receipt = json.loads((self.root / "receipt" / "receipt.json").read_text(encoding="utf-8"))
+        self.assertEqual(receipt["status"], "not-proven")
+        self.assertEqual([phase["status"] for phase in receipt["phases"]], ["not-proven", "passed"])
+        self.assertEqual(receipt["phases"][0]["exit_code"], 3)
+        self.assertIsNotNone(receipt["completed_at"])
+
+    def test_the_recorded_run_fails_on_an_undeclared_code(self) -> None:
+        self.install_phases(self.phase("first", 3))
+        code, output = self.verify("--record", str(self.root / "receipt"), "--tree-class", "disposable-fixture")
+        self.assertEqual(code, 1, output)
+        receipt = json.loads((self.root / "receipt" / "receipt.json").read_text(encoding="utf-8"))
+        self.assertEqual((receipt["status"], receipt["phases"][0]["status"]), ("failed", "failed"))
+
+    def test_codes_that_mean_something_else_are_refused(self) -> None:
+        # 0 is success, 1 a crash or a finding, 2 a usage error, 126 and up belong to the shell.
+        for value in ("0", "1", "2", "126", "256", "-3", "true", '"3"', "3.0", "[3]"):
+            with self.subTest(value=value), self.assertRaisesRegex(packs.PackError, "not_proven"):
+                packs.parse_manifest(packs.snapshot(self.phase_pack(
+                    self.phase("first", 0, f"not_proven = {value}"), folder=f"bad-{abs(hash(value))}")))
+
+    def test_an_unknown_key_in_a_verify_entry_stays_an_error(self) -> None:
+        with self.assertRaisesRegex(packs.PackError, "unknown key"):
+            packs.parse_manifest(packs.snapshot(self.phase_pack(self.phase("first", 0, "not_prooven = 3"))))
+
+    def test_removal_takes_the_declaration_out_again(self) -> None:
+        self.assert_ok(self.install())
+        before = self.conf.read_bytes()
+        self.assert_ok(self.install("--pack", str(self.phase_pack(self.phase("first", 3, "not_proven = 3")))))
+        self.assertIn("# exit 3 from pack-phases-first means not proven", self.conf.read_text(encoding="utf-8"))
+        self.assert_ok(self.install("--without-pack", "phases"))
+        self.assertEqual(self.conf.read_bytes(), before)
+
+
 class LockTests(PackTestCase):
     def test_lock_pins_the_copy_and_install_refuses_a_different_one(self) -> None:
         self.assert_ok(self.install("--pack", str(self.make_pack())))

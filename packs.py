@@ -88,6 +88,7 @@ INLINE_CODE = {
 # Programs that only run the program after them; their own options come first.
 WRAPPERS = frozenset({"env", "nice", "nohup", "timeout", "stdbuf", "command", "exec", "time", "caffeinate"})
 SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "mksh", "fish", "ash", "busybox"})
+NOT_PROVEN_LINE = re.compile(r"# exit ([3-9]|[1-9][0-9]|1[01][0-9]|12[0-5]) from (\S+) means not proven")
 # Names Windows maps to devices whatever the extension, so a pack file must never carry one.
 WINDOWS_DEVICES = frozenset({"con", "prn", "aux", "nul", *(f"com{n}" for n in range(1, 10)),
                              *(f"lpt{n}" for n in range(1, 10))})
@@ -96,6 +97,7 @@ DERIVED_CONNECTORS = ".agentsmith-pack-connectors/.mcp.json"
 DERIVED_VERIFY = ".agentsmith-pack-verify.sh"
 TOP_KEYS = frozenset({"schema_version", "pack", "connectors", "verify"})
 PACK_KEYS = frozenset({"name", "version", "description", "license", "skills", "profile"})
+VERIFY_KEYS = frozenset({"label", "command", "not_proven"})
 STDIO_KEYS = frozenset({"command", "args", "env"})
 REMOTE_KEYS = frozenset({"type", "url", "headers"})
 RECORD_KEYS = frozenset({"name", "version", "sha256", "copied", "skills", "connectors", "profile", "verify"})
@@ -156,6 +158,7 @@ class Pack:
     digest: str
     origin: str  # "path": copied from a folder; "name": the copy already in the project
     license: str | None = None
+    not_proven: dict[str, int] = field(default_factory=dict)  # verify label -> the exit code that means it
 
     def skill_files(self, folder: str) -> dict[str, tuple[bytes, bool]]:
         prefix = folder + "/"
@@ -457,9 +460,12 @@ def parse_manifest(files: dict[str, tuple[bytes, bool]], *, reserved_skills: Ite
     if not isinstance(verify_list, list):
         raise PackError("verify must be an array of tables ([[verify]])")
     verify: list[tuple[str, str]] = []
+    not_proven: dict[str, int] = {}
     for item in verify_list:
-        if not isinstance(item, dict) or set(item) != {"label", "command"}:
-            raise PackError("each [[verify]] needs exactly a label and a command")
+        if not isinstance(item, dict) or not {"label", "command"} <= set(item):
+            raise PackError("each [[verify]] needs a label and a command")
+        if set(item) - VERIFY_KEYS:
+            raise PackError(f"[[verify]] has unknown key(s): {key_names(set(item) - VERIFY_KEYS)}")
         label, command = item["label"], item["command"]
         if not isinstance(label, str) or not LABEL.fullmatch(label):
             raise PackError(f"verify label {label!r} must be lower-case letters, digits, '-' and '_'")
@@ -469,9 +475,15 @@ def parse_manifest(files: dict[str, tuple[bytes, bool]], *, reserved_skills: Ite
         if any(label == known for known, _ in verify):
             raise PackError(f"two [[verify]] entries are labelled {label!r}")
         verify.append((label, command.strip()))
+        if "not_proven" in item:
+            code = item["not_proven"]
+            if type(code) is not int or not 3 <= code <= 125:
+                raise PackError(f"verify not_proven for {label} must be an exit code from 3 to 125: 0 is a pass, "
+                                "1 and 2 are findings, crashes and usage errors, and the shell uses 126 and up")
+            not_proven[label] = code
     return Pack(name=name, version=meta["version"], description=description, files=files, skills=skills,
                 profile=profile, connectors=connectors, verify=verify, digest=tree_digest(files), origin=origin,
-                license=meta.get("license"))
+                license=meta.get("license"), not_proven=not_proven)
 
 
 def audit_pack(pack: Pack, audit_module: Any) -> None:
@@ -1076,9 +1088,34 @@ def toml_block(pack: Pack) -> str:
 
 def verify_block(pack: Pack) -> str:
     lines = [f"# BEGIN AGENTSMITH PACK {pack.name}"]
-    lines += [f"pack-{pack.name}-{label} :: {command}" for label, command in pack.verify]
+    for label, command in pack.verify:
+        if label in pack.not_proven:
+            lines.append(f"# exit {pack.not_proven[label]} from pack-{pack.name}-{label} means not proven")
+        lines.append(f"pack-{pack.name}-{label} :: {command}")
     lines.append(f"# END AGENTSMITH PACK {pack.name}")
     return "\n".join(lines) + "\n"
+
+
+class PackPhase(NamedTuple):
+    pack: str
+    not_proven: int | None  # the exit code that means "nothing wrong found, but not proven"
+
+
+def pack_phases(text: str) -> dict[tuple[str, str], PackPhase]:
+    """What verify.conf says about the phases inside pack blocks, by (label, command). A phase outside a
+    block is absent, so no comment elsewhere in the file can change how a project's own phase counts."""
+    phases: dict[tuple[str, str], PackPhase] = {}
+    for block in _blocks(text).finditer(text):
+        name, codes = block.group(1), {}
+        for line in block.group(0).splitlines():
+            declared = NOT_PROVEN_LINE.fullmatch(line)
+            if declared:
+                codes[declared.group(2)] = int(declared.group(1))
+            elif "::" in line and not line.lstrip().startswith("#"):
+                label, command = (part.strip() for part in line.split("::", 1))
+                if label.startswith(f"pack-{name}-"):
+                    phases[(label, command)] = PackPhase(name, codes.get(label))
+    return phases
 
 
 def _append_block(text: str, block: str) -> str:
