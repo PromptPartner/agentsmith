@@ -175,6 +175,8 @@ MAIN_PART_TYPES = frozenset({  # ISO/IEC 29500, the transitional and the strict 
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument",
     "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument",
 })
+STRINGS_TYPES = frozenset(kind.rpartition("/")[0] + "/sharedStrings" for kind in MAIN_PART_TYPES)
+RESOLVED_TYPES = frozenset({"http://schemas.microsoft.com/office/2011/relationships/commentsExtended"})  # MS-DOCX
 
 
 def part_name(name: str) -> str:
@@ -261,19 +263,24 @@ class Package:
             found[item.get("Id", "")] = (item.get("Type", ""), target, external)
         return found
 
-    def main_part(self) -> str:
-        """The one part the package names as its document. Every entry is counted, also one with a made-up type or
-        a repeated id: another program might open the part this check would leave out. "" if there is none."""
-        if self.has("_rels/.rels"):
-            kinds = [item.get("Type", "") for item in self.xml("_rels/.rels").iter() if local(item.tag) == "Relationship"]
-            kinds = [kind for kind in kinds if kind.strip().casefold().endswith("/officedocument")]
+    def one_part(self, owner: str, name: str, types: frozenset[str]) -> str:
+        """The one part of a kind that `owner` names, or "". Every entry whose type ends in this name is counted,
+        also a made-up one: another program might open the part this check would leave out."""
+        folder, base = posixpath.split(owner)
+        rels_name = posixpath.join(folder, "_rels", base + ".rels")
+        if self.has(rels_name):
+            kinds = [item.get("Type", "") for item in self.xml(rels_name).iter() if local(item.tag) == "Relationship"]
+            kinds = [kind for kind in kinds if kind.strip().casefold().endswith("/" + name.casefold())]
             if len(kinds) > 1:
-                raise WorkbookError("refused: the package names more than one main part")
-            if kinds and kinds[0] in MAIN_PART_TYPES:
-                for kind, target, external in self.relationships("").values():
+                raise WorkbookError(f"refused: the package names more than one {name} part")
+            if kinds and kinds[0] in types:
+                for kind, target, external in self.relationships(owner).values():
                     if kind == kinds[0] and not external and self.has(target):
                         return target
         return ""
+
+    def main_part(self) -> str:
+        return self.one_part("", "officeDocument", MAIN_PART_TYPES)
 
 
 # --- Formula analysis ------------------------------------------------------------------------------
@@ -623,8 +630,7 @@ class Workbook:
             if name == "sheet":
                 rel = self.rels.get(_attribute(element.attrib, "id") or "")
                 self.sheets.append({"name": element.get("name", ""), "state": element.get("state", "visible"),
-                                    "part": rel[1] if rel and not rel[2] else None,
-                                    "kind": rel[0].rpartition("/")[2] if rel else ""})
+                                    "part": rel[1] if rel and not rel[2] else None})
             elif name == "definedName":
                 self.names.append({"name": element.get("name", ""), "local": element.get("localSheetId"),
                                    "text": "".join(element.itertext())})
@@ -638,8 +644,6 @@ class Workbook:
 
     def cells(self, on_cell: Callable[[Cell], None], on_rule: Callable[[str, str], None] | None = None) -> None:
         for sheet in self.sheets:
-            if sheet["kind"] != "worksheet":
-                continue  # chart and dialog sheets hold no cells
             if not sheet["part"] or not self.package.has(sheet["part"]):
                 raise WorkbookError(f"the sheet {shown(sheet['name'])} has no part in the package")
             parser = ET.XMLParser(target=_SheetTarget(sheet["name"], on_cell, on_rule))
@@ -654,9 +658,8 @@ class Workbook:
     def shared_strings(self) -> list[str]:
         if self._shared is None:
             self._shared = []
-            part = next((target for kind, target, external in self.rels.values()
-                         if kind.endswith("/sharedStrings") and not external), None)
-            if part and self.package.has(part):
+            part = self.package.one_part(self.main, "sharedStrings", STRINGS_TYPES)
+            if part:
                 try:
                     table = self.package.xml(part)
                 except WorkbookError as exc:
@@ -715,8 +718,8 @@ def typed_value(cell_type: str, value: str | None, shared: Callable[[], list[str
         return ("b", value.strip() in ("1", "true"))
     if cell_type == "s":
         strings = shared()
-        index = int(value) if value.strip().isdigit() else -1
-        return ("s", strings[index] if 0 <= index < len(strings) else value)
+        index = int(value) if value.strip().isdecimal() and len(value) < 10 else -1
+        return ("s", strings[index]) if 0 <= index < len(strings) else None  # the index is not the text
     if cell_type in ("str", "inlineStr"):
         return ("s", value)
     try:
@@ -1242,6 +1245,8 @@ def check_links(package: Package, report: Report, place: Callable[[str], str]) -
             if owner and rid not in uses:
                 continue
             elements = uses.get(rid, [])
+            if any(local(element.tag) in ("blip", "imagedata") for element in elements):
+                kind = "image"  # a picture is loaded whatever type the entry claims
             stored = bool(elements) and all(_stored_copy(element, rels) for element in elements)
             finding = _link_finding(kind, target, stored)
             if finding and (owner, finding[0], target) not in seen:
@@ -1411,8 +1416,9 @@ def _check_docx(package: Package, main: str, report: Report) -> None:
 
     done: dict[str, bool] = {}
     parents: dict[str, str] = {}
-    for _, part in related(rels, "commentsExtended"):
-        for element in package.xml(part).iter() if package.has(part) else ():
+    extended = package.one_part(main, "commentsExtended", RESOLVED_TYPES)
+    if extended:
+        for element in package.xml(extended).iter():
             if local(element.tag) == "commentEx":
                 paragraph = _attribute(element.attrib, "paraId") or ""
                 done[paragraph] = (_attribute(element.attrib, "done") or "0").lower() not in FALSE_VALUES

@@ -59,6 +59,14 @@ been authorized, so the entries are kept here.
   and v0.9.0 have the same gap (confirmed on both with a missing part). Fixed: the result is incomplete, with the
   first such cell reported as `part-not-read`.
 
+- [x] 2026-12-25 — Found in review: `check xlsx` read the first shared strings table it met, also one with a
+  made-up type, while LibreOffice shows the text of the real one. The checks trusted types in other places
+  too: a sheet with an unknown type, or with no part at all, was skipped without a word; a made-up part
+  could mark open comments in a docx as resolved; and a linked picture typed as a hyperlink passed. With a
+  table that is missing or too short, the index in a cell was also taken for its text and reported as an amount.
+  Fixed: only the standard types count, more than one such part is refused, every sheet is read, a linked
+  picture is reported whatever its type, and an index is never taken for text.
+
 - [ ] 2026-12-25 — Found by running `check xlsx` on real workbooks: LibreOffice counts `TRUE` as 1 in
   `SUBTOTAL(109, Table[Column])` over a column of logical values, and Excel skips it, so a correct
   workbook gets a `stale-value` finding. One of 98 real workbooks with formulas showed it.

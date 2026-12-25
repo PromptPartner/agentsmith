@@ -161,6 +161,46 @@ class Base(unittest.TestCase):
 
 
 class CachedValueTests(Base):
+    def strings(self, cells: str, tables: list[tuple[str, str]]) -> dict:
+        """The report on a workbook with these shared strings tables: (relationship type, text of the first entry)."""
+        extra = {f"xl/table{n}.xml": f'<sst xmlns="{MAIN_NS}"><si><t>{text}</t></si></sst>' for n, (_, text) in enumerate(tables)}
+        extra["xl/_rels/workbook.xml.rels"] = rels([("rId1", WORKSHEET, "worksheets/sheet1.xml", "")] + [
+            (f"s{n}", kind, f"table{n}.xml", "") for n, (kind, _) in enumerate(tables)])
+        return self.check(build(self.tmp / "tables.xlsx", [("Data", cells)], extra=extra))
+
+    def test_a_missing_text_is_not_read_as_an_amount(self) -> None:
+        rows = '<row r="1"><c r="A1" t="s"><v>0</v></c></row><row r="2"><c r="A2" t="s"><v>1</v></c></row>{}'
+        total = '<row r="4"><c r="B4"><f>SUM(A1:A3)</f><v>0</v></c></row>'
+        standard = [(REL_NS + "/sharedStrings", "Name")]
+        report = self.strings(rows.format(total), standard)
+        self.assertEqual((report["result"], self.codes(report)), ("incomplete", ["part-not-read"]))
+        amount = '<row r="3"><c r="A3" t="inlineStr"><is><t>500</t></is></c></row>'
+        report = self.strings(rows.format(amount + total), standard)
+        self.assertEqual((report["result"], self.codes(report)), ("fail", ["part-not-read", "text-number"]))
+
+    def test_a_decoy_table_of_texts_is_not_read(self) -> None:
+        cell = '<c r="A1" t="s"><v>0</v></c>'
+        standard, strict = REL_NS + "/sharedStrings", "http://purl.oclc.org/ooxml/officeDocument/relationships/sharedStrings"
+        for name, tables, result in (("made-up type first", [("urn:x/sharedStrings", "ok"), (standard, "500")], "error"),
+                                     ("two tables", [(standard, "ok"), (strict, "500")], "error"),
+                                     ("only a made-up type", [("urn:x/sharedStrings", "ok")], "incomplete"),
+                                     ("transitional", [(standard, "ok")], "pass"), ("strict", [(strict, "ok")], "pass")):
+            with self.subTest(case=name):
+                self.assertEqual(self.strings(cell, tables)["result"], result)
+
+    def test_a_sheet_with_a_made_up_type_is_read(self) -> None:
+        for kind in ("urn:x/other", REL_NS + "/chartsheet"):
+            with self.subTest(kind=kind):
+                report = self.check(build(self.tmp / "kind.xlsx", [("Data", '<c r="A1" t="e"><v>#REF!</v></c>')], extra={
+                    "xl/_rels/workbook.xml.rels": rels([("rId1", kind, "worksheets/sheet1.xml", "")])}))
+                self.assertEqual(self.codes(report), ["error-value"])
+
+    def test_a_sheet_without_a_part_is_an_error(self) -> None:
+        for name, entries in (("no relationship", []), ("missing part", [("rId1", WORKSHEET, "worksheets/gone.xml", "")])):
+            with self.subTest(case=name):
+                book = build(self.tmp / "gone.xlsx", [("Data", "")], extra={"xl/_rels/workbook.xml.rels": rels(entries)})
+                self.assertEqual(self.check(book)["result"], "error")
+
     def test_text_cells_that_cannot_be_read_are_not_a_pass(self) -> None:
         table = f'<sst xmlns="{MAIN_NS}"><si><t>500</t></si></sst>'
         named = {"xl/_rels/workbook.xml.rels": rels([("rId1", WORKSHEET, "worksheets/sheet1.xml", ""),
@@ -1056,6 +1096,22 @@ class DocxTests(DocumentBase):
         path = docx(self.tmp / "twice.docx", para("Done"), links=(("h", REL_NS + "/header", "header1.xml", ""),),
                     extra={"word/header1.xml": word("hdr", para("Done")), "word/header%31.xml": word("hdr", para("TODO"))})
         self.assertEqual(self.report(path)["result"], "error")
+
+    def test_a_decoy_part_cannot_mark_a_comment_as_resolved(self) -> None:
+        comments = word("comments", '<w:comment w:id="0"><w:p w14:paraId="0A"><w:r><w:t>Check this</w:t></w:r></w:p></w:comment>')
+        done = '<x:commentsEx xmlns:x="http://schemas.microsoft.com/office/word/2012/wordml"><x:commentEx x:paraId="0A" x:done="{}"/></x:commentsEx>'
+        kind = "http://schemas.microsoft.com/office/2011/relationships/commentsExtended"
+        comment = ("c", REL_NS + "/comments", "comments.xml", "")
+        parts = {"word/comments.xml": comments, "word/real.xml": done.format(0), "word/decoy.xml": done.format(1)}
+        made_up = docx(self.tmp / "decoy.docx", para("Done"), extra=parts, links=(comment, ("d", "urn:x/commentsExtended", "decoy.xml", "")))
+        self.assertEqual(self.codes(self.report(made_up)), ["comment"])
+        two = docx(self.tmp / "two.docx", para("Done"), extra=parts, links=(comment, ("r", kind, "real.xml", ""), ("d", kind, "decoy.xml", "")))
+        self.assertEqual(self.report(two)["result"], "error")
+
+    def test_a_linked_picture_typed_as_a_link_is_still_a_picture(self) -> None:
+        path = docx(self.tmp / "typed.docx", '<w:p><w:r><a:blip r:link="x"/></w:r></w:p>',
+                    links=(("x", REL_NS + "/hyperlink", "https://example.com/a.png", OUTSIDE),))
+        self.assertEqual(self.codes(self.report(path)), ["linked-media"])
 
     def test_an_id_used_twice_is_refused(self) -> None:
         # Only one of the two parts would be read, and the other one could hold anything.
