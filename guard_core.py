@@ -46,7 +46,11 @@ guard: --without-guard, --with-guard (it pins whatever the policy file now says)
 or uninstall, including the unique prefixes argparse accepts (--uninst), and update apply or update
 rollback (update plan and update check stay allowed).
 
-How far to trust it: static shell analysis can be evaded. Variables, aliases, eval of built strings,
+The guard-integrity and secret-exposure checks follow what the same text says about paths: cd, pushd,
+popd and ( ), the variables it sets, $HOME and $(pwd), and env -C. This stops after a fixed number of
+steps; past it, each path is read as written, from the folder the call starts in.
+
+How far to trust it: static shell analysis can be evaded. Variables set elsewhere, aliases, eval of built strings,
 scripts written to disk and then run, git aliases and remote shells all hide a command from it.
 Inline interpreter code (python -c, node -e, perl -e, or a script fed on standard input) is only
 searched for a protected path written out literally; a name built from pieces passes. Text with a
@@ -59,6 +63,7 @@ parsed is denied when it contains a trigger word of an enabled rule, and allowed
 from __future__ import annotations
 
 import fnmatch
+import itertools
 import os
 import re
 import shlex
@@ -75,6 +80,7 @@ MCP_DEFAULTS = ("allow", "ask", "deny")
 MCP_CLASSES = ("read", "write", "destructive")
 EVENT_KINDS = ("shell", "edit", "write", "read", "mcp", "other")
 MAX_NESTING = 4
+_MAX_SUBSHELLS = 20  # deeper ( ) count as the twentieth
 
 ASK_PERSON = "If it is intended, ask the person to run it themselves or to change the guard policy."
 APPROVE_ONLY_IF = "Approve it only if it is intended."
@@ -331,9 +337,9 @@ def _agentsmith_protected(parts: list[str]) -> bool:
     """A path below .agentsmith/ that holds the guard, the state or the runtime. A ".." there is
     protected, because where it lands is not known without the file system."""
     for index, part in enumerate(parts):
-        rest = parts[index + 1:]
-        if part != ".agentsmith" or not rest:
+        if part != ".agentsmith" or index + 1 == len(parts):
             continue
+        rest = parts[index + 1:]
         if rest[0] not in _AGENTSMITH_OPEN or ".." in rest or any(item.startswith("guard") for item in rest):
             return True
     return False
@@ -453,11 +459,18 @@ _SECRET_VARIABLE = re.compile(r"(?i)token|secret|passw|api_?key|private|credenti
 
 class Simple(NamedTuple):
     """One simple command: its words, the files its redirections write and read, and text that an
-    interpreter here reads as its program from standard input."""
+    interpreter here reads as its program from standard input. The other fields serve _follow: the
+    assignments the command consists of, the subshells it runs in, its place in the text, the folder
+    env -C gives it, and whether a pipe feeds it."""
     argv: tuple[str, ...]
     writes: tuple[str, ...]
     reads: tuple[str, ...]
     code: tuple[str, ...] = ()
+    sets: tuple[str, ...] = ()
+    scope: tuple[int, ...] = ()
+    order: tuple[int, ...] = ()
+    chdir: str = ""
+    piped: bool = False
 
 
 def _exe(word: str) -> str:
@@ -468,21 +481,31 @@ def _exe(word: str) -> str:
     return name
 
 
-def parse_shell(command: str, depth: int = 0, escapes: bool = True, hash_comments: bool = True) -> list[Simple]:
+def parse_shell(command: str, depth: int = 0, escapes: bool = True, hash_comments: bool = True,
+                whole_words: bool = False) -> list[Simple]:
     """Split shell text into simple commands, following sh -c, eval, wrappers, command substitution
     and here-documents that feed a shell. A bounded static recognizer, not a shell. With escapes
     off, a backslash is a plain character, as in a PowerShell or cmd path. hash_comments is off for
-    the script of cmd /c, where '#' starts no comment."""
+    the script of cmd /c, where '#' starts no comment. With whole_words, $(pwd)/x stays one word."""
     if depth > MAX_NESTING:
         raise ShellParseError("shell nesting exceeds the inspection limit")
     text = command.replace("\\\r\n", "").replace("\\\n", "")
     text, bodies = _cut_heredocs(text, escapes, hash_comments)
+    if whole_words:
+        text = _quote_substitutions(text)
     commands: list[Simple] = []
+    children = itertools.count(1)
+
+    def child(found: list[Simple], group: Group | None, *place: int) -> list[Simple]:
+        """Commands of a nested script: they run in a subshell of their own, at this place in the text."""
+        scope = (*(group.scope if group else ()), -next(children))
+        return [simple._replace(scope=(*scope, *simple.scope), order=(*place, *simple.order)) for simple in found]
+
     # Backticks run their text even inside double quotes. Quote context is not tracked here, so a
     # backtick inside single quotes is parsed too: the tripwire errs toward a deny.
     for inner in text.split("`")[1::2]:
         if inner.strip():
-            commands.extend(parse_shell(inner, depth + 1, escapes))
+            commands.extend(child(parse_shell(inner, depth + 1, escapes), None, -1, len(commands)))
     lexer = shlex.shlex(text, posix=True, punctuation_chars=_PUNCTUATION)
     if not escapes:
         lexer.escape = ""
@@ -494,33 +517,89 @@ def parse_shell(command: str, depth: int = 0, escapes: bool = True, hash_comment
     except ValueError as exc:
         raise ShellParseError(str(exc)) from exc
     groups = _group(tokens)
-    here_strings = [text for group in groups for text in group.here_strings]
-    stdin_pipelines: set[int] = set()
-    for group in groups:
+    owners = {index: position for position, group in enumerate(groups) for index in group.bodies}
+    # A body no command here owns stands in a quoted word ("$(bash <<EOF ...)"): any shell may read it.
+    # Following leaves it out: there it is mostly a message that quotes a command.
+    fed = [(body, owners.get(index, len(groups) - 1)) for index, body in enumerate(bodies)
+           if index in owners or (groups and not whole_words)]
+    fed.extend((text, position) for position, group in enumerate(groups) for text in group.here_strings)
+    stdin_pipelines: dict[int, int] = {}
+    for position, group in enumerate(groups):
         for word in (*group.words, *group.writes, *group.reads):
             for inner in _substitutions(word):
-                commands.extend(parse_shell(inner, depth + 1, escapes))
+                commands.extend(child(parse_shell(inner, depth + 1, escapes), group, position, 0, len(commands)))
         expanded = _expand(group.words, tuple(group.writes), tuple(group.reads), depth, escapes)
         # The last command _expand returns is this group's own; the others come from a nested script
         # (sh -c, eval), which its own parse_shell call already examined.
         if expanded and (_interpreter_program(expanded[-1].argv) or ("", []))[0] == "stdin":
-            stdin_pipelines.add(group.pipeline)
-        commands.extend(expanded)
+            stdin_pipelines[group.pipeline] = position
+        commands.extend(simple._replace(scope=(*group.scope, *simple.scope), order=(position, 1, step, *simple.order),
+                                        piped=simple.piped or group.piped) for step, simple in enumerate(expanded))
     # Here-document text is data, unless something here runs a shell that reads its script from stdin.
     if any(simple.argv and _exe(simple.argv[0]) in _SHELLS and _command_flag(simple.argv) is None
            for simple in commands):
-        for body in (*bodies, *here_strings):
-            commands.extend(parse_shell(body, depth + 1, escapes))
+        for body, position in fed:
+            commands.extend(child(parse_shell(body, depth + 1, escapes), groups[position], position, 2, len(commands)))
     # An interpreter that reads its program from stdin gets it from a here-document or here-string of
     # its pipeline, or from another command in it: all of that text is possible program text. Commands
     # after ; && || or a newline are not.
-    for pipeline in sorted(stdin_pipelines):
-        members = [group for group in groups if group.pipeline == pipeline]
+    pipelines: dict[int, list[Group]] = {}
+    for group in groups:
+        pipelines.setdefault(group.pipeline, []).append(group)
+    for pipeline, position in sorted(stdin_pipelines.items()):
+        members = pipelines[pipeline]
         code = [*(bodies[index] for group in members for index in group.bodies if index < len(bodies)),
                 *(text for group in members for text in group.here_strings),
                 *(word for group in members for word in group.words)]
-        commands.append(Simple((), (), (), tuple(code)))
+        commands.append(Simple((), (), (), tuple(code), scope=groups[position].scope, order=(position, 3)))
     return commands
+
+
+def _quote_substitutions(text: str) -> str:
+    """text with every unquoted $(...) and `...` in double quotes, so the word around it stays whole."""
+    out: list[str] = []
+    i, size, quote = 0, len(text), ""
+    while i < size:
+        char = text[i]
+        if char == "\\" and quote != "'":
+            out.append(text[i:i + 2])
+            i += 2
+            continue
+        end = 0
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char == "`":
+            end = text.find("`", i + 1) + 1
+        elif text.startswith("$(", i) and not text.startswith("$((", i):
+            end = _closing(text, i + 2)
+        if end:
+            out.append('"' + text[i:end].replace("\\", "\\\\").replace('"', '\\"') + '"')
+            i = end
+        else:
+            out.append(char)
+            i += 1
+    return "".join(out)
+
+
+def _closing(text: str, start: int) -> int:
+    """The index after the parenthesis that closes the one before start, or the end of text."""
+    depth, quote, i = 1, "", start
+    while i < len(text):
+        char = text[i]
+        if char == "\\" and quote != "'":
+            i += 1
+        elif quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char in "()":
+            depth += 1 if char == "(" else -1
+            if not depth:
+                return i + 1
+        i += 1
+    return len(text)
 
 
 _WORD_START = " \t\r\n;&|()<>"
@@ -638,6 +717,8 @@ class Group(NamedTuple):
     bodies: list[int]  # here-document bodies (indexes) fed to it
     here_strings: list[str]
     pipeline: int
+    scope: tuple[int, ...] = ()  # the ( ) subshells it runs in, outermost first
+    piped: bool = False  # a pipe feeds it
 
 
 def _group(tokens: list[str]) -> list[Group]:
@@ -648,12 +729,12 @@ def _group(tokens: list[str]) -> list[Group]:
     current = Group([], [], [], [], [], 0)
     opened: list[int] = []  # the pipeline number at each open ( or {
     closed: int | None = None  # the number at the open of a group that just closed
+    subshells: list[int] = []
+    numbers = itertools.count(1)
+    lists = [0]  # where the command list of each open ( or { starts in groups; a & puts it in a subshell
+    functions: list[bool] = []  # whether each open { is a function body, which runs only when called
 
-    def merge(start: int) -> None:
-        nonlocal current
-        groups[:] = [group._replace(pipeline=min(group.pipeline, start)) if group.pipeline >= start else group
-                     for group in groups]
-        current = current._replace(pipeline=start)
+    merged: list[tuple[int, int]] = []  # (groups so far, their highest number from here on)
 
     i = 0
     while i < len(tokens):
@@ -685,13 +766,41 @@ def _group(tokens: list[str]) -> list[Group]:
                     if char == ")" and opened:
                         closed = opened.pop()
                 pipeline = current.pipeline + (0 if piped else 1)
-                current = Group([], [], [], [], [], pipeline)
+                del lists[max(len(lists) - token.count(")"), 1):]
+                if "&" in token.replace("&&", "").replace("|&", ""):
+                    level, number = max(len(subshells) - token.count(")"), 0), next(numbers)
+                    for index in range(max(lists[-1], len(groups) - 100), len(groups)):  # a longer list keeps its place
+                        scope = groups[index].scope
+                        groups[index] = groups[index]._replace(scope=(*scope[:level], number, *scope[level:]))
+                    lists[-1] = len(groups)
+                elif not piped and "&&" not in token and "||" not in token:
+                    lists[-1] = len(groups)
+                lists.extend(len(groups) for char in token if char == "(")
+                for char in token:
+                    if char == "(" and len(subshells) < _MAX_SUBSHELLS:
+                        subshells.append(next(numbers))
+                    elif char == ")" and subshells:
+                        subshells.pop()
+                current = Group([], [], [], [], [], pipeline, tuple(subshells), piped)
                 if piped and closed is not None:
-                    merge(closed)  # (a; b) | c: a and b feed c too
+                    merged.append((len(groups), closed))  # (a; b) | c: a and b feed c too
+                    current = current._replace(pipeline=closed)
                 if piped or not any(char == ")" for char in token):
                     closed = None
                 opened.extend(current.pipeline for char in token if char == "(")
         else:
+            named = len(current.words) == 2 and current.words[0] == "function"
+            if token == "{" and (named or not current.words):
+                functions.append((named or (i > 0 and tokens[i - 1].startswith("()")))
+                                 and len(subshells) < _MAX_SUBSHELLS)
+                lists.append(len(groups))
+                if functions[-1]:
+                    subshells.append(next(numbers))
+                    current = current._replace(scope=tuple(subshells))
+            elif token == "}" and not current.words and functions:
+                del lists[max(len(lists) - 1, 1):]
+                if functions.pop() and subshells:
+                    subshells.pop()
             if not current.words and token == "{":
                 opened.append(current.pipeline)
             elif not current.words and token == "}" and opened:
@@ -702,6 +811,12 @@ def _group(tokens: list[str]) -> list[Group]:
         i += 1
     if any(current[:5]):
         groups.append(current)
+    highest = current.pipeline
+    for index in range(len(groups) - 1, -1, -1):  # once, at the end: a pass for each | is far too slow
+        while merged and merged[-1][0] > index:
+            highest = min(highest, merged.pop()[1])
+        if groups[index].pipeline > highest:
+            groups[index] = groups[index]._replace(pipeline=highest)
     return groups
 
 
@@ -746,10 +861,13 @@ def _expand(words: list[str], writes: tuple[str, ...], reads: tuple[str, ...], d
     argv = list(words)
     if argv and argv[0] == "function":  # function name { body; }: the body starts after the brace
         argv = argv[argv.index("{") + 1:] if "{" in argv else []
+    sets = []
     while argv and (argv[0] in _RESERVED or _ASSIGNMENT.match(argv[0])):
-        argv.pop(0)
+        word = argv.pop(0)
+        if word not in _RESERVED:
+            sets.append(word)
     if not argv:
-        return [Simple((), writes, reads)] if writes or reads else []
+        return [Simple((), writes, reads, sets=tuple(sets))] if writes or reads or sets else []
     name = _exe(argv[0])
     if name in _SHELLS:
         index = _command_flag(argv)
@@ -757,15 +875,20 @@ def _expand(words: list[str], writes: tuple[str, ...], reads: tuple[str, ...], d
             # sh -c takes one word (later words are $0, $1, ...); cmd /c and PowerShell take the rest.
             whole_rest = name in ("powershell", "pwsh", "cmd")
             script = " ".join(argv[index + 1:]) if whole_rest else argv[index + 1]
-            return [*parse_shell(script, depth + 1, escapes, hash_comments=name != "cmd"),
+            nested = parse_shell(script, depth + 1, escapes, hash_comments=name != "cmd")
+            return [*(simple._replace(scope=(0, *simple.scope)) for simple in nested),
                     Simple((argv[0],), writes, reads)]
         return [Simple(tuple(argv), writes, reads)]
     if name == "eval":
         return [*parse_shell(" ".join(argv[1:]), depth + 1, escapes), Simple(("eval",), writes, reads)]
     if name == "env":
-        index = 1
+        index, folder = 1, ""
         while index < len(argv):
             word = argv[index]
+            if word in ("-C", "--chdir") and index + 1 < len(argv):
+                folder = argv[index + 1]
+            elif word.startswith("--chdir="):
+                folder = word.split("=", 1)[1]
             if word in ("-S", "--split-string"):
                 return [*parse_shell(" ".join(argv[index + 1:]), depth + 1, escapes),
                         Simple(("env", "-S"), writes, reads)]
@@ -774,7 +897,8 @@ def _expand(words: list[str], writes: tuple[str, ...], reads: tuple[str, ...], d
             elif word.startswith("-") or _ASSIGNMENT.match(word):
                 index += 1
             else:
-                return _expand(argv[index:], writes, reads, depth, escapes)
+                inner = _expand(argv[index:], writes, reads, depth, escapes)
+                return [simple._replace(chdir=folder) for simple in inner] if folder else inner
         return [Simple(("env",), writes, reads)]  # no command: env prints the environment
     if name in _WRAPPERS:
         for index in range(1, len(argv)):
@@ -1328,6 +1452,341 @@ def _outside_shell(policy: dict[str, Any], simple: Simple, cwd: str | None,
     return []
 
 
+# --- following cd and variables ---------------------------------------------------------------------
+# The checks above read each path as written, from the folder the call starts in. The ones here add
+# what the same text says about paths: a cd, a subshell, a variable it sets. They only ever add a
+# deny, and only for a path the text itself names. What stays unknown is allowed.
+
+_UNKNOWN_NAME = "agentsmith-unknown"
+_UNKNOWN = f"/{_UNKNOWN_NAME}" * 8  # a folder the text does not name; deep, so that .. stays inside it
+_MAX_STEPS = 3000  # paths and texts looked at for one call; past it, only the checks above count
+_MAX_TEXT = 100_000  # characters; a longer text is not followed, since splitting it again costs too much
+_GUARD_ONLY = {"guard-policy.json", "guard-events.jsonl", "settings.local.json"}
+_COPY_LAST = {"copy", "copy-item", "cpi", "xcopy", "robocopy"}
+_REMOVERS = {"rm", "rmdir", "unlink", "shred", "srm", "trash", "remove-item", "ri", "del", "erase", "rd",
+             "move-item", "mi", "move", "rename-item", "rni", "ren", "rename"}
+_NOT_CONTENT = {"chmod", "chown", "chgrp", "touch"}  # a glob here changes no file's content
+_SENDERS = {"curl", "wget", "nc", "ncat"}  # their operands are addresses and data; @FILE is a file
+# In program text: a quoted file name, and the calls around it that change that file.
+_PROGRAM_FILE = re.compile(r"""(?i)(['"])([^'"\n]{0,300}\.(?:jsonl?|toml|py|conf))\1""")
+_CHANGED_AFTER = re.compile(r"""(?i)\s*,\s*(?:mode\s*=\s*)?['"][wax]|"""
+                            r"""\s*\)\s*\.(?:write|unlink|rename|replace|open\(\s*['"][wax])""")
+_CHANGED_BEFORE = re.compile(r"(?i)(?:"
+                             r"(?:write|unlink|remove|rename|truncate|move|rm)\w*\(\s*[^()]*|copy\w*\([^()]*,\s*)$")
+_KEY_NAME = re.compile(r"(?i)\.(?:pem|key)$|id_(?:rsa|dsa|ecdsa|ed25519)")
+_NAMED = re.compile(r"\$\{?([A-Za-z_]\w*|\d)")
+
+
+class _TooMuch(Exception):
+    """The text needs more steps than one call may cost."""
+
+
+class _Shell:
+    """The state one shell is in while the text runs: its folder (several when a loop variable names
+    it), the folder before that, the pushd stack, and the variables the text has set."""
+
+    def __init__(self, folders: list[str]) -> None:
+        self.folders, self.previous = folders, [_UNKNOWN]
+        self.stack: list[list[str]] = []
+        self.values: dict[str, list[str]] = {}
+
+    def fork(self) -> "_Shell":
+        copy = _Shell(self.folders)
+        copy.previous, copy.stack, copy.values = self.previous, list(self.stack), dict(self.values)
+        return copy
+
+
+class _Follower:
+    def __init__(self, policy: dict[str, Any], cwd: str | None) -> None:
+        self.policy, self.cwd, self.steps = policy, os.path.normpath(cwd) if cwd else "", 0
+        self.names = sorted({"settings.json", "settings.local.json", "config.json", *_CODEX_HOOK_FILES,
+                             *(re.split(r"[\\/]", path)[-1] for path in policy["protected_paths"])})
+
+    def spend(self, count: int) -> None:
+        self.steps += count
+        if self.steps > _MAX_STEPS:
+            raise _TooMuch
+
+    def hits(self, commands: list[Simple]) -> list[tuple[str, str, str]]:
+        level, found = self.policy["rules"]["secret-exposure"], []
+        shells = {(): _Shell([self.cwd])}
+        for simple in sorted(commands, key=lambda item: item.order):
+            shells = {scope: shell for scope, shell in shells.items() if simple.scope[:len(scope)] == scope}
+            if simple.scope not in shells:
+                parent = shells[max(shells, key=len)]
+                self.spend(1 + len(parent.values) // 50)
+                shells[simple.scope] = parent.fork()
+            shell = shells[simple.scope]
+            label = self.changed(simple, shell)
+            if label:
+                found.append((INTEGRITY, "deny", label))
+            label = self.read(simple, shell) if level != "off" else None
+            if label:
+                found.append(("secret-exposure", level, label))
+            self.move(simple, shell)
+        return found
+
+    # What a text can stand for.
+
+    def spell(self, text: str, shell: _Shell) -> list[str]:
+        """text with its variables and $(pwd) written out; what the text does not say is _UNKNOWN."""
+        self.spend(1 + len(text) // 200)
+        if "$" not in text and "`" not in text:
+            return [text]
+        outs, i = [""], 0
+        while i < len(text):
+            char, end = text[i], i + 1
+            values: list[str] | None = [char]
+            if char == "`":
+                end = text.find("`", i + 1) + 1 or len(text)
+                values = self.output(text[i + 1:end - 1], shell)
+            elif text.startswith("$(", i):
+                end = _closing(text, i + 2)
+                values = self.output(text[i + 2:end - 1], shell)
+            elif char == "$":
+                end, values = self.variable(text, i, shell)
+            else:
+                while end < len(text) and text[end] not in "$`":
+                    end += 1
+                values = [text[i:end]]
+            if not values:  # unknown, or a loop over no words
+                outs = [out + (_UNKNOWN_NAME if out else _UNKNOWN) for out in outs]
+            else:
+                count, longest = len(outs) * len(values), max(map(len, outs)) + max(map(len, values))
+                self.spend(count - 1 + count * longest // 200)  # before the texts are built: A="$A$A" doubles
+                outs = [out + value for out in outs for value in values]
+            i = end
+        return list(dict.fromkeys(outs))
+
+    def output(self, command: str, shell: _Shell) -> list[str] | None:
+        return self.here(shell) if command.split() in (["pwd"], ["pwd", "-P"], ["pwd", "-L"]) else None
+
+    def here(self, shell: _Shell) -> list[str]:
+        return [folder or _UNKNOWN for folder in shell.folders]
+
+    def variable(self, text: str, start: int, shell: _Shell) -> tuple[int, list[str] | None]:
+        """The end of the $NAME or ${...} at start, and its values, or None for an unknown one."""
+        named = _NAMED.match(text, start)
+        if not text.startswith("${", start):
+            end = named.end() if named else min(start + 2, len(text))
+            return end, self.known(named.group(1), shell) if named else None
+        depth, end = 1, start + 2
+        while end < len(text) and depth:
+            depth += {"{": 1, "}": -1}.get(text[end], 0)
+            end += 1
+        rest = text[named.end():end - 1] if named else "?"
+        values = self.known(named.group(1), shell) if named else None
+        if not rest:
+            return end, values
+        default = re.match(r":?[-=]", rest)  # ${NAME:-default}
+        if not default:
+            return end, None
+        return end, values if values is not None else self.spell(rest[default.end():], shell)
+
+    def known(self, name: str, shell: _Shell) -> list[str] | None:
+        if name in shell.values:
+            return shell.values[name]
+        return {"HOME": [os.path.expanduser("~")], "PWD": self.here(shell)}.get(name)
+
+    def paths(self, text: str, shell: _Shell) -> list[tuple[str, bool]]:
+        """The full paths text can name here, each with whether the checks above did not see it."""
+        found = []
+        for spelled in self.spell(text, shell):
+            if "://" in spelled or not spelled:
+                continue
+            path = os.path.expanduser(spelled.replace("\\", "/"))
+            for folder in [""] if os.path.isabs(path) else shell.folders:
+                full = os.path.normpath(os.path.join(folder, path))
+                if len(full) > 4096:
+                    raise _TooMuch  # longer than a path can be
+                self.spend(1 + len(full) // 60)
+                found.append((full, spelled != text or (not os.path.isabs(path) and folder != self.cwd)))
+        return found
+
+    # What one command changes and reads.
+
+    def changed(self, simple: Simple, shell: _Shell) -> str | None:
+        """What guard-integrity protects among the files simple changes, or None."""
+        place = self.elsewhere(simple.chdir, shell) if simple.chdir else shell
+        for target in simple.writes:
+            label = self.changed_label(target, shell, False, False)
+            if label:
+                return f"it writes to {label}"
+        argv = simple.argv
+        if argv and _exe(argv[0]) == "git":
+            index = 1
+            while index + 1 < len(argv) and argv[index].startswith("-"):
+                if argv[index] == "-C":
+                    place = self.elsewhere(argv[index + 1], place)
+                index += 2 if argv[index] in _GIT_VALUE_OPTIONS else 1
+        for target, removes, glob in _file_changes(argv):
+            label = self.changed_label(target, place, removes, glob)
+            if label:
+                return f"it writes to {label}"
+        if place.folders == [self.cwd]:
+            return None
+        program = _interpreter_program(argv)
+        for text in (*simple.code, *(program[1] if program else [])):
+            for match in _PROGRAM_FILE.finditer(text):
+                if (_CHANGED_AFTER.match(text, match.end())
+                        or _CHANGED_BEFORE.search(text[max(0, match.start() - 80):match.start()])):
+                    label = self.changed_label(match.group(2), place, False, False, bare=False)
+                    if label:
+                        return f"its program text changes {label}"
+        return None
+
+    def changed_label(self, target: str, shell: _Shell, removes: bool, glob: bool, bare: bool = True) -> str | None:
+        if not target or target == _UNSEEN or target.casefold() in _DEVICES:
+            return None
+        for path, moved in self.paths(target, shell):
+            parts = _parts(path)
+            if not parts:
+                continue
+            items = [path] if moved else []
+            if glob and _GLOB_CHARS.search(parts[-1]):  # a pattern changes each protected file it matches
+                items = [os.path.join(os.path.dirname(path), name) for name in self.names
+                         if fnmatch.fnmatchcase(name.casefold(), parts[-1])]
+            # Windows puts the current drive in front of the unknown folder.
+            if set(_parts(os.path.splitdrive(path)[1])[:-1]) == {_UNKNOWN_NAME}:  # only the guard's own names count
+                if bare and moved and parts[-1] in _GUARD_ONLY:
+                    return f"a file named {parts[-1]}, in a folder this check cannot name"
+                continue
+            if parts[-1] in _HOOK_FOLDERS and not removes:
+                continue  # putting a file into the folder; the file's own path is checked instead
+            for item in items:
+                self.spend(1 + len(item) // 60)
+                label = _protected_label(item, None, self.policy)
+                if label:
+                    return label
+        return None
+
+    def read(self, simple: Simple, shell: _Shell) -> str | None:
+        """The secret file simple reads, or None."""
+        place = self.elsewhere(simple.chdir, shell) if simple.chdir else shell
+        name = _exe(simple.argv[0]) if simple.argv else ""
+        for source in simple.reads:
+            label = self.secret(source, shell)
+            if label:
+                return f"it reads {label}"
+        if name not in _READERS or (name == "." and any(arg.startswith("-") for arg in simple.argv)):
+            return None  # find . -name x: the . is a folder, not the command that reads a script
+        for arg in _read_operands(name, simple.argv[1:]):
+            if name in _SENDERS:
+                candidates = [arg.split("@", 1)[1]] if arg.startswith("@") or "=@" in arg else []
+            else:
+                candidates = _value_candidates(arg)
+            for candidate in candidates:
+                # After a pipe an operand is rarely a file: ls | cut -d ' ' -f 1
+                named = any(match.group(1) in shell.values for match in _NAMED.finditer(candidate))
+                if candidate.startswith(("-", "+")) or candidate.isdigit() or (simple.piped and not named):
+                    continue
+                label = self.secret(candidate, place)
+                if label:
+                    return f"{name} reads {label}"
+        return None
+
+    def secret(self, source: str, shell: _Shell) -> str | None:
+        for path, moved in self.paths(source, shell):
+            label = _secret_label(path, None) if moved else None
+            if path.endswith(".pub"):
+                continue  # a public key
+            if label and (".ssh" in _parts(path) or "key" not in label or _KEY_NAME.search(path)):
+                return label  # api_key and id_token in a variable are names far more often than files
+        return None
+
+    # What one command does to the shell.
+
+    def elsewhere(self, target: str, shell: _Shell) -> _Shell:
+        """shell as it is after cd target."""
+        moved = shell.fork()
+        moved.folders = list(dict.fromkeys(path for path, _ in self.paths(target, shell))) or [_UNKNOWN]
+        if any(_GLOB_CHARS.search(folder) for folder in moved.folders):
+            moved.folders = [re.sub(r"[^\\/]*[*?\[][^\\/]*", _UNKNOWN_NAME, folder) for folder in moved.folders]
+        return moved
+
+    def move(self, simple: Simple, shell: _Shell) -> None:
+        argv = list(simple.argv)
+        while len(argv) > 1 and argv[0] in ("command", "builtin"):
+            argv.pop(0)
+        name = _exe(argv[0]) if argv else ""
+        if name == "for" and argv[2:3] == ["in"]:
+            shell.values[argv[1]] = [value for word in argv[3:] for value in self.spell(word, shell)]
+        for word in (*simple.sets, *(argv[1:] if name in _DECLARERS else ())):
+            match = re.match(r"([A-Za-z_]\w*)(\+?)=", word)
+            if match:
+                shell.values[match.group(1)] = [_UNKNOWN] if match.group(2) else self.spell(word[match.end():], shell)
+        if name in ("popd", "pop-location"):
+            shell.previous, shell.folders = shell.folders, shell.stack.pop() if shell.stack else [_UNKNOWN]
+        if name not in ("cd", "chdir", "pushd", "sl", "set-location", "push-location"):
+            return
+        args = [arg for arg in argv[1:] if arg == "-" or not arg.startswith("-")]
+        if len(args) > 1 and args[0].casefold() == "/d":
+            args.pop(0)
+        before, pushes = shell.folders, name.startswith("push")
+        if pushes and not args:  # swaps the two top folders
+            shell.folders = shell.stack.pop() if shell.stack else [_UNKNOWN]
+        elif args[:1] in (["-"], ["~-"]):
+            shell.folders = shell.previous
+        elif args and args[0].startswith("+"):
+            shell.folders = [_UNKNOWN]
+        else:
+            shell.folders = self.elsewhere(args[0] if args else "~", shell).folders
+        if pushes:
+            shell.stack.append(before)
+        shell.previous = before
+
+
+def _file_changes(argv: tuple[str, ...]) -> list[tuple[str, bool, bool]]:
+    """The files a command changes, by its operands: (path, it removes or moves the path away, a
+    pattern in the name counts). A copy changes its destination, or the same name inside it."""
+    if not argv:
+        return []
+    name, args = _exe(argv[0]), list(argv[1:])
+    git = _git_call(argv)
+    if git:
+        sub, args = git
+        if sub not in ("rm", "mv", "checkout", "restore") or "--cached" in args or (
+                sub == "restore" and {"--staged", "-S"} & set(args) and not {"--worktree", "-W"} & set(args)):
+            return []  # changes the index, not the file
+        operands = [arg for arg in args if not arg.startswith("-") and (sub in ("rm", "mv") or "." in arg)]
+        return [(arg, sub in ("rm", "mv"), sub == "rm") for arg in operands]
+    if name == "find":
+        return [(os.path.join(root, args[index + 1]), True, True) for root in _changed_paths(argv)
+                for index, arg in enumerate(args[:-1]) if arg in ("-name", "-iname")]
+    operands = [arg for arg in args if not arg.startswith("-")]
+    if name in _COPY_LAST:
+        return [(arg, False, False) for arg in operands[-1:]]
+    if name in _CHANGE_DESTINATION or name == "mv":
+        changed = _changed_paths(argv)
+        into = changed[-1:]
+        sources = [arg for arg in operands if arg not in into]
+        inside = [(os.path.join(folder, re.split(r"[\\/]", source)[-1]), False, False)
+                  for folder in into for source in sources[:200]
+                  if not source.endswith(("/", ".")) and "$" not in source]
+        away = [(arg, True, True) for arg in changed[:-1]] if name == "mv" else []
+        return [*away, *((arg, False, False) for arg in into), *inside]
+    if name == "mkdir":
+        return []
+    changed = _changed_paths(argv)
+    if not changed and (name in _WRITERS or (name == "ruby" and any(re.match(r"-[A-Za-z]*i", arg) for arg in args))):
+        changed = operands
+    return [(arg, name in _REMOVERS, name not in _NOT_CONTENT) for arg in changed]
+
+
+def _followed_hits(policy: dict[str, Any], command: str, cwd: str | None) -> list[tuple[str, str, str]]:
+    """What following the text adds. The backslash reading of _shell_hits starts from the first folder
+    again. Text that does not parse, or that costs too much, adds nothing."""
+    hits: list[tuple[str, str, str]] = []
+    if len(command) > _MAX_TEXT:
+        return hits
+    for escapes in (True, False) if "\\" in command else (True,):
+        try:
+            hits.extend(_Follower(policy, cwd).hits(parse_shell(command, escapes=escapes, whole_words=escapes)))
+        except (ShellParseError, RecursionError, _TooMuch):
+            continue
+    return hits
+
+
 def _shell_hits(policy: dict[str, Any], command: str, cwd: str | None) -> list[tuple[str, str, str]]:
     rules = policy["rules"]
     try:
@@ -1353,7 +1812,7 @@ def _shell_hits(policy: dict[str, Any], command: str, cwd: str | None) -> list[t
             if rules[rule_id] != "off":
                 hits.extend((rule_id, rules[rule_id], label) for label in labels())
         here = _after_cd(simple, here, bound)
-    return hits
+    return [*hits, *_followed_hits(policy, command, cwd)]
 
 
 def _fallback_hits(policy: dict[str, Any], command: str, cwd: str | None) -> list[tuple[str, str, str]]:
