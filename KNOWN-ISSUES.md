@@ -723,6 +723,7 @@ been authorized, so the entries are kept here.
   2026-11-24: failed once more in a local full verify while a demo lap, a second gate and a Codex
   tester ran on the same Mac (integration head db9fcf8), then passed 3 of 3 runs alone. The margin
   still runs out under heavy local load; watch CI before treating it as fixed for good.
+  Seen once more on 2026-12-24 on a CI runner ("Git did not answer in time"); the rerun passed.
 - [ ] 2026-11-18 — Limit of the calibration staleness check (SF-09): a record goes stale when the
   configured model version differs from the calibrated one, but the version is read from the model
   name. A name with no version part, such as the alias `opus`, has an empty version, so when the
