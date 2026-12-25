@@ -67,7 +67,7 @@ For the assistants, the guard also blocks:
   guard recognizes the plugin by the name `agentsmith-guard`, so it does not recognize a source that has
   another name;
 - commands that start the assistant without its plugins, with another profile or with another home folder,
-  such as `openclaw agent exec --isolated`;
+  such as `openclaw agent exec --isolated` or `HOME=/tmp/x hermes chat`;
 - commands that reset, import or replace its configuration: `setup --reset` and `onboard --reset`,
   `migrate`, `import`, `config patch`, `configure --section plugins` and `hermes console`. Previews such as
   `openclaw migrate plan` stay allowed;

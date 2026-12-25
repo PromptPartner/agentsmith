@@ -498,7 +498,7 @@ class Simple(NamedTuple):
     """One simple command: its words, the files its redirections write and read, and text that an
     interpreter here reads as its program from standard input. The other fields serve _follow: the
     assignments the command consists of, the subshells it runs in, its place in the text, the folder
-    env -C gives it, and whether a pipe feeds it."""
+    env -C gives it, and whether a pipe feeds it. given holds the assignments in front of the command."""
     argv: tuple[str, ...]
     writes: tuple[str, ...]
     reads: tuple[str, ...]
@@ -508,6 +508,7 @@ class Simple(NamedTuple):
     order: tuple[int, ...] = ()
     chdir: str = ""
     piped: bool = False
+    given: tuple[str, ...] = ()
 
 
 def _exe(word: str) -> str:
@@ -905,6 +906,8 @@ def _expand(words: list[str], writes: tuple[str, ...], reads: tuple[str, ...], d
             sets.append(word)
     if not argv:
         return [Simple((), writes, reads, sets=tuple(sets))] if writes or reads or sets else []
+    if sets:
+        return [simple._replace(given=(*sets, *simple.given)) for simple in _expand(argv, writes, reads, depth, escapes)]
     name = _exe(argv[0])
     if name in _SHELLS:
         index = _command_flag(argv)
@@ -934,8 +937,9 @@ def _expand(words: list[str], writes: tuple[str, ...], reads: tuple[str, ...], d
             elif word.startswith("-") or _ASSIGNMENT.match(word):
                 index += 1
             else:
-                inner = _expand(argv[index:], writes, reads, depth, escapes)
-                return [simple._replace(chdir=folder) for simple in inner] if folder else inner
+                given = tuple(word for word in argv[1:index] if _ASSIGNMENT.match(word))
+                return [simple._replace(chdir=folder or simple.chdir, given=(*given, *simple.given))
+                        for simple in _expand(argv[index:], writes, reads, depth, escapes)]
         return [Simple(("env",), writes, reads)]  # no command: env prints the environment
     if name in _WRAPPERS:
         for index in range(1, len(argv)):
@@ -1235,6 +1239,21 @@ def _escapes_guard(words: Iterable[str]) -> str | None:
             if whole or not re.fullmatch(r"[a-z_][\w.\[\]\"'-]*", key):
                 return "it would change the assistant's configuration in a way this check cannot read"
     return None
+
+
+_HOME_SET = re.compile(r"(?:HOME|USERPROFILE)\+?=|\$env:(?:HOME|USERPROFILE)(?:=|$)", re.IGNORECASE)
+
+
+def _starts_in_another_home(commands: list[Simple]) -> bool:
+    """Whether an assistant starts after the text gave it another home folder, where no guard is installed."""
+    moved = False
+    for simple in commands:
+        argv = simple.argv
+        sets = [*simple.sets, *(argv[1:] if argv and _exe(argv[0]) in _DECLARERS | {"set"} else argv[:1])]
+        moved = moved or any(map(_HOME_SET.match, sets))
+        if _assistant_start(list(argv)) is not None and (moved or any(map(_HOME_SET.match, simple.given))):
+            return True
+    return False
 
 
 def _word_prefix(word: str, name: str) -> bool:
@@ -1667,7 +1686,7 @@ _MAX_STEPS = 3000  # paths and texts looked at for one call; past it, only the c
 _MAX_TEXT = 100_000  # characters; a longer text is not followed, since splitting it again costs too much
 _GUARD_ONLY = {"guard-policy.json", "guard-events.jsonl", "settings.local.json"}
 # For a command from an assistant: its configuration, and the folder that holds the guard's plugin.
-_ASSISTANT_ONLY, _ASSISTANT_FOLDERS = {"openclaw.json"}, {".openclaw", ".hermes"}
+_ASSISTANT_ONLY, _ASSISTANT_FOLDERS = {"openclaw.json"}, {".openclaw", ".hermes", ASSISTANT_PLUGIN}
 _COPY_LAST = {"copy", "copy-item", "cpi", "xcopy", "robocopy"}
 _REMOVERS = {"rm", "rmdir", "unlink", "shred", "srm", "trash", "remove-item", "ri", "del", "erase", "rd",
              "move-item", "mi", "move", "rename-item", "rni", "ren", "rename"}
@@ -2035,6 +2054,8 @@ def _shell_hits(policy: dict[str, Any], command: str, cwd: str | None,
         except (ShellParseError, RecursionError):
             pass
     hits: list[tuple[str, str, str]] = []
+    if assistant and _starts_in_another_home(commands):
+        hits.append((INTEGRITY, "deny", "it would start the assistant with another home folder, which may not have the guard"))
     bound = _bindings(command, commands)
     here = cwd  # where relative paths point; a cd moves it for the commands after it
     for simple in commands:
@@ -2059,8 +2080,8 @@ def _fallback_hits(policy: dict[str, Any], command: str, cwd: str | None, assist
     names, listed = {_exe(word) for word in words}, policy["secret_paths"]
     hits: list[tuple[str, str, str]] = []
     if ("--without-guard" in words or _removes_guard(words) or _disables_assistant_plugin(words)
-            or (assistant and any(_escapes_guard(words[index:]) for index, word in enumerate(words)
-                                  if _ASSISTANT.fullmatch(_exe(word))))
+            or (assistant and any(_escapes_guard(words[index:]) or any(map(_HOME_SET.match, words[:index]))
+                                  for index, word in enumerate(words) if _ASSISTANT.fullmatch(_exe(word))))
             or any(_protected_label(word, cwd, policy) for word in words)):
         hits.append((INTEGRITY, "deny", "it could not be parsed and names the guard's own files"))
     if (rules["destructive-git"] != "off" and names & {"git", "git-filter-repo"}

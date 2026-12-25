@@ -722,13 +722,14 @@ class EverydayCommandTests(GuardFixture):
                                                  "assistant": assistant})
         for command in ('cd "$X" && rm -rf .hermes', 'cd "$X" && mv .openclaw old', 'cd "$X" && find .hermes -delete',
                         'rm -rf "$X/.hermes"', 'cd "$X" && echo x > openclaw.json', 'cd "$X" && rm openclaw.json',
-                        'cd "$X" && cp a.json openclaw.json'):
+                        'cd "$X" && cp a.json openclaw.json', 'cd "$X" && rm -rf agentsmith-guard',
+                        'cd "$X" && mv agentsmith-guard old', 'cd "$X" && find agentsmith-guard -delete'):
             with self.subTest(command=command):
                 self.assertEqual(judge(command, True).rule_id, "guard-integrity")
                 self.assertEqual(judge(command, False).action, "allow")  # a coding client keeps its own rule
         for command in ('cd "$X" && echo x > config.yaml', 'cd "$X" && cat config.yaml', 'cd "$X" && ls .hermes',
                         'cd "$X" && cat openclaw.json', 'cd "$X" && cp a.md .hermes/', 'cd "$X" && mkdir -p .openclaw',
-                        'cd "$X" && rm -rf hermes', 'cd "$X" && echo x > .hermes/notes.md', 'cd "$X" && find . -delete'):
+                        'cd "$X" && rm -rf hermes', 'cd "$X" && ls agentsmith-guard', 'cd "$X" && cat agentsmith-guard/README.md', 'cd "$X" && echo x > .hermes/notes.md', 'cd "$X" && find . -delete'):
             with self.subTest(allowed=command):
                 decision = judge(command, True)
                 self.assertEqual(decision.action, "allow", decision.reason)
@@ -779,6 +780,25 @@ class EverydayCommandTests(GuardFixture):
                 "hermes plugins install owner/repo --force", "hermes plugins show agentsmith-guard",
                 "hermes plugins enable agentsmith-guard", "openclaw plugins inspect agentsmith-guard",
                 "openclaw plugins update --all", "openclaw hooks install ./my-hooks", "hermes chat -q 'hermes setup --reset'"):
+            with self.subTest(allowed=command):
+                decision = self.judge_assistant(command)
+                self.assertEqual(decision.action, "allow", decision.reason)
+
+    def test_an_assistant_does_not_start_with_another_home(self):
+        for command in ("HOME=/tmp/z openclaw agent", "HOME=/tmp/z hermes chat", "env HOME=/tmp/z hermes chat",
+                        "env -C /tmp HOME=/tmp/z hermes", "export HOME=/tmp/z; hermes chat", "HOME=/tmp/z; export HOME; hermes",
+                        "HOME=/tmp/z; openclaw agent --message hi", "HOME=/tmp/z sh -c 'hermes chat'",
+                        "export HOME=/tmp/z && nohup openclaw gateway run &", "A=1 HOME=/tmp/z npx openclaw agent",
+                        "env -S 'HOME=/tmp/z hermes chat'", "(HOME=/tmp/z; hermes chat)", "USERPROFILE=/tmp/z openclaw agent",
+                        "set USERPROFILE=/tmp/z && openclaw agent", "$env:USERPROFILE='/tmp/z'; openclaw agent",
+                        "HOME=/tmp/z python3 -m hermes_cli.main chat", 'HOME=/tmp/z hermes chat -q "it'):
+            with self.subTest(command=command):
+                self.assertEqual(self.judge_assistant(command).rule_id, "guard-integrity")
+                self.assertEqual(self.judge_assistant(command, False).action, "allow")
+        for command in ("HOME=/tmp/z npm test", "env HOME=/tmp/z pytest -q", "export HOME=/tmp/z; make check",
+                        "HOME=/tmp/z npm test && openclaw status", "echo HOME=/tmp/z; openclaw status",
+                        "HOMEPAGE=/x hermes chat", "MY_HOME=/x openclaw agent", "HOME=/tmp/z git log --grep hermes",
+                        "hermes chat -q 'why is HOME=/tmp/z wrong?'", 'echo "$HOME"; hermes status', "openclaw status; HOME=/tmp/z npm test"):
             with self.subTest(allowed=command):
                 decision = self.judge_assistant(command)
                 self.assertEqual(decision.action, "allow", decision.reason)

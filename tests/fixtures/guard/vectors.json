@@ -6174,6 +6174,51 @@
    },
    "action": "allow",
    "rule_id": null
+  },
+  {
+   "id": "openclaw-exec-other-home",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "hermes chat -q hi",
+     "env": {
+      "HOME": "/tmp/z"
+     }
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-exec-other-home-for-tests",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "npm test",
+     "env": {
+      "HOME": "/tmp/z"
+     }
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-terminal-other-home",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "HOME=/tmp/z openclaw agent"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
   }
  ]
 }
