@@ -87,8 +87,9 @@ until the last of the two is removed. When `OPENCLAW_CONFIG_READONLY` or `OPENCL
 AgentSmith leaves `openclaw.json` alone and prints the step for you. Hermes rewrites `config.yaml` when it starts, so its uninstall often
 ends with one command for you: `hermes plugins disable agentsmith-guard`.
 
-AgentSmith keeps copies of the files it changed in `~/.agentsmith/assistant-backups/`, readable only by
-you. It deletes a copy when the original is restored. If you edited the file in between, the copy stays,
+AgentSmith keeps copies of the files it changed in `~/.agentsmith/assistant-backups/`. On macOS
+and Linux only you can read that folder. On Windows AgentSmith sets no access rights, so the folder has
+those of your user folder. It deletes a copy when the original is restored. If you edited the file in between, the copy stays,
 and it can hold secrets from your configuration. Delete it when you no longer need it.
 
 `agentsmith update` and `agentsmith status` do not cover the assistants. Run the same install command
