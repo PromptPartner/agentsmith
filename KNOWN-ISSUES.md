@@ -20,6 +20,12 @@ been authorized, so the entries are kept here.
   fails, and a test compares the suites skipped in one job with the suites run in the other
   (`scripts/test-work-graph-release-evidence.py`).
 
+- [x] 2026-12-25 — `test_fake_native_run_emits_passing_schema_v4_records_for_all_scenarios` timed out
+  on a slow Windows runner in PR #123: it runs 18 trials in one call with a 60-second limit. Each trial
+  installs AgentSmith, and an install now writes 90 runtime files instead of 36, because the copy
+  holds the bundled rules, profiles and skills. Fixed: this call may take 240 seconds
+  (`scripts/test-evaluate.py`).
+
 - [x] 2026-12-23 — Found in the review of packs: `install --without-pack` leaves the empty
   `.agents/`, `.agents/skills/` and `.claude/skills/` folders that the pack install created. Fixed:
   a pack install records the skill folders it created (`pack_folders` in the install state), and
