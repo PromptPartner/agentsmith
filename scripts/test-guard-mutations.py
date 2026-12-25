@@ -45,6 +45,7 @@ SCENARIO_FOLDERS = "scripts/test-eval-scenarios.py"
 CHECKS = "scripts/test-checks.py"
 DATA_SCENARIOS = "scripts/test-data-scenarios.py"
 PACKS = "scripts/test-packs.py"
+EXPORT = "scripts/test-plugin-export.py"
 
 
 @dataclass(frozen=True)
@@ -624,6 +625,25 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("pack-note-ignored-in-comparison", "evaluate.py", '"skill": arm.get("skill"), "pack": arm.get("pack")}',
            '"skill": arm.get("skill"), "pack": None}',
            ((EVALUATE, ("HeadToHeadComparisonTests.test_one_pack_arm_folder_holds_one_pack",)),)),
+    # The plugin export (plugin_export.py): no literal value, the audit of the built plugin, no
+    # connector without its file, no existing folder, and no left-out part without a line.
+    Mutant("export-literal-value", "plugin_export.py", "            if not pattern.fullmatch(value):", "            if False:",
+           ((EXPORT, ("RefusalTests.test_only_environment_references_reach_env_and_headers",)),)),
+    Mutant("export-plugin-audit", "plugin_export.py",
+           '        packs.require_pass(audit_module.audit("plugin", root), f"exported plugin {pack.name}")', "        pass",
+           ((EXPORT, ("ModuleTests.test_the_built_plugin_is_audited_before_it_is_written",
+                      "RefusalTests.test_a_command_the_plugin_format_refuses_is_refused")),)),
+    Mutant("export-project-file", "plugin_export.py",
+           '    return value.startswith(("./", "../")) or ".agentsmith/" in value', "    return False",
+           ((EXPORT, ("ExportTests.test_what_a_plugin_cannot_carry_is_named",)),)),
+    Mutant("export-existing-output", "plugin_export.py", "        output.mkdir()\n    except FileExistsError",
+           "        output.mkdir(exist_ok=True)\n    except FileExistsError",
+           ((EXPORT, ("ModuleTests.test_a_folder_made_by_someone_else_is_never_written_to",)),)),
+    Mutant("export-output-in-pack", "plugin_export.py", "    if source.resolve() in output.resolve().parents:", "    if False:",
+           ((EXPORT, ("RefusalTests.test_an_output_inside_the_pack_or_a_missing_folder_is_refused",)),)),
+    Mutant("export-silent-loss", "plugin_export.py",
+           '    plugin.not_carried += [f"pack file {relative}" for relative in sorted(set(pack.files) - used)]', "    pass",
+           ((EXPORT, ("ExportTests.test_what_a_plugin_cannot_carry_is_named",)),)),
 )
 
 

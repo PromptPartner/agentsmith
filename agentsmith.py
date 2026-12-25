@@ -133,6 +133,7 @@ RUNTIME_FILES = (
     ".agentsmith/eval_scenarios.py",
     ".agentsmith/packs.py",
     ".agentsmith/eval_skills.py",
+    ".agentsmith/plugin_export.py",
 )
 STATE_GUARD_FILES = "guard_files"  # guard_install.STATE_KEY, readable without importing it
 # What a user-wide guard needs in ~/.agentsmith when no other hook brings the whole runtime.
@@ -2093,7 +2094,8 @@ def copy_runtime(target: Path, *, dry_run: bool) -> Path:
                             "ci_watch.py", "factory.py", "risk_map.py", "lenses.py", "inbox.py",
                             "guard.py", "guard_core.py", "guard_install.py",
                             "artifact_audit.py", "office_checks.py", "eval_stats.py",
-                            "eval_scenarios.py", "checks.py", "packs.py", "eval_skills.py"):
+                            "eval_scenarios.py", "checks.py", "packs.py", "eval_skills.py",
+                            "plugin_export.py"):
             helper_source = ROOT / helper_name
             if helper_source.exists():
                 contained_copy(helper_source, destination.parent / helper_name)
@@ -5098,6 +5100,12 @@ def uninstall(args: argparse.Namespace, agents: list[str], target: Path) -> int:
     return 0
 
 
+def pack_reserved_names() -> tuple[list[str], list[str]]:
+    """The skill and MCP server names AgentSmith ships, which no pack may use."""
+    connectors = json.loads((ROOT / "config" / "mcp.example.json").read_text(encoding="utf-8"))["mcpServers"]
+    return [path.name for path in sorted((ROOT / "skills").iterdir()) if (path / "SKILL.md").is_file()], list(connectors)
+
+
 def prepare_packs(args: argparse.Namespace, target: Path, agents: list[str], profiles: list[str]) -> Any:
     """Read, check and audit every pack of this install before the first write, or return None."""
     # Not split at commas: a --pack value may be a folder path.
@@ -5109,13 +5117,12 @@ def prepare_packs(args: argparse.Namespace, target: Path, agents: list[str], pro
         return None
     packs = packs_module()
     import artifact_audit
-    reserved_skills = [path.name for path in sorted((ROOT / "skills").iterdir()) if (path / "SKILL.md").is_file()]
-    reserved_connectors = json.loads((ROOT / "config" / "mcp.example.json").read_text(encoding="utf-8"))["mcpServers"]
+    reserved_skills, reserved_connectors = pack_reserved_names()
     try:
         return packs.prepare(
             target, agents, requested=requested, without=without, installation=installation, profiles=profiles,
             global_mode=args.global_mode, force=args.force, audit_module=artifact_audit,
-            reserved_skills=reserved_skills, reserved_connectors=list(reserved_connectors),
+            reserved_skills=reserved_skills, reserved_connectors=reserved_connectors,
             user_servers=packs.user_scope_servers(target, home_dir(), codex_home()),
         )
     except (packs.PackError, OSError) as exc:
@@ -10061,6 +10068,29 @@ def cmd_pack_lock(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_export(args: argparse.Namespace) -> int:
+    """`export plugin`: write a pack folder as an Agent Plugins folder."""
+    sys.dont_write_bytecode = True
+    packs = packs_module()
+    import artifact_audit
+    import plugin_export
+    # The copy installed in a project carries no bundled skills or MCP list.
+    bundled = (ROOT / "skills").is_dir() and (ROOT / "config" / "mcp.example.json").is_file()
+    skills, connectors = pack_reserved_names() if bundled else ([], [])
+    try:
+        plugin = plugin_export.export(Path(args.path).expanduser(), Path(args.output).expanduser(),
+                                      audit_module=artifact_audit, reserved_skills=skills, reserved_connectors=connectors)
+    except (packs.PackError, OSError) as exc:
+        raise CliError(f"export plugin: nothing was written: {exc}") from exc
+    ok(f"wrote Agent Plugins {plugin_export.SPEC_VERSION} plugin {plugin.name} ({len(plugin.files)} files) to {args.output}")
+    for line in plugin.report():
+        say(line)
+    if not bundled:
+        say("Note: names were not compared with the skills and MCP servers AgentSmith ships, because this installed copy "
+            "does not hold them; install --pack refuses a pack that uses one of those names")
+    return 0
+
+
 def cmd_risk(args: argparse.Namespace) -> int:
     sys.dont_write_bytecode = True
     import risk_map
@@ -10596,7 +10626,7 @@ def parser() -> argparse.ArgumentParser:
     )
     root.add_argument("--version", action="version", version=f"agentsmith {VERSION}")
     # Internal commands (hook, secret-scan, graph, wizard, evaluate, compatibility, agents,
-    # validate-integration, audit-config, risk, lens, ci, factory) serve programs and CI: they keep working but stay out of
+    # validate-integration, audit-config, risk, lens, ci, factory, export) serve programs and CI: they keep working but stay out of
     # the root help, so the public surface stays small. docs/12-whats-built-in.md lists them.
     # audit, check and pack are public and experimental.
     sub = root.add_subparsers(dest="command", metavar="{" + ",".join(PUBLIC_COMMANDS) + "}")
@@ -10963,13 +10993,21 @@ def parser() -> argparse.ArgumentParser:
                           help="install one pack in every trial repository of this arm, as install --pack does: "
                                "a pack folder; the records name it, its version and the SHA-256 of its files "
                                "(default: no pack)")
+    export = sub.add_parser("export", description="experimental: write an AgentSmith pack in another tool's format")
+    export_sub = export.add_subparsers(dest="export_command", required=True)
+    export_plugin = export_sub.add_parser(
+        "plugin", description="Audit a pack folder and write its skills and connectors as an Agent Plugins 1.0.0 folder "
+                              "(plugin.json, skills/, mcp.json). The output names what a plugin cannot carry. "
+                              "Exit 0: written; 2: refused, nothing written.")
+    export_plugin.add_argument("path", metavar="PACK", help="the pack folder (it holds agentsmith-pack.toml)")
+    export_plugin.add_argument("--output", required=True, metavar="FOLDER", help="a new folder; it must not exist yet")
     return root
 
 
 def normalize_legacy_argv(argv: list[str]) -> list[str]:
     if not argv:
         return ["install", "--wizard"]
-    commands = {"install", "update", "agents", "doctor", "status", "profiles", "wizard", "compatibility", "verify", "validate-integration", "graph", "demo", "resume", "handoff", "new-feedback", "new-research", "secret-scan", "hook", "memory", "audit-config", "ci", "factory", "risk", "lens", "inbox", "evaluate", "audit", "check", "pack"}
+    commands = {"install", "update", "agents", "doctor", "status", "profiles", "wizard", "compatibility", "verify", "validate-integration", "graph", "demo", "resume", "handoff", "new-feedback", "new-research", "secret-scan", "hook", "memory", "audit-config", "ci", "factory", "risk", "lens", "inbox", "evaluate", "audit", "check", "pack", "export"}
     if argv[0] in commands or argv[0] in {"-h", "--help", "--version"}:
         return argv
     if "--doctor" in argv:
@@ -11515,6 +11553,8 @@ def run(argv: list[str] | None = None) -> int:
         return cmd_check(args)
     if args.command == "pack":
         return cmd_pack_lock(args)
+    if args.command == "export":
+        return cmd_export(args)
     parser().print_help()
     return 0
 

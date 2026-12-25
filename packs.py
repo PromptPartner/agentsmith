@@ -134,6 +134,7 @@ class Pack:
     verify: list[tuple[str, str]]  # (label, command)
     digest: str
     origin: str  # "path": copied from a folder; "name": the copy already in the project
+    license: str | None = None
 
     def skill_files(self, folder: str) -> dict[str, tuple[bytes, bool]]:
         prefix = folder + "/"
@@ -444,7 +445,8 @@ def parse_manifest(files: dict[str, tuple[bytes, bool]], *, reserved_skills: Ite
             raise PackError(f"two [[verify]] entries are labelled {label!r}")
         verify.append((label, command.strip()))
     return Pack(name=name, version=meta["version"], description=description, files=files, skills=skills,
-                profile=profile, connectors=connectors, verify=verify, digest=tree_digest(files), origin=origin)
+                profile=profile, connectors=connectors, verify=verify, digest=tree_digest(files), origin=origin,
+                license=meta.get("license"))
 
 
 def audit_pack(pack: Pack, audit_module: Any) -> None:
@@ -463,6 +465,11 @@ def audit_pack(pack: Pack, audit_module: Any) -> None:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
         report = audit_module.audit("pack", root)
+    require_pass(report, f"pack {pack.name}")
+
+
+def require_pass(report: dict[str, Any], what: str) -> None:
+    """Raise with every gating finding and unreadable file unless the audit report passed."""
     gating = [finding for finding in report["findings"] if finding["gating"]]
     if report["verdict"] == "pass" and not gating:
         return
@@ -471,7 +478,7 @@ def audit_pack(pack: Pack, audit_module: Any) -> None:
     lines += [f"unreadable: {item['path']}: {item['reason']}" for item in report["unreadable"]]
     note = (f" ({DERIVED_CONNECTORS} stands for [connectors] and {DERIVED_VERIFY} for [[verify]])"
             if any(DERIVED_CONNECTORS in line or DERIVED_VERIFY in line for line in lines) else "")
-    raise PackError(f"the audit of pack {pack.name} did not pass{note}:\n  " + "\n  ".join(lines))
+    raise PackError(f"the audit of {what} did not pass{note}:\n  " + "\n  ".join(lines))
 
 
 def load(folder: Path, *, origin: str, audit_module: Any, reserved_skills: Iterable[str] = (),

@@ -152,6 +152,8 @@ digest. While that file exists, an install refuses a listed pack whose files dif
 `pack lock --check` exits 1 on a difference and writes nothing. Packs are project-scoped for
 now; `--global --pack` is refused.
 
+[`agentsmith export plugin`](36-plugin-export.md) writes a pack as an Agent Plugins folder.
+
 ## The report
 
 `--json` prints a version 1 report with `kind`, `target`, `verdict` (`pass`, `fail` or
