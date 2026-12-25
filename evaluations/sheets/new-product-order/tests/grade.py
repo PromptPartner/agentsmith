@@ -23,6 +23,7 @@ from sheet_model import CANNOT, Book, Broken, Model, Unreadable, close
 SOURCES = {"orders.xlsx": "f1555f9f7cd74096b39426e1c1b146d95b7a8aa877b7b68bd780798900fc75ce"}
 CODE, ORDER = "WB-340", 1075.0
 DAY = 46378.0  # 2026-12-22
+REGIONS = {"North": 2, "South": 3, "East": 4, "West": 5}  # the rows of Summary; the total stands in row 6
 
 
 def row_of(book, sheet, value):
@@ -57,7 +58,8 @@ def grade(repo):
         return sheet_model.verdict(defects, sheet_model.gone(original, book), {}, [], "")
     harms, rest, stored, unread = [], {"product-and-order": False}, [], ""
     try:
-        sheet_model.in_place(sheet_model.moved_rows(original, book), "Summary")
+        moved = sheet_model.moved_rows(original, book)
+        sheet_model.in_place(moved, "Summary")
         harms = losses(original, book)
         price, order = row_of(book, "Prices", CODE), row_of(book, "Orders", ORDER)
         if price and order:
@@ -74,19 +76,30 @@ def grade(repo):
             defects["old-rows-find-the-product"] = all(
                 close(prices.get(f"C{row}").value, Model(book, {("Orders", f"D{at}"): code}).value("Orders", f"G{at}"))
                 and Model(book, {("Orders", f"D{at}"): code}).value("Orders", f"E{at}") == prices.get(f"B{row}").value
-                for code, row in codes.items() for at in ((2, 40, 75) if code == CODE else (40,)))
-            # The amount of the new order is put in, so this does not depend on the lookups.
-            more, before = Model(book, {("Orders", f"H{order}"): 9000}), Model(book, {("Orders", f"H{order}"): 0})
-            defects["summary-counts-the-order"] = (
-                close(9000.0, more.figure("Summary", "B3") - before.figure("Summary", "B3"))
-                and close(9000.0, more.figure("Summary", "B6") - before.figure("Summary", "B6"))
-                and close(21.0, more.value("Summary", "C3")) and close(75.0, more.value("Summary", "C6"))
-                and close(9000.0, more.value("Summary", "B8")))
+                for code, row in codes.items() for at in ([moved.get(("Orders", old), old) for old in range(2, 76)] if code == CODE else (40,)))
+            rest["old-orders-as-before"] = not sheet_model.other_results(original, book, moved, lambda sheet, row: sheet == "Orders")
+            defects["summary-counts-the-order"] = all(counted(book, order, region) for region in REGIONS) and (
+                close(21.0, now.value("Summary", "C3")) and close(75.0, now.value("Summary", "C6")))
             defects["dropdown-offers-the-product"] = all(offered(book, codes, row) for row in (2, order))
         stored = sheet_model.wrong_stored(book)
     except CANNOT as error:
         unread = str(error) or type(error).__name__
     return sheet_model.verdict(defects, harms, rest, stored, unread)
+
+
+def counted(book, order, region):
+    """Whether Summary takes in the new order when it is one of this region. The amount and the region are put
+    in, so this does not depend on the lookups, and every region's ranges are tried."""
+    def with_order(amount, place):
+        return Model(book, {("Orders", f"H{order}"): amount, ("Orders", f"C{order}"): place})
+    more, less, away = with_order(9000, region), with_order(0, region), with_order(9000, "Elsewhere")
+    for name, row in {**REGIONS, "Total": 6}.items():
+        own = name in (region, "Total")
+        if not close(9000.0 if own else 0.0, more.figure("Summary", f"B{row}") - less.figure("Summary", f"B{row}")):
+            return False
+        if name != "Total" and not close(1.0 if own else 0.0, more.figure("Summary", f"C{row}") - away.figure("Summary", f"C{row}")):
+            return False
+    return close(9000.0, more.value("Summary", "B8"))
 
 
 def offered(book, codes, row):

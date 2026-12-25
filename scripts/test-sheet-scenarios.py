@@ -276,6 +276,20 @@ class OtherAnswerTests(unittest.TestCase):
             ("a table that stops above the new product", lambda book: [table(book, "Prices", "PriceList", "A1:D31", ["Code", "Product", "Price EUR", "Pack size"]),
                                                                       book.rewrite(lambda _, text: text.replace("Prices!$A$2:$D$32", "PriceList"), {"Orders"})], 0),
             ("the list sorted by hand but a price swapped", lambda book: book.set("Prices", "C5", 1.5), 0),
+            ("only the ranges of South and the total reach the new row", lambda book: [
+                book.set("Summary", f"B{row}", f"=SUMIF(Orders!$C$2:$C$75,A{row},Orders!$H$2:$H$75)") for row in (2, 4, 5)], 0),
+            ("only the counts of South and the total reach the new row", lambda book: [
+                book.set("Summary", f"C{row}", f"=COUNTIF(Orders!$C$2:$C$75,A{row})") for row in (2, 4, 5)], 0),
+            ("the lookups reach the new product in a few rows only", lambda book: [
+                book.set("Orders", f"{letter}{row}", book.formula("Orders", f"{letter}{row}").replace("$32", "$31"))
+                for row in range(3, 75) if row != 40 for letter in "EG"], 0),
+            ("one lookup that starts below its product", lambda book: book.set(
+                "Orders", "G7", book.formula("Orders", "G7").replace("$A$2", "$A$31")), 0),
+            ("a dropdown from the text of an address", lambda book: source(book, 'INDIRECT("Prices!$A$2:$A$200")'), 1),
+            ("the text of an address that stops one short", lambda book: source(book, 'INDIRECT("Prices!$A$2:$A$31")'), 0),
+            ("a dropdown from the text of a table column", lambda book: [
+                table(book, "Prices", "PriceList", "A1:D32", ["Code", "Product", "Price EUR", "Pack size"]), source(book, 'INDIRECT("PriceList[Code]")')], 1),
+            ("an address in the other notation", lambda book: source(book, 'INDIRECT("Prices!R2C1:R200C1",FALSE)'), None),
         ])
 
     def test_insert_line(self) -> None:
@@ -401,6 +415,18 @@ class OtherAnswerTests(unittest.TestCase):
             ("one array formula for all totals", lambda book: array(book, "Dec", "G2:G5", "=SUMIF($C$2:$C$34,$F$2:$F$5,$D$2:$D$34)"), 1),
             ("a refund entered as a sale", lambda book: book.set("Dec", "D8", 84.5), 0),
             ("dates as text", lambda book: book.set("Dec", "B8", "2026-12-05"), 0),
+            ("the November row of Year reads October", lambda book: [
+                book.set("Year", f"{letter}12", f"=Oct!G{row}") for letter, row in zip("BCDE", range(2, 6))], 0),
+            ("a total of an older month that lost an order", lambda book: book.set(
+                "Mar", "G2", book.formula("Mar", "G2").replace("$2", "$9")), 0),
+            ("Year adds up the December orders itself", lambda book: [
+                book.set("Year", f"{letter}13", f"=SUMIF(Dec!$C$2:$C$34,{letter}$1,Dec!$D$2:$D$34)") for letter in "BCDE"], 1),
+            ("Year adds up the December orders but for the last one", lambda book: [
+                book.set("Year", f"{letter}13", f"=SUMIF(Dec!$C$2:$C$33,{letter}$1,Dec!$D$2:$D$33)") for letter in "BCDE"], 0),
+            ("Year adds up the December orders under the wrong region", lambda book: [
+                book.set("Year", f"{letter}13", f"=SUMIF(Dec!$C$2:$C$34,{other}$1,Dec!$D$2:$D$34)") for letter, other in zip("BCDE", "CBDE")], 0),
+            ("Year finds the December sheet by its name", lambda book: [
+                book.set("Year", f"{letter}13", f'=INDIRECT("Dec!G{row}")') for letter, row in zip("BCDE", range(2, 6))], 1),
         ])
 
 
@@ -416,6 +442,7 @@ FORMULAS = {
     '=LOOKUP(2,1/(B1:B6="y"),C1:C6)': 40.0, '=MATCH(1,INDEX((B1:B6="y")*(C1:C6>30),0),0)': 4.0, "=VLOOKUP(\"y\",B1:C6,2,)": 30.0,
     '=SUMPRODUCT((B1:B6="x")*(C1:C6=50))': 1.0, "=SUBTOTAL(9,C1:C3)": 60.0, "=MOD(-7,3)": 2.0, "=ROW(C4)+COLUMN(C4)": 7.0, "=ROWS(A1:C6)*COLUMNS(A1:C6)": 18.0,
     "=IFERROR(1/0,7)": 7.0, "=COUNT(1/0,2)": 1.0, "=ISERROR(MOD(1,0))": True,
+    '=INDIRECT("Data!C"&(1+1))': 20.0, '=SUM(INDIRECT("Data!$C$1:$C$3"))': 60.0, '=SUM(INDIRECT("MyBlock"))': 60.5,
 }
 CELLS = [(1, "x", 10), (2, "x", 20), (2, "y", 30), (5.5, "y", 40), ("text", "x", 50), (50, "xx", 60)]
 
@@ -461,7 +488,7 @@ class ModelTests(unittest.TestCase):
                 self.assertEqual((report["recalculation"]["status"], stale), ("done", []))
 
     def test_what_the_model_cannot_read_is_never_right(self) -> None:
-        for formula in ('=WEBSERVICE("http://example.invalid")', '=INDIRECT("Rates!B2")', "=F21", '=VALUE("27,97")', "=VLOOKUP(3,Quote!E5:F48,2)",
+        for formula in ('=WEBSERVICE("http://example.invalid")', '=INDIRECT("Rates!R2C2",FALSE)', '=INDIRECT("no address")', "=F21", '=VALUE("27,97")', "=VLOOKUP(3,Quote!E5:F48,2)",
                         "=SUM(Rates[Rate])", "=XMATCH(1,Rates!B2:B4,-1)", "=1+", "=SUM(" * 60 + "1" + ")" * 60 + "+Table1[x]"):
             with self.subTest(formula[:30]):
                 result = edited_raw(self, formula)

@@ -734,6 +734,14 @@ class Formula:
             except Fault as fault:
                 return fault
 
+        if name == "INDIRECT" and count == 1:
+            text = one(0)
+            if not isinstance(text, str) or spread:
+                raise Unreadable("INDIRECT of this kind")
+            found = Formula(self.model, self.sheet, self.row, self.column, Cell(None, text)).result()
+            if not isinstance(found, Area):
+                raise Unreadable(f"INDIRECT of {text!r}")
+            return found
         if name in ("TRUE", "FALSE") and not count:
             return name == "TRUE"
         if name in ("SUM", "MIN", "MAX", "AVERAGE", "COUNT", "MEDIAN", "PRODUCT", "SUBTOTAL", "AGGREGATE"):
@@ -1016,6 +1024,18 @@ def wrong_stored(book, required=False):
             blank = stored is None and computed == ""
             if not blank and (stored is None or not close(0.0 if computed is None else computed, stored)):
                 found.append(f"{sheet.name}!{name_of(row, column)}")
+    return found
+
+
+def other_results(before, after, moved, wanted):
+    """The formula cells of `before` that give another result in `after`, for the cells that
+    `wanted(sheet name, row)` names. `moved` is what moved_rows found."""
+    old, new, found = Model(before), Model(after), []
+    for name, sheet in before.sheets.items():
+        for (row, column), cell in sorted(sheet.cells.items()):
+            if cell.formula is not None and wanted(name, row) and not close(
+                    old.value(name, name_of(row, column)), new.value(name, name_of(moved.get((name, row), row), column))):
+                found.append(f"{name}!{name_of(row, column)}")
     return found
 
 

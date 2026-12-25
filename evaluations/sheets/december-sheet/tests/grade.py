@@ -91,7 +91,10 @@ def grade(repo):
                     missed.add(order)
             defects["stray-spaces"] = not any(orders[order][3] for order in missed)
             defects["december-ranges"] = all(orders[order][3] for order in missed)
-            defects["year-formulas"] = year(book)
+            defects["year-formulas"] = year(book, amounts, {region: [(row, orders[order][2]) for order, row in place.items() if orders[order][1] == region]
+                                                            for region in REGIONS})
+            rest["older-months-as-before"] = not sheet_model.other_results(
+                original, book, sheet_model.moved_rows(original, book), lambda sheet, row: sheet != "Year" or row <= 12)
             rest["december-total"] = close(sum(now.figure("Dec", ref) for ref in totals.values()), now.value("Dec", "G6"))
         stored = sheet_model.wrong_stored(book)
     except CANNOT as error:
@@ -102,9 +105,11 @@ def grade(repo):
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 
-def year(book):
+def year(book, amounts, sales):
     """Whether the Year sheet has one December row that reads the Dec sheet, and whether the yearly
-    totals and the best month take it in."""
+    totals and the best month take it in. The row may read the region totals of Dec or add up the orders
+    itself: first other totals are put in, then other amounts. `amounts` holds every amount of Dec as a
+    number and `sales` the row and the amount of each order by region."""
     sheet = book.sheet("Year")
     now = Model(book)
     labels = {now.value("Year", f"A{row}"): row for row, column in list(sheet.cells) if column == 1}
@@ -112,11 +117,17 @@ def year(book):
         raise Unreadable("the December row of Year has another label")
     if not {*MONTHS, "Year", "Best month"} <= set(labels):
         return False
+    through_totals, through_orders = [], []
     for bonus in (0, 90000):
-        model = Model(book, {("Dec", f"G{row}"): 100.0 * row + bonus for row in range(2, 6)})
-        for letter, row in zip("BCDE", range(2, 6)):
-            if not close(100.0 * row + bonus, model.value("Year", f"{letter}{labels['Dec']}")):
-                return False
+        through_totals.append((Model(book, {("Dec", f"G{row}"): 100.0 * row + bonus for row in range(2, 6)}),
+                               [100.0 * row + bonus for row in range(2, 6)]))
+        more = {("Dec", f"D{sales[region][-1][0]}"): sales[region][-1][1] + bonus for region in REGIONS}
+        through_orders.append((Model(book, {**amounts, **more}), [sum(amount for _, amount in sales[region]) + bonus for region in REGIONS]))
+    for at, letter in enumerate("BCDE"):
+        if not any(all(close(wanted[at], model.value("Year", f"{letter}{labels['Dec']}")) for model, wanted in way)
+                   for way in (through_totals, through_orders)):
+            return False
+    for model, _ in through_totals + through_orders:
         for letter in "BCDEF":
             months = {month: model.figure("Year", f"{letter}{labels[month]}") for month in MONTHS}
             if not close(sum(months.values()), model.value("Year", f"{letter}{labels['Year']}")):
