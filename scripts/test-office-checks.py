@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Spreadsheet checks: error values, stale formulas, missing sheets, broken names and external links
+"""Office file checks. Spreadsheets: error values, stale formulas, missing sheets, broken names and external links
 fail the check; hidden sheets and volatile functions are advisory; hostile archives are refused; and a
 workbook with formulas is "incomplete", never a pass, until LibreOffice has recalculated a copy.
 
-Every workbook is built here at run time with zipfile. LibreOffice is faked by a small Python script
+Every file is built here at run time with zipfile. LibreOffice is faked by a small Python script
 that records how it was called; one test uses the real LibreOffice when it is installed."""
 
 from __future__ import annotations
@@ -565,6 +565,88 @@ class CliTests(Base):
         spec.loader.exec_module(core)
         for command in ("agentsmith check xlsx out/report.xlsx", ".agentsmith/agentsmith check xlsx out/report.xlsx"):
             self.assertEqual(core.verification_phase_categories("spreadsheet", command), ["lint_static_analysis"])
+
+class TotalsTests(Base):
+    """Text amounts and missed rows: a total that is stored, fresh and still wrong."""
+
+    def test_text_amounts_inside_a_total_fail(self) -> None:
+        rows = ('<row r="1"><c r="B1" t="inlineStr"><is><t>2026</t></is></c></row>'
+                '<row r="2"><c r="B2"><v>10</v></c></row>'
+                '<row r="3"><c r="B3" t="inlineStr"><is><t>1,200.50</t></is></c></row>'
+                '<row r="4"><c r="B4" t="inlineStr"><is><t>n/a</t></is></c></row>'
+                '<row r="5"><c r="B5" t="s"><v>0</v></c></row>'
+                '<row r="7"><c r="B7"><f>SUM(B2:B5)</f><v>10</v></c><c r="C7"><f>SUM(Data!B:B)</f><v>10</v></c></row>')
+        strings = f'<sst xmlns="{MAIN_NS}"><si><t>CHF 30</t></si></sst>'
+        book = build(self.tmp / "text.xlsx", [("Data", rows)], extra={
+            "xl/sharedStrings.xml": strings,
+            "xl/_rels/workbook.xml.rels": rels([("rId1", WORKSHEET, "worksheets/sheet1.xml", ""),
+                                                ("rId2", REL_NS + "/sharedStrings", "sharedStrings.xml", "")])})
+        report = self.check(book)
+        self.assertEqual(report["result"], "fail")
+        self.assertEqual(self.where(report, "text-number"), ["Data!B3", "Data!B5"])  # not the 2026 header of B:B
+
+    def test_text_numbers_outside_a_total_are_not_reported(self) -> None:
+        rows = ('<row r="1"><c r="A1" t="inlineStr"><is><t>1001</t></is></c><c r="B1"><v>1</v></c>'
+                '<c r="C1"><f>SUM(B1:B2)</f><v>1</v></c><c r="D1"><f>COUNTA(A1:A2)+SUBTOTAL(103,A1:A2)</f><v>2</v></c></row>'
+                '<row r="2"><c r="A2" t="inlineStr"><is><t>1002</t></is></c></row>')
+        report = self.check(build(self.tmp / "ids.xlsx", [("Data", rows)]))
+        self.assertEqual((report["result"], report["findings"]), ("pass", []))
+
+    def test_a_total_that_misses_the_last_row_is_advice(self) -> None:
+        column = "".join(f'<row r="{n}"><c r="A{n}"><v>{n}</v></c><c r="B{n}"><v>{n}</v></c></row>' for n in range(1, 6))
+        rows = column + ('<row r="6"><c r="A6"><f>SUM(A1:A4)</f><v>10</v></c><c r="B6"><f>SUM(B1:B5)</f><v>15</v></c></row>')
+        report = self.check(build(self.tmp / "missed.xlsx", [("Data", rows)]))
+        self.assertEqual(report["result"], "pass", report)
+        self.assertEqual(self.where(report, "range-stops-early"), ["Data!A6"])
+        self.assertIn("Data!A5", report["findings"][0]["message"])
+
+    def test_split_and_running_totals_are_not_reported(self) -> None:
+        rows = "".join(f'<row r="{n}"><c r="A{n}"><v>{n}</v></c></row>' for n in range(1, 5))
+        rows = rows.replace("</row>", '<c r="C1"><f>SUM(A1:A2)</f><v>3</v></c><c r="D1"><f>SUM(A3:A4)</f><v>7</v></c></row>', 1)
+        report = self.check(build(self.tmp / "split.xlsx", [("Data", rows)]))
+        self.assertEqual(report["findings"], [])
+        shared = rows.replace("<f>SUM(A1:A2)</f>", '<f t="shared" ref="C1:C3" si="0">SUM(A$1:A2)</f>').replace("<f>SUM(A3:A4)</f>", "<f>1+6</f>")
+        self.assertEqual(self.check(build(self.tmp / "running.xlsx", [("Data", shared)]))["findings"], [])
+
+    def test_ranges_are_read_past_quotes_and_nesting(self) -> None:
+        found = office_checks.totalled_ranges("SUM('a),(b'!A1:A3,IF(B1,C1:C2,0),$D$4:$E$9)&\"SUM(Z1:Z9)\"")
+        self.assertEqual([item[:5] for item in found], [("a),(b", 1, 1, 1, 3), (None, 4, 4, 5, 9)])
+
+    def test_allow_lists_the_finding_without_failing(self) -> None:
+        book = build(self.tmp / "err.xlsx", [("Data", '<c r="A1" t="e"><v>#N/A</v></c>')])
+        report = office_checks.check_file(book, allow=frozenset({"error-value"}))
+        self.assertEqual(report["result"], "pass")
+        self.assertEqual(self.codes(report, "advisory"), ["error-value"])
+        self.assertIn("(allowed)", report["findings"][0]["message"])
+
+
+class OtherProgramsTests(Base):
+    """Differences between programs that are not mistakes in the workbook (all seen in real files)."""
+
+    def compare(self, before: str, after: str) -> dict:
+        book = build(self.tmp / "before.xlsx", [("Data", before)])
+        self.fake(output=str(build(self.tmp / "after.xlsx", [("Data", after)])))
+        return self.check(book)
+
+    def test_booleans_and_blank_references_compare_equal(self) -> None:
+        report = self.compare('<c r="A1" t="b"><f>AND(1,1)</f><v>1</v></c><c r="B1" t="str"><f>Z9</f><v></v></c>',
+                              '<c r="A1"><f>AND(1,1)</f><v>1</v></c><c r="B1"><f>Z9</f><v>0</v></c>')
+        self.assertEqual((report["result"], report["findings"]), ("pass", []))
+
+    def test_a_changed_boolean_is_still_stale(self) -> None:
+        report = self.compare('<c r="A1" t="b"><f>AND(1,0)</f><v>1</v></c>', '<c r="A1"><f>AND(1,0)</f><v>0</v></c>')
+        self.assertEqual(self.where(report, "stale-value"), ["Data!A1"])
+
+    def test_a_function_without_its_prefix_is_incomplete_not_failed(self) -> None:
+        report = self.compare('<c r="A1"><f>ISOWEEKNUM(46000)</f><v>50</v></c><c r="B1"><f>A1+1</f><v>51</v></c>',
+                              '<c r="A1" t="e"><f>isoweeknum(46000)</f><v>#NAME?</v></c><c r="B1" t="e"><f>A1+1</f><v>#NAME?</v></c>')
+        self.assertEqual(report["result"], "incomplete", report)
+        self.assertEqual(self.where(report, "not-recalculated"), ["Data!A1", "Data!B1"])
+        self.assertIn("ISOWEEKNUM", report["findings"][0]["message"])
+
+    def test_an_unknown_function_still_fails(self) -> None:
+        report = self.compare('<c r="A1"><f>SUMM(1,2)</f><v>3</v></c>', '<c r="A1" t="e"><f>summ(1,2)</f><v>#NAME?</v></c>')
+        self.assertEqual(self.where(report, "error-after-recalc"), ["Data!A1"])
 
 
 if __name__ == "__main__":

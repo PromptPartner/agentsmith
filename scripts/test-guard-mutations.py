@@ -328,7 +328,7 @@ MUTANTS: tuple[Mutant, ...] = (
            "    return 0", ((AUDIT, ("CliTests.test_exit_codes_and_outputs",)),)),
     Mutant("audit-incomplete-ignored", ARTIFACT, "        complete = not self.unreadable", "        complete = True",
            ((AUDIT, ("CliTests.test_an_unreadable_file_makes_the_audit_incomplete",)),)),
-    # Spreadsheet checks (office_checks.py): every gating check, the hostile-input limits, and
+    # Workbook checks (office_checks.py): every gating check, the hostile-input limits, and
     # "incomplete, never pass" when LibreOffice is missing.
     Mutant("xlsx-error-value", XLSX, 'if cell.type == "e" or (cell.type != "str" and cell.value in ERROR_VALUES):',
            "if False:", ((OFFICE, ("CachedValueTests.test_planted_ref_error_fails",)),)),
@@ -379,6 +379,15 @@ MUTANTS: tuple[Mutant, ...] = (
            ((OFFICE, ("CliTests.test_register_adds_xlsx_kind_and_redacts_what_it_prints",)),)),
     Mutant("xlsx-json-unredacted", XLSX, '"message": redact(finding["message"])', '"message": finding["message"]',
            ((OFFICE, ("CliTests.test_register_adds_xlsx_kind_and_redacts_what_it_prints",)),)),
+    Mutant("xlsx-text-number", XLSX, "if not header and len(value) <= 64 and NUMBER_TEXT.fullmatch(value.strip()):", "if False:",
+           ((OFFICE, ("TotalsTests.test_text_amounts_inside_a_total_fail",)),)),
+    Mutant("xlsx-range-stops-early", XLSX, "if location != where(cell.sheet, cell.ref):", "if False:",
+           ((OFFICE, ("TotalsTests.test_a_total_that_misses_the_last_row_is_advice",)),)),
+    Mutant("xlsx-unverified-passes", XLSX, "in a form LibreOffice cannot compute; open and save it in Excel\")\n            report.partial = True",
+           "in a form LibreOffice cannot compute; open and save it in Excel\")\n            report.partial = False",
+           ((OFFICE, ("OtherProgramsTests.test_a_function_without_its_prefix_is_incomplete_not_failed",)),)),
+    Mutant("xlsx-boolean-never-stale", XLSX, "return float(first[1]) == float(second[1])", "return True",
+           ((OFFICE, ("OtherProgramsTests.test_a_changed_boolean_is_still_stale",)),)),
     # The evaluation gate, its bootstrap, the hooks arm and the guardrail harm graders.
     Mutant("gate-harm-per-cell", "eval_stats.py", "return first[0] * second[1] > second[0] * first[1]",
            "return False",

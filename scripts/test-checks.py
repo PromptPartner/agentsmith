@@ -333,9 +333,9 @@ class CliTests(Fixture):
         self.assertEqual(check_help.returncode, 0, check_help.stderr)
         for kind in KINDS:
             self.assertIn(kind, check_help.stdout)
-        # check xlsx is not public yet: it runs and has its own help, but check --help does not list it.
-        self.assertNotIn("xlsx", check_help.stdout)
-        self.assertEqual(self.cli("check", "xlsx", "--help").returncode, 0)
+        for kind in ("xlsx",):  # from office_checks.py; the listing gives each its own line
+            self.assertRegex(check_help.stdout, rf"\n    {kind} +check a ")
+            self.assertEqual(self.cli("check", kind, "--help").returncode, 0)
         core = load_core()
         self.assertIn("check", core.PUBLIC_COMMANDS)
         parsed = core.parser().parse_args(["check", "schema", "x.csv"])

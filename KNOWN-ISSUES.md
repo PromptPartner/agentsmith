@@ -3,6 +3,20 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-25 — Found by running `check xlsx` on real workbooks: LibreOffice counts `TRUE` as 1 in
+  `SUBTOTAL(109, Table[Column])` over a column of logical values, and Excel skips it, so a correct
+  workbook gets a `stale-value` finding. One of 98 real workbooks with formulas showed it.
+  `docs/35-data-checks.md` says to confirm such a finding in Excel; `--allow stale-value` accepts it.
+  Fix direction: find logical values inside a totalled range and report the difference as not verified.
+
+- [x] 2026-12-25 — Found by running `check xlsx` on real workbooks before making it public: three
+  differences between programs were reported as mistakes. LibreOffice returns some logical results as
+  1 and 0; a reference to an empty cell is stored as an empty text by Google Sheets and as 0 by
+  LibreOffice; and a newer function stored without its `_xlfn.` prefix cannot be computed by
+  LibreOffice, so every cell that read it failed. The check also passed a total that left out an
+  amount stored as text. Fixed: the first two compare as equal, the third makes the result
+  incomplete, and the text amount fails the check as `text-number`.
+
 - [ ] 2026-12-23 — Found in review of the data scenarios: on Linux and Windows, the
   `schema-drift-feed` grader reruns the agent's `import_orders.py` with no write sandbox, so the
   import can write anywhere the operator can. A grandchild process that starts its own session

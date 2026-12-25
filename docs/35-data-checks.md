@@ -5,20 +5,22 @@ control, keys join, and one real record can be followed from the raw source to t
 `agentsmith check` turns each of these gates into a command that a verify phase can run. A wrong
 number then fails `agentsmith verify` the same way a failing unit test does.
 
-`agentsmith check` is experimental. The five kinds, their options and the `--json` report may
-still change between releases, for example new options or new fields in a report. `check xlsx` exists but is not public
-yet; this page does not cover it.
+`agentsmith check` is experimental. The kinds, their options and the `--json` report may
+still change between releases, for example new options or new fields in a report.
 
-The command uses the Python standard library only. It reads `.csv`, `.tsv` and `.tab` files,
+Five kinds read data files. One more, `xlsx`, checks a finished workbook; it has
+[its own section](#finished-office-files).
+
+The command uses the Python standard library only. The five data kinds read `.csv`, `.tsv` and `.tab` files,
 `.json` files that hold an array of objects, and `.jsonl` or `.ndjson` files with one object per
-line. It does not read Parquet or spreadsheets.
+line. They do not read Parquet or spreadsheets.
 
-Exit codes: `0` passed, `1` failed, `2` could not run (a missing or undecodable file, an
-unsupported file type, a bad option). Every kind takes `--json` for a report with
+Exit codes of the data kinds: `0` passed, `1` failed, `2` could not run (a missing or undecodable file, an
+unsupported file type, a bad option). Every data kind takes `--json` for a report with
 `schema_version: 1`, `--encoding` (default UTF-8, a byte-order mark is allowed) and `--delimiter`
 for `.csv` files that use another separator, such as `;`.
 
-## The five kinds
+## The five data kinds
 
 | Kind | Passes when |
 |---|---|
@@ -43,6 +45,45 @@ skipped. Name `.json` files one by one, because a folder of `.json` files is oft
 Values printed in findings pass through the secret redactor, and control and invisible characters
 are shown as escapes.
 
+## Finished office files
+
+```text
+agentsmith check xlsx report.xlsx
+agentsmith check xlsx report.xlsx --allow external-link --json
+```
+
+Each command takes one or more files. A gating finding fails the check; advice is printed and does not.
+`--allow CODE` accepts one kind of gating finding: it is still listed, marked `(allowed)`, and no longer
+fails the check. Repeat it for more codes. Exit codes: `0` passed, `1` failed, `2` could not run (not
+an office file, damaged, password-protected, or refused as unsafe), and for `xlsx` only `3` incomplete.
+
+The files are treated as untrusted. They are read in memory under size limits, entity declarations are
+refused, and no link is followed.
+LibreOffice opens a temporary copy with macros switched off.
+
+### Workbooks: `check xlsx`
+
+| Fails the check | Code |
+|---|---|
+| A cell holds an error such as `#REF!` or `#DIV/0!` | `error-value` |
+| A formula has no stored result | `no-cached-value` |
+| A formula refers to a sheet that does not exist, or to `#REF!` | `missing-sheet`, `broken-reference` |
+| A defined name is broken | `broken-name` |
+| The workbook links to another workbook | `external-link` |
+| An amount is stored as text inside a range that a formula totals, so the total skips it | `text-number` |
+| LibreOffice gives an error, or another value than the stored one | `error-after-recalc`, `stale-value` |
+
+Advice: a total whose range ends right above another number (`range-stops-early`), hidden sheets
+(`hidden-sheet`), functions that change on every recalculation (`volatile-function`), and cells that could
+not be verified (`not-recalculated`).
+
+A workbook with formulas needs LibreOffice. Without it, the result is incomplete (exit `3`), never a pass.
+The result is also incomplete when the workbook links outside itself, or stores a newer function without
+the prefix the format asks for, as some Google Sheets exports do. Opening and saving it in Excel fixes that.
+
+Two limits: ranges given by a name, a table or whole rows are not followed when totals are checked, and
+LibreOffice counts `TRUE` as 1 in some totals where Excel skips it, so confirm such a `stale-value` in Excel.
+
 ## In a verify phase
 
 A project install generates `.harness/verify.conf`. With the data-crunching profile it holds
@@ -52,6 +93,8 @@ commented lines for each kind:
 # reconcile :: ./.agentsmith/agentsmith check reconcile data/raw.csv data/final.csv --drops 0 --sum amount --tolerance 0.01
 # trace     :: ./.agentsmith/agentsmith check traced-record data/raw.csv data/clean.csv data/final.csv --key id --value 42 --expect amount=19.99
 ```
+
+An office file takes the same form, for example `report :: ./.agentsmith/agentsmith check xlsx out/report.xlsx`.
 
 Replace the file names, columns and figures with your own, then remove the `#`. The lines call the
 project's own launcher. On Windows the install writes `.agentsmith\agentsmith.cmd` instead. When a
@@ -64,6 +107,6 @@ SQL files and `dbt_project.yml`) as evidence. It reads no bytes of them. When ta
 it proposes one phase, `data-structure`, which runs `check schema` on the folders that hold them.
 Review it before you apply it. Discovery cannot know which output reconciles to which input, which
 column is a key, or what the control total is, so it warns until a `reconcile`, `totals`, `keys` or
-`traced-record` phase exists. In the coverage map, `check schema` counts as static analysis,
+`traced-record` phase exists. In the coverage map, `check schema` and `xlsx` count as static analysis,
 `reconcile`, `totals` and `keys` count as tests, and `traced-record` counts as the real-path
 exercise.

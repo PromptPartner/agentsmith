@@ -1,6 +1,6 @@
-"""Spreadsheet checks for a workbook an agent produced (standard library only).
+"""Checks for a finished workbook (standard library only).
 
-Reads an .xlsx package with zipfile and ElementTree. Gating findings fail the check; advisory
+`xlsx` reads an .xlsx package with zipfile and ElementTree. Gating findings fail the check; advisory
 findings are printed and do not. Formula results are trusted only after LibreOffice has recalculated
 a copy, so a workbook with formulas is "incomplete", never a pass, when LibreOffice is missing.
 LibreOffice never opens the original file. It is not cut off from the network, so a workbook that
@@ -12,7 +12,9 @@ Exit codes: 0 pass, 1 fail, 2 error (unreadable or refused input), 3 incomplete.
 from __future__ import annotations
 
 import argparse
+import bisect
 import io
+import itertools
 import json
 import math
 import os
@@ -45,6 +47,7 @@ DEFAULT_TIMEOUT = 180
 CFB_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")  # password-protected .xlsx and legacy .xls
 
 ERROR_VALUES = frozenset({"#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A", "#NUM!", "#NULL!", "#SPILL!", "#CALC!"})
+ARTICLE = {"xlsx": "an", "docx": "a", "pptx": "a"}
 GATING = "gating"
 ADVISORY = "advisory"
 INSTALL_HINT = ("Install LibreOffice (https://www.libreoffice.org/download/) so that `soffice` is on PATH, "
@@ -76,7 +79,7 @@ DESCRIPTION = (
 
 
 class WorkbookError(Exception):
-    """The file cannot be checked: unreadable, damaged, or refused as hostile."""
+    """The file (a workbook, document or presentation) cannot be checked: unreadable, damaged, or refused as hostile."""
 
 
 class _DoctypeRefused(Exception):
@@ -133,14 +136,14 @@ def parse_xml(data: bytes, part: str) -> ET.Element:
 class Package:
     """A ZIP package read under fixed limits. Nothing is extracted to disk."""
 
-    def __init__(self, data: bytes) -> None:
+    def __init__(self, data: bytes, kind: str = "xlsx") -> None:
         if data[:8] == CFB_MAGIC:
-            raise WorkbookError("this is a password-protected or legacy .xls file; save it as .xlsx without a password")
+            raise WorkbookError(f"this is a password-protected or legacy .{kind[:3]} file; save it as .{kind} without a password")
         try:
             self.zip = zipfile.ZipFile(io.BytesIO(data))
             infos = self.zip.infolist()
         except (zipfile.BadZipFile, zipfile.LargeZipFile, ValueError, OSError, EOFError):
-            raise WorkbookError("not an .xlsx file (it is not a ZIP archive)") from None
+            raise WorkbookError(f"not {ARTICLE[kind]} .{kind} file (it is not a ZIP archive)") from None
         if len(infos) > MAX_ENTRIES:
             raise WorkbookError(f"refused: {len(infos)} entries, more than {MAX_ENTRIES}")
         self.names: dict[str, zipfile.ZipInfo] = {}
@@ -220,19 +223,150 @@ def sheet_references(formula: str) -> list[str]:
     return found
 
 
+# Functions newer than Excel 2007 are stored as _xlfn.NAME (MS-XLSX, future functions). Google Sheets leaves the
+# prefix out, and wraps its own functions in __xludf.DUMMYFUNCTION; LibreOffice computes neither.
+UNPREFIXED = re.compile(
+    r"(?<![\w.])(__xludf\.DUMMYFUNCTION|IFNA|IFS|SWITCH|MAXIFS|MINIFS|TEXTJOIN|CONCAT|XLOOKUP|XMATCH|FILTER|SORT|SORTBY"
+    r"|UNIQUE|SEQUENCE|RANDARRAY|LET|LAMBDA|ISOWEEKNUM|DAYS|NUMBERVALUE|FORMULATEXT|TEXTSPLIT|TEXTBEFORE|TEXTAFTER"
+    r"|VSTACK|HSTACK|TOCOL|TOROW|CHOOSECOLS|CHOOSEROWS|TAKE|DROP)\(", re.IGNORECASE)
+
+
 def is_dde(formula: str) -> bool:
     """Excel's DDE syntax `program|topic!item` starts another program when the workbook updates."""
     return "|" in without_strings(formula)
 
 
+# Functions that skip text inside a range without saying so. SUBTOTAL counts too, except its COUNT and COUNTA codes.
+TOTALS = re.compile(r"(?<![\w.])(SUM|AVERAGE|MIN|MAX|MEDIAN|PRODUCT|SUBTOTAL)\(", re.IGNORECASE)
+SUBTOTAL_COUNTS = frozenset({"2", "3", "102", "103"})
+RANGE = re.compile(r"(?:(?:'((?:[^']|'')+)'|([^\W\d][\w.]*))!)?\$?([A-Za-z]{1,3})\$?(\d{1,7}):\$?([A-Za-z]{1,3})\$?(\d{1,7})")
+WHOLE_COLUMNS = re.compile(r"(?:(?:'((?:[^']|'')+)'|([^\W\d][\w.]*))!)?\$?([A-Za-z]{1,3}):\$?([A-Za-z]{1,3})")
+LAST_ROW = 1_048_576
+MAX_FORMULA_CHARS = 8192  # Excel's own limit; a longer text is not read for ranges
+MAX_FORMULA_TOTALS = 32  # totals read in one formula
+MAX_RANGE_COLUMNS = 256
+MAX_TOTAL_COLUMNS = 100_000
+_AMOUNT = r"(?:\d{1,3}(?:[,.' \u00a0\u202f\u2019]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)"
+_CURRENCY = r"(?:[$\u20ac\u00a3\u00a5]|CHF|USD|EUR|GBP)"
+NUMBER_TEXT = re.compile(rf"\(?[-+\u2212]?\s*{_CURRENCY}?\s*[-+\u2212]?{_AMOUNT}\s*(?:{_CURRENCY}|%)?\)?")
+
+
+def totalled_ranges(formula: str) -> list[tuple[str | None, int, int, int, int, str]]:
+    """The ranges a formula totals: (sheet or None, first column, first row, last column, last row, text).
+    Named ranges, table references, whole rows and other workbooks are not followed."""
+    if len(formula) > MAX_FORMULA_CHARS:
+        return []
+    # Same length as the formula, with the inside of strings and quoted sheet names blanked.
+    masked = re.sub(r"\"(?:[^\"]|\"\")*\"|'(?:[^']|'')*'", lambda match: "_" * len(match.group()), formula)
+    found = []
+    for call in itertools.islice(TOTALS.finditer(masked), MAX_FORMULA_TOTALS):
+        arguments, depth, start = [], 1, call.end()
+        for index in range(call.end(), len(masked)):
+            char = masked[index]
+            if char in "({":
+                depth += 1
+            elif char in ")}":
+                depth -= 1
+            if depth == 0 or (depth == 1 and char == ","):
+                arguments.append(formula[start:index].strip())
+                start = index + 1
+            if depth == 0:
+                break
+        if call.group(1).upper() == "SUBTOTAL" and (not arguments or arguments.pop(0) in SUBTOTAL_COUNTS):
+            continue
+        for argument in arguments:
+            cells, columns = RANGE.fullmatch(argument), WHOLE_COLUMNS.fullmatch(argument)
+            match = cells or columns
+            if not match:
+                continue
+            sheet = match.group(1).replace("''", "'") if match.group(1) else match.group(2)
+            if sheet and "[" in sheet:
+                continue
+            if cells:
+                left, top, right, bottom = match.group(3), int(match.group(4)), match.group(5), int(match.group(6))
+            else:
+                left, top, right, bottom = match.group(3), 1, match.group(4), LAST_ROW
+            first, last = sorted((column_number(left), column_number(right)))
+            found.append((sheet, first, min(top, bottom), last, max(top, bottom), argument))
+    return found
+
+
+class Totals:
+    """What the workbook's totals cover, column by column, gathered while the formulas are read."""
+
+    def __init__(self) -> None:
+        self.columns: dict[tuple[str, int], set[tuple[int, int]]] = {}
+        self.below: dict[tuple[str, int, int], list[tuple[str, str]]] = {}  # the cell under a range -> (formula, range)
+        self.size = 0
+
+    def add(self, cell: Cell) -> None:
+        for sheet, first, top, last, bottom, text in totalled_ranges(cell.formula_text):
+            name = (sheet or cell.sheet).casefold()
+            if last - first >= MAX_RANGE_COLUMNS or self.size >= MAX_TOTAL_COLUMNS:
+                continue
+            for column in range(first, last + 1):
+                spans = self.columns.setdefault((name, column), set())
+                self.size += (top, bottom) not in spans
+                spans.add((top, bottom))
+            # The other cells of a fill-down group carry no text, so what they cover is not known.
+            if first == last and bottom > top and bottom < LAST_ROW and not cell.shared:
+                self.below.setdefault((name, first, bottom + 1), []).append((where(cell.sheet, cell.ref), text))
+
+    def merged(self) -> dict[tuple[str, int], tuple[list[int], list[int]]]:
+        """Per column, the covered rows as sorted, separate spans: (starts, ends)."""
+        result = {}
+        for key, spans in self.columns.items():
+            starts: list[int] = []
+            ends: list[int] = []
+            for top, bottom in sorted(spans):
+                if starts and top <= ends[-1]:
+                    ends[-1] = max(ends[-1], bottom)
+                else:
+                    starts.append(top)
+                    ends.append(bottom)
+            result[key] = (starts, ends)
+        return result
+
+
+def check_totals(book: Workbook, totals: Totals, report: Report) -> None:
+    """Text that looks like a number inside a totalled range, and a number right below one."""
+    covered = totals.merged()
+
+    def on_cell(cell: Cell) -> None:
+        match = CELL_REF.fullmatch(cell.ref)
+        if not match:
+            return
+        column, row = column_number(match.group(1)), int(match.group(2))
+        starts, ends = covered.get((cell.sheet.casefold(), column), ([], []))
+        index = bisect.bisect_right(starts, row) - 1
+        inside = index >= 0 and row <= ends[index]
+        if inside and cell.type in ("s", "str", "inlineStr"):
+            value = cell.inline if cell.type == "inlineStr" else (typed_value(cell.type, cell.value, book.shared_strings) or ("s", ""))[1]
+            header = row == 1 and (starts[index], ends[index]) == (1, LAST_ROW)  # SUM(B:B) runs over the header, e.g. 2026
+            if not header and len(value) <= 64 and NUMBER_TEXT.fullmatch(value.strip()):
+                report.add("text-number", GATING, where(cell.sheet, cell.ref),
+                           f'"{shown(value, 40)}" is stored as text inside a range that a formula totals, '
+                           "so the total leaves it out; store it as a number")
+        elif not inside and cell.type == "n" and not cell.formula and cell.value:
+            for location, text in totals.below.get((cell.sheet.casefold(), column, row), []):
+                if location != where(cell.sheet, cell.ref):
+                    report.add("range-stops-early", ADVISORY, location,
+                               f"the range {shown(text)} ends just above {where(cell.sheet, cell.ref)}, which also "
+                               "holds a number; check that the total should leave it out")
+
+    book.cells(on_cell)
+
+
 # --- Workbook --------------------------------------------------------------------------------------
 
 class Cell:
-    __slots__ = ("sheet", "ref", "type", "formula", "formula_text", "value")
+    __slots__ = ("sheet", "ref", "type", "formula", "formula_text", "value", "shared", "inline")
 
-    def __init__(self, sheet: str, ref: str, cell_type: str, formula: bool, formula_text: str, value: str | None):
+    def __init__(self, sheet: str, ref: str, cell_type: str, formula: bool, formula_text: str, value: str | None,
+                 shared: bool = False, inline: str = ""):
         self.sheet, self.ref, self.type = sheet, ref, cell_type
         self.formula, self.formula_text, self.value = formula, formula_text, value
+        self.shared, self.inline = shared, inline  # a fill-down group; the text of an inlineStr cell
 
 
 def column_number(letters: str) -> int:
@@ -273,12 +407,18 @@ class _SheetTarget:
             self.in_cell = True
             self.cell_type = attrib.get("t", "n")
             self.formula, self.formula_parts, self.value_parts = False, [], None
+            self.shared, self.inline_parts, self.phonetic = False, [], False
         elif self.in_cell and name == "f":
             self.formula = True
+            self.shared = attrib.get("t") == "shared"
             self.capture = self.formula_parts
         elif self.in_cell and name == "v":
             self.value_parts = []
             self.capture = self.value_parts
+        elif self.in_cell and name == "rPh":
+            self.phonetic = True
+        elif self.in_cell and name == "t" and not self.phonetic:
+            self.capture = self.inline_parts
 
     def data(self, text: str) -> None:
         if self.capture is not None:
@@ -286,13 +426,15 @@ class _SheetTarget:
 
     def end(self, tag: str) -> None:
         name = local(tag)
-        if name in ("f", "v"):
+        if name in ("f", "v", "t"):
             self.capture = None
+        elif name == "rPh":
+            self.phonetic = False
         elif name == "c" and self.in_cell:
             self.in_cell = False
             value = None if self.value_parts is None else "".join(self.value_parts)
             self.on_cell(Cell(self.sheet, f"{column_letters(self.column)}{self.row}", self.cell_type,
-                              self.formula, "".join(self.formula_parts), value))
+                              self.formula, "".join(self.formula_parts), value, self.shared, "".join(self.inline_parts)))
 
     def doctype(self, name: str, pubid: str, system: str) -> None:
         raise _DoctypeRefused()
@@ -404,6 +546,11 @@ def typed_value(cell_type: str, value: str | None, shared: Callable[[], list[str
 
 
 def same_value(first: tuple[str, Any], second: tuple[str, Any]) -> bool:
+    kinds = {first[0], second[0]}
+    if kinds == {"b", "n"}:  # LibreOffice returns some logical results as 1 and 0
+        return float(first[1]) == float(second[1])
+    if kinds == {"s", "n"} and {first[1], second[1]} == {"", 0.0}:
+        return True  # a reference to an empty cell: Google Sheets stores "", Excel and LibreOffice 0
     if first[0] != second[0]:
         return False
     if first[0] == "n":
@@ -430,8 +577,9 @@ def where(sheet: str, ref: str) -> str:
 # --- The check -------------------------------------------------------------------------------------
 
 class Report:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, allow: frozenset[str] = frozenset()) -> None:
         self.path = path
+        self.allow = allow
         self.findings: list[dict[str, str]] = []
         self.counts = {GATING: 0, ADVISORY: 0}
         self.per_code: dict[str, int] = {}
@@ -439,6 +587,8 @@ class Report:
         self.partial = False
 
     def add(self, code: str, severity: str, location: str, message: str) -> None:
+        if severity == GATING and code in self.allow:  # still listed, so a reader sees what was accepted
+            severity, message = ADVISORY, message + " (allowed)"
         self.counts[severity] += 1
         self.per_code[code] = self.per_code.get(code, 0) + 1
         if self.per_code[code] <= MAX_LISTED:
@@ -469,22 +619,28 @@ def read_input(path: Path) -> bytes:
     return data
 
 
-def check_file(path: Path, *, soffice: list[str] | None = None, timeout: int = DEFAULT_TIMEOUT) -> dict[str, Any]:
+def check_file(path: Path, *, soffice: list[str] | None = None, timeout: int = DEFAULT_TIMEOUT,
+               allow: frozenset[str] = frozenset()) -> dict[str, Any]:
     """Check one workbook and return its report. Never raises for a bad file: that is an error result."""
+    return _guarded(path, lambda path, data: _check(path, data, soffice, timeout, allow),
+                    {"recalculation": {"status": "not-run", "detail": ""}})
+
+
+def _guarded(path: Path, run: Callable[[Path, bytes], dict[str, Any]], extra: dict[str, Any]) -> dict[str, Any]:
     path = Path(path)
     try:
-        return _check(path, read_input(path), soffice, timeout)
+        return run(path, read_input(path))
     except WorkbookError as exc:
         message = str(exc)
     except Exception as exc:  # a hostile file must never crash its way to a pass
         message = f"could not check the file: {type(exc).__name__}: {shown(str(exc))}"
-    return {"path": str(path), "result": "error", "error": message, "recalculation": {"status": "not-run", "detail": ""},
+    return {"path": str(path), "result": "error", "error": message, **extra,
             "counts": {GATING: 0, ADVISORY: 0}, "findings": [], "omitted": {}}
 
 
-def _check(path: Path, data: bytes, soffice: list[str] | None, timeout: int) -> dict[str, Any]:
+def _check(path: Path, data: bytes, soffice: list[str] | None, timeout: int, allow: frozenset[str]) -> dict[str, Any]:
     book = Workbook(data)
-    report = Report(path)
+    report = Report(path, allow)
     blocked: list[str] = []  # why LibreOffice must not open this workbook
 
     for sheet in book.sheets:
@@ -521,6 +677,7 @@ def _check(path: Path, data: bytes, soffice: list[str] | None, timeout: int) -> 
 
     formulas: dict[tuple[str, str], Cell] = {}
     volatile_cells: set[tuple[str, str]] = set()
+    totals = Totals()
     broken_cells: set[tuple[str, str]] = set()  # an error after recalculation is explained by these
 
     def on_cell(cell: Cell) -> None:
@@ -537,6 +694,7 @@ def _check(path: Path, data: bytes, soffice: list[str] | None, timeout: int) -> 
         text = cell.formula_text
         if not text:
             return  # a shared-formula follower: its text lives in the first cell of the group
+        totals.add(cell)
         if is_dde(text):
             report.add("external-link", GATING, location, f"the formula is a DDE link to another program: {shown(text)}")
             blocked.append(f"{location} is a DDE link")
@@ -566,6 +724,8 @@ def _check(path: Path, data: bytes, soffice: list[str] | None, timeout: int) -> 
             blocked.append(f"{location} calls {outside.group(1).upper()}(), which reads from outside the file")
 
     book.cells(on_cell)
+    if totals.columns:
+        check_totals(book, totals, report)
 
     if formulas:
         if blocked:
@@ -594,6 +754,8 @@ def compare(original: Workbook, formulas: dict[tuple[str, str], Cell], recalcula
             volatile_cells: set[tuple[str, str]], broken_cells: set[tuple[str, str]]) -> None:
     """Hold each formula's stored result against LibreOffice's result for the same cell."""
     volatile = bool(volatile_cells)
+    unknown = next((match.group(1) for cell in formulas.values()
+                    if (match := UNPREFIXED.search(without_strings(cell.formula_text)))), None)
     results: dict[tuple[str, str], Cell] = {}
     recalculated.cells(lambda cell: results.__setitem__((cell.sheet, cell.ref), cell))
     for key, cell in formulas.items():
@@ -608,6 +770,13 @@ def compare(original: Workbook, formulas: dict[tuple[str, str], Cell], recalcula
         if old is not None and cell.value == "" and cell.type != "str":
             old = None
         if new is None:
+            continue
+        if unknown and old is not None and old[0] != "e" and key not in broken_cells and not same_value(old, new):
+            # The difference may come from that function, here or in a cell this one reads. Not verified, so no pass.
+            report.add("not-recalculated", ADVISORY, location,
+                       f"not verified: the stored result is {describe(old)} and LibreOffice gives {describe(new)}, but the "
+                       f"workbook stores {shown(unknown.upper())} in a form LibreOffice cannot compute; open and save it in Excel")
+            report.partial = True
             continue
         if new[0] == "e":
             if old is None or not same_value(old, new):
@@ -746,17 +915,19 @@ def _identity(text: str) -> str:
 def _for_output(report: dict[str, Any], redact: Callable[[str], str]) -> dict[str, Any]:
     """A copy with every string from the file passed through `redact`, plus `passed` and `complete`
     in the shape the other `agentsmith check` kinds use."""
-    return {**report, "path": redact(report["path"]), "error": None if report["error"] is None else redact(report["error"]),
+    output = {**report, "path": redact(report["path"]), "error": None if report["error"] is None else redact(report["error"]),
             "passed": report["result"] == "pass", "complete": report["result"] in ("pass", "fail"),
-            "recalculation": {**report["recalculation"], "detail": redact(report["recalculation"]["detail"])},
             "findings": [{**finding, "where": redact(finding["where"]), "message": redact(finding["message"])}
                          for finding in report["findings"]]}
+    if "recalculation" in report:
+        output["recalculation"] = {**report["recalculation"], "detail": redact(report["recalculation"]["detail"])}
+    return output
 
 
-def to_json(reports: list[dict[str, Any]], redact: Callable[[str], str] = _identity) -> str:
+def to_json(reports: list[dict[str, Any]], redact: Callable[[str], str] = _identity, check: str = "xlsx") -> str:
     files = [_for_output(report, redact) for report in reports]
     result = overall(reports)
-    return json.dumps({"schema_version": SCHEMA_VERSION, "check": "xlsx", "result": result,
+    return json.dumps({"schema_version": SCHEMA_VERSION, "check": check, "result": result,
                        "passed": result == "pass", "complete": all(item["complete"] for item in files),
                        "files": files}, indent=2, ensure_ascii=True) + "\n"
 
@@ -774,33 +945,45 @@ def render_text(reports: list[dict[str, Any]], redact: Callable[[str], str] = _i
             lines.append(f"  [{finding['severity']}] {finding['code']} {finding['where']}: {finding['message']}")
         for code, count in report["omitted"].items():
             lines.append(f"  ... and {count} more {code} findings")
-        recalculation = report["recalculation"]
+        recalculation = report.get("recalculation")
+        if recalculation is None:
+            continue
         detail = f": {recalculation['detail']}" if recalculation["detail"] else ""
         lines.append(f"  recalculation {recalculation['status']}{detail}")
     return redact("\n".join(lines) + "\n")
 
 
-def add_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("files", nargs="+", metavar="FILE", help="workbook to check (.xlsx or .xlsm)")
+def add_arguments(parser: argparse.ArgumentParser, kind: str = "xlsx") -> None:
+    label = {"xlsx": "workbook to check (.xlsx or .xlsm)", "docx": "document to check (.docx or .docm)",
+             "pptx": "presentation to check (.pptx or .pptm)"}[kind]
+    parser.add_argument("files", nargs="+", metavar="FILE", help=label)
     parser.add_argument("--json", action="store_true", help="schema-versioned report")
+    parser.add_argument("--allow", action="append", default=[], metavar="CODE", choices=GATING_CODES[kind],
+                        help="accept this kind of finding: it is still listed, but does not fail the check "
+                             "(repeat for more; codes: " + ", ".join(GATING_CODES[kind]) + ")")
+    if kind != "xlsx":
+        return
     parser.add_argument("--soffice", metavar="PATH",
                         help="LibreOffice program to recalculate with (default: PATH, then the usual install folders)")
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, metavar="SECONDS",
                         help=f"how long LibreOffice may take per file (default {DEFAULT_TIMEOUT})")
 
 
-def run_args(args: argparse.Namespace, *, redact: Callable[[str], str] = _identity) -> int:
+def run_args(args: argparse.Namespace, *, redact: Callable[[str], str] = _identity, kind: str = "xlsx") -> int:
     """Run the check for parsed arguments. `redact` sees every string printed (agentsmith passes its
     secret redactor; run as a script, nothing is redacted)."""
-    soffice = None
-    if args.soffice:
-        program = Path(args.soffice).expanduser()
-        if not program.is_file():
-            print(redact(f"[error] --soffice: no such program: {shown(str(program))}"), file=sys.stderr)
-            return RESULT_EXIT["error"]
-        soffice = [str(program)]
-    reports = [check_file(Path(name).expanduser(), soffice=soffice, timeout=max(1, args.timeout)) for name in args.files]
-    text = to_json(reports, redact) if args.json else render_text(reports, redact)
+    allow = frozenset(args.allow)
+    paths = [Path(name).expanduser() for name in args.files]
+    if kind == "xlsx":
+        soffice = None
+        if args.soffice:
+            program = Path(args.soffice).expanduser()
+            if not program.is_file():
+                print(redact(f"[error] --soffice: no such program: {shown(str(program))}"), file=sys.stderr)
+                return RESULT_EXIT["error"]
+            soffice = [str(program)]
+        reports = [check_file(path, soffice=soffice, timeout=max(1, args.timeout), allow=allow) for path in paths]
+    text = to_json(reports, redact, kind) if args.json else render_text(reports, redact)
     stream = getattr(sys.stdout, "buffer", None)
     if stream is None:
         sys.stdout.write(text)
@@ -812,19 +995,27 @@ def run_args(args: argparse.Namespace, *, redact: Callable[[str], str] = _identi
     return exit_code(reports)
 
 
+# The codes that can fail a file, and so the values of --allow. The advisory-only codes are not here.
+GATING_CODES = {
+    "xlsx": ("error-value", "no-cached-value", "missing-sheet", "broken-reference", "broken-name", "external-link",
+             "text-number", "error-after-recalc", "stale-value"),
+}
+
 # The coverage-map category of each kind this module registers: `agentsmith verify discover` reads it.
-# The xlsx findings are about the file's own structure and stored values, as `check schema` is.
+# The findings are about the file's own structure and stored content, as those of `check schema` are.
 CHECK_CATEGORIES = {"xlsx": "lint_static_analysis"}
+KIND_HELP = {
+    "xlsx": ("check a spreadsheet for errors, stale formulas and broken links", DESCRIPTION),
+}
 
 
-def register(kinds: Any, *, redact: Callable[[str], str] = _identity) -> argparse.ArgumentParser:
-    """Add the `xlsx` kind to the subparsers of `agentsmith check`, which dispatches with
-    `args.check_handler(args)`. `redact` is applied to everything the check prints."""
-    parser = kinds.add_parser("xlsx", help="check a spreadsheet for errors, stale formulas and broken links",
-                              description=DESCRIPTION)
-    add_arguments(parser)
-    parser.set_defaults(check_handler=lambda args: run_args(args, redact=redact))
-    return parser
+def register(kinds: Any, *, redact: Callable[[str], str] = _identity) -> None:
+    """Add the `xlsx` kind to the subparsers of `agentsmith check`, which dispatches
+    with `args.check_handler(args)`. `redact` is applied to everything a check prints."""
+    for kind, (summary, description) in KIND_HELP.items():
+        parser = kinds.add_parser(kind, help=summary, description=description)
+        add_arguments(parser, kind)
+        parser.set_defaults(check_handler=lambda args, kind=kind: run_args(args, redact=redact, kind=kind))
 
 
 def main(argv: list[str] | None = None) -> int:
