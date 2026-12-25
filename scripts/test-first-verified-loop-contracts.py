@@ -1228,6 +1228,27 @@ class FirstVerifiedLoopCommandContracts(unittest.TestCase):
         self.assertIn("budget", over_budget.stderr.lower())
         self.assertEqual(snapshot(self.project), before)
 
+    def test_a_bio_with_backslashes_survives_a_second_install(self) -> None:
+        for bio in (r"Works in C:\Users\sam and D:\1st", r"\g<0> and \n stay as typed"):
+            command = ("install", "--target", str(self.project), "--profile", "software-dev",
+                       "--agent", "codex", "--operator-bio", bio)
+            for attempt in ("first", "second"):
+                with self.subTest(bio=bio, attempt=attempt):
+                    result = self.run_cli(*command)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(bio, (self.project / "AGENTS.md").read_text(encoding="utf-8"))
+
+    def test_uninstall_refuses_a_block_with_a_lost_end_marker_before_it_removes_anything(self) -> None:
+        instructions = self.project / "AGENTS.md"
+        text = instructions.read_text(encoding="utf-8").replace("<!-- END AGENTSMITH -->", "")
+        instructions.write_text("My own first line.\n" + text + "\nMy own last line.\n", encoding="utf-8")
+        before = snapshot(self.project)
+        result = self.run_cli("install", "--uninstall", "--target", str(self.project), "--agent", "codex")
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("malformed", result.stderr.lower())
+        self.assertIn("AGENTS.md", result.stderr)
+        self.assertEqual(snapshot(self.project), before)
+
     def test_profile_switch_rejects_duplicate_managed_blocks_before_writes(self) -> None:
         instructions = self.project / "AGENTS.md"
         managed = instructions.read_text(encoding="utf-8")

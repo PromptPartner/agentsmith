@@ -13,6 +13,15 @@ been authorized, so the entries are kept here.
   `MovedFolderTests`). The guard stays a filter for mistakes, not a sandbox: a path that only exists
   when the command runs, such as `$(printf ...)`, is not seen.
 
+- [x] 2026-12-25 — Found in review: two ways an install damaged or lost the person's text in a rules file.
+  (1) A backslash in the operator bio (`C:\Users\sam`) stopped every later install or `profiles switch`
+  with a Python error, or put a second copy of the block inside the first, because the new block was
+  used as a regular-expression replacement. Affected: v0.2.0 to v0.8.0. (2) `install --uninstall` on a
+  file whose end marker was gone cut the text at a wrong place and could write part of it twice.
+  Affected: v0.5.0 to v0.8.0; the backup next to the file holds the original. Fixed: the block is put
+  in as plain text, and an uninstall refuses a damaged block, names the file, and removes nothing
+  (`scripts/test-first-verified-loop-contracts.py`).
+
 - [ ] 2026-12-25 — Found in the real Hermes 1.1.1 run: Hermes replaces a whole `AGENTS.md` with a
   "blocked" note when an HTML comment in it holds the word "system", "secret", "hidden", "ignore" or
   "override". The first comment of `core/` says "system-evolution mindset", so Hermes reads none of the
