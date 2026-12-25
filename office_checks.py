@@ -19,6 +19,8 @@ from __future__ import annotations
 import argparse
 import bisect
 from collections import Counter
+import contextlib
+import functools
 import io
 import itertools
 import json
@@ -99,10 +101,32 @@ class _DoctypeRefused(Exception):
     pass
 
 
+def _identity(text: str) -> str:
+    return text
+
+
+_redact: Callable[[str], str] = _identity
+
+
+@contextlib.contextmanager
+def redacting(redact: Callable[[str], str]) -> Iterator[None]:
+    """While a check runs, shown() passes the whole text through `redact` before it cuts it. The output is
+    redacted once more, but by then a secret that was cut in half no longer looks like one."""
+    global _redact
+    before, _redact = _redact, redact
+    _sheet_label.cache_clear()
+    try:
+        yield
+    finally:
+        _redact = before
+        _sheet_label.cache_clear()
+
+
 def shown(text: str, limit: int = MAX_SHOWN_CHARS) -> str:
-    """Text from the file, safe to print: control and format characters escaped, then shortened."""
+    """Text from the file, safe to print: secrets redacted, control and format characters escaped, and only
+    then shortened."""
     out = []
-    for char in text:
+    for char in _redact(text)[:limit + 1]:
         if char.isprintable():
             out.append(char)
         elif ord(char) < 0x100:
@@ -494,6 +518,9 @@ class Workbook:
                                    "text": "".join(element.itertext())})
             elif name == "externalReference":
                 self.external_ids.append(_attribute(element.attrib, "id") or "")
+        parts = [sheet["part"].casefold() for sheet in self.sheets if sheet["part"]]
+        if len(parts) != len(set(parts)):
+            raise WorkbookError("refused: two sheets share one part of the package")
         self.sheet_names = {sheet["name"].casefold() for sheet in self.sheets}
         self._shared: list[str] | None = None
 
@@ -520,21 +547,20 @@ class Workbook:
             if part and self.package.has(part):
                 for item in self.package.xml(part):
                     if local(item.tag) == "si":
-                        self._shared.append("".join(t.text or "" for t in item.iter()
-                                                    if local(t.tag) == "t" and not _in_phonetic(item, t)))
+                        self._shared.append(_string_text(item))
         return self._shared
 
     def external_parts(self) -> list[tuple[str, str]]:
         """(part, target) for every link to another workbook, referenced or not."""
-        parts = []
+        parts: dict[str, None] = {}  # in order, each once
         for rid in self.external_ids:
             rel = self.rels.get(rid)
             if rel and not rel[2]:
-                parts.append(rel[1])
+                parts[rel[1]] = None
         for info in self.package.names.values():
             name = info.filename
-            if re.fullmatch(r"xl/externalLinks/[^/]+\.xml", name, re.IGNORECASE) and name not in parts:
-                parts.append(name)
+            if re.fullmatch(r"xl/externalLinks/[^/]+\.xml", name, re.IGNORECASE):
+                parts[name] = None
         found = []
         for part in parts:
             targets = [target for kind, target, external in self.package.relationships(part).values() if external]
@@ -542,11 +568,17 @@ class Workbook:
         return found
 
 
-def _in_phonetic(item: ET.Element, text: ET.Element) -> bool:
-    for run in item:
-        if local(run.tag) == "rPh" and any(node is text for node in run.iter()):
-            return True
-    return False
+def _string_text(item: ET.Element) -> str:
+    """The text of one shared string, without its pronunciation marks (rPh)."""
+    parts, waiting = [], [item]
+    while waiting:
+        node = waiting.pop()
+        if local(node.tag) == "rPh":
+            continue
+        if local(node.tag) == "t":
+            parts.append(node.text or "")
+        waiting.extend(reversed(node))
+    return "".join(parts)
 
 
 def typed_value(cell_type: str, value: str | None, shared: Callable[[], list[str]]) -> tuple[str, Any] | None:
@@ -592,9 +624,13 @@ def describe(value: tuple[str, Any] | None) -> str:
     return shown(str(data), 40) if kind == "e" else '"' + shown(str(data), 40) + '"'
 
 
+@functools.lru_cache(maxsize=1024)
+def _sheet_label(sheet: str) -> str:
+    return shown(sheet if PLAIN_SHEET_NAME.fullmatch(sheet) else "'" + sheet.replace("'", "''") + "'")
+
+
 def where(sheet: str, ref: str) -> str:
-    quoted = sheet if PLAIN_SHEET_NAME.fullmatch(sheet) else "'" + sheet.replace("'", "''") + "'"
-    return f"{shown(quoted)}!{ref}"
+    return f"{_sheet_label(sheet)}!{ref}"
 
 
 # --- Outside content ---------------------------------------------------------------------------------
@@ -672,13 +708,17 @@ class Report:
         self.recalculation = {"status": "not-needed", "detail": ""}
         self.partial = False
 
-    def add(self, code: str, severity: str, location: str, message: str) -> None:
-        if severity == GATING and code in self.allow:  # still listed, so a reader sees what was accepted
-            severity, message = ADVISORY, message + " (allowed)"
+    def add(self, code: str, severity: str, location: str, message: str | Callable[[], str]) -> None:
+        """`message` may be a function: then text from the file is only prepared for findings that are listed."""
+        allowed = severity == GATING and code in self.allow  # still listed, so a reader sees what was accepted
+        if allowed:
+            severity = ADVISORY
         self.counts[severity] += 1
         self.per_code[code] = self.per_code.get(code, 0) + 1
         if self.per_code[code] <= MAX_LISTED:
-            self.findings.append({"code": code, "severity": severity, "where": location, "message": message})
+            text = message() if callable(message) else message
+            self.findings.append({"code": code, "severity": severity, "where": location,
+                                  "message": text + " (allowed)" if allowed else text})
 
     def finish(self, formulas: int) -> dict[str, Any]:
         if self.counts[GATING]:
@@ -787,21 +827,21 @@ def _check(path: Path, data: bytes, soffice: list[str] | None, timeout: int, all
             return  # a shared-formula follower: its text lives in the first cell of the group
         totals.add(cell)
         if is_dde(text):
-            report.add("external-link", GATING, location, f"the formula is a DDE link to another program: {shown(text)}")
+            report.add("external-link", GATING, location, lambda: f"the formula is a DDE link to another program: {shown(text)}")
             blocked.append(f"{location} is a DDE link")
             return
         if "#REF!" in without_strings(text).upper():
-            report.add("broken-reference", GATING, location, f"the formula refers to #REF!: {shown(text)}")
+            report.add("broken-reference", GATING, location, lambda: f"the formula refers to #REF!: {shown(text)}")
             broken_cells.add((cell.sheet, cell.ref))
         for reference in sheet_references(text):
             if "[" in reference:
-                report.add("external-link", GATING, location, f"the formula refers to another workbook: {shown(reference)}")
+                report.add("external-link", GATING, location, lambda: f"the formula refers to another workbook: {shown(reference)}")
                 blocked.append(f"{location} refers to another workbook")
                 continue
             for part in reference.split(":"):
                 if part.casefold() not in book.sheet_names:
                     report.add("missing-sheet", GATING, location,
-                               f"the formula refers to the sheet {shown(part)}, which does not exist: {shown(text)}")
+                               lambda: f"the formula refers to the sheet {shown(part)}, which does not exist: {shown(text)}")
                     broken_cells.add((cell.sheet, cell.ref))
                     break
         bare = without_strings(text)
@@ -991,7 +1031,7 @@ def child(element: ET.Element, name: str) -> ET.Element | None:
 
 
 def quoted(text: str) -> str:
-    return '"' + shown(" ".join(text.split()), 80) + '"'
+    return '"' + shown(" ".join(_redact(text).split()), 80) + '"'
 
 
 def leaves_the_file_behind(target: str) -> bool:
@@ -1009,21 +1049,40 @@ def check_text(report: Report, location: str, text: str) -> None:
     """Placeholder text and markers in one paragraph."""
     text = " ".join(text.split())
     if LOREM.search(text) or PROMPT.fullmatch(text):
-        report.add("placeholder-text", GATING, location, f"placeholder text was left in: {quoted(text)}")
+        report.add("placeholder-text", GATING, location, lambda: f"placeholder text was left in: {quoted(text)}")
     in_capitals = MARKER.sub("", text).isupper()
     for match in MARKER.finditer(text):
         if match.group() == "TODO" and in_capitals and text[match.end():match.end() + 1] != ":":
             continue  # a line in capitals: TODO is Spanish and Portuguese for "all"
-        start = max(0, match.start() - 30)
-        report.add("todo-marker", GATING, location, f"the marker {match.group()} was left in: {quoted(text[start:match.end() + 40])}")
+        report.add("todo-marker", GATING, location,
+                   lambda: f"the marker {match.group()} was left in: {quoted(_around(text, match.group()))}")
         break
+
+
+def _around(text: str, marker: str) -> str:
+    """The words around a marker, cut from text that is already redacted."""
+    text = " ".join(_redact(text).split())
+    found = next((match for match in MARKER.finditer(text) if match.group() == marker), None)
+    return text[max(0, found.start() - 30):found.end() + 40] if found else text
+
+
+def comment_text(comment: ET.Element) -> str:
+    """Runs are joined as they stand, since Word splits words over several; paragraphs get a space."""
+    parts = []
+    for item in comment.iter():
+        name = local(item.tag)
+        if name == "p":
+            parts.append(" ")
+        elif name in ("t", "text"):
+            parts.append(item.text or "")
+    return "".join(parts)
 
 
 def add_comment(report: Report, location: str, text: str, resolved: bool) -> None:
     if resolved:
-        report.add("resolved-comment", ADVISORY, location, f"a resolved comment is still in the file: {quoted(text)}")
+        report.add("resolved-comment", ADVISORY, location, lambda: f"a resolved comment is still in the file: {quoted(text)}")
     else:
-        report.add("comment", GATING, location, f"a comment was left in: {quoted(text)}")
+        report.add("comment", GATING, location, lambda: f"a comment was left in: {quoted(text)}")
 
 
 def check_links(package: Package, report: Report, place: Callable[[str], str]) -> None:
@@ -1052,7 +1111,7 @@ def check_links(package: Package, report: Report, place: Callable[[str], str]) -
             finding = _link_finding(kind, target, stored)
             if finding and (owner, finding[0], target) not in seen:
                 seen.add((owner, finding[0], target))
-                report.add(finding[0], finding[1], place(owner), f"{finding[2]}: {shown(target)}")
+                report.add(finding[0], finding[1], place(owner), lambda: f"{finding[2]}: {shown(target)}")
 
 
 def _stored_copy(element: ET.Element, rels: dict[str, tuple[str, str, bool]]) -> bool:
@@ -1086,9 +1145,9 @@ def _link_finding(kind: str, target: str, stored: bool) -> tuple[str, str, str] 
 
 
 def related(rels: dict[str, tuple[str, str, bool]], *kinds: str) -> list[tuple[str, str]]:
-    """(kind, part) of the relationships of these kinds that point inside the package."""
-    return [(kind.rpartition("/")[2], target) for kind, target, external in rels.values()
-            if not external and kind.rpartition("/")[2] in kinds]
+    """(kind, part) of the relationships of these kinds that point inside the package, each once."""
+    return list(dict.fromkeys((kind.rpartition("/")[2], target) for kind, target, external in rels.values()
+                              if not external and kind.rpartition("/")[2] in kinds))
 
 
 class _Fields:
@@ -1107,15 +1166,16 @@ class _Fields:
         elif name in ("SET", "ASK") and argument:
             self.bookmarks.add(argument.casefold())
         elif name in ("DDE", "DDEAUTO"):
-            report.add("linked-content", GATING, location, f"the field starts another program when it updates: {quoted(instruction)}")
+            report.add("linked-content", GATING, location, lambda: f"the field starts another program when it updates: {quoted(instruction)}")
         elif name in ("LINK", "INCLUDETEXT", "INCLUDEPICTURE"):
             report.add("linked-field", ADVISORY, location,
-                       f"the field reads another file when it updates; its last result is stored: {quoted(instruction)}")
+                       lambda: f"the field reads another file when it updates; its last result is stored: {quoted(instruction)}")
 
 
 def _check_story(package: Package, part: str, report: Report, fields: _Fields) -> None:
     """One text part of a Word document: the body, a header, a footer, or the notes."""
     number = 0
+    label = shown(part)
     paragraphs: list[tuple[str, list[str], list[bool]]] = []  # open ones; a text box nests them
     open_fields: list[list[str]] = []
     prompts = 0  # open content controls that still show their prompt
@@ -1124,16 +1184,16 @@ def _check_story(package: Package, part: str, report: Report, fields: _Fields) -
     def flush_changes(location: str, text: str) -> None:
         if changes:
             listed = ", ".join(f"{count} {name}{'s' if count > 1 else ''}" for name, count in changes.items())
-            near = f" in {quoted(text)}" if text.strip() else ""
-            report.add("tracked-change", GATING, location, f"tracked changes were not accepted or rejected ({listed}){near}")
+            report.add("tracked-change", GATING, location, lambda: f"tracked changes were not accepted or rejected ({listed})"
+                       + (f" in {quoted(text)}" if text.strip() else ""))
             changes.clear()
 
     for entering, name, element in walk(package.xml(part)):
-        here = paragraphs[-1][0] if paragraphs else shown(part)
+        here = paragraphs[-1][0] if paragraphs else label
         if entering:
             if name == "w:p":
                 number += 1
-                paragraphs.append((f"{shown(part)} paragraph {number}", [], [prompts > 0]))
+                paragraphs.append((f"{label} paragraph {number}", [], [prompts > 0]))
             elif name == "w:t" and paragraphs:
                 paragraphs[-1][1].append(element.text or "")
             elif name in ("w:tab", "w:br", "w:cr") and paragraphs:
@@ -1163,12 +1223,12 @@ def _check_story(package: Package, part: str, report: Report, fields: _Fields) -
             text = " ".join("".join(parts).split())
             flush_changes(location, text)
             if FIELD_ERRORS.search(text):
-                report.add("broken-reference", GATING, location, f"a reference shows an error: {quoted(text)}")
+                report.add("broken-reference", GATING, location, lambda: f"a reference shows an error: {quoted(text)}")
             if unfilled[0] and text:
-                report.add("placeholder-text", GATING, location, f"a content control still shows its prompt: {quoted(text)}")
+                report.add("placeholder-text", GATING, location, lambda: f"a content control still shows its prompt: {quoted(text)}")
             else:
                 check_text(report, location, text)
-    flush_changes(shown(part), "")
+    flush_changes(label, "")
 
 
 def _shows_prompt(control: ET.Element) -> bool:
@@ -1198,8 +1258,8 @@ def _check_docx(package: Package, main: str, report: Report) -> None:
     for location, name, bookmark in fields.wanted:
         if bookmark.casefold() not in fields.bookmarks:
             report.add("broken-reference", GATING, location,
-                       f"the {name} field points to the bookmark {shown(bookmark)}, which does not exist; "
-                       "it shows an error when the fields are updated")
+                       lambda: f"the {name} field points to the bookmark {shown(bookmark)}, which does not exist; "
+                               "it shows an error when the fields are updated")
     for _, part in related(rels, "diagramData"):
         if package.has(part):
             _check_drawn_text(package, part, report, shown(part))
@@ -1219,8 +1279,7 @@ def _check_docx(package: Package, main: str, report: Report) -> None:
             # The extension names a comment by the id of its last paragraph; a reply follows its parent.
             ids = [_attribute(item.attrib, "paraId") or "" for item in element.iter() if qname(item.tag) == "w:p"]
             last = ids[-1] if ids else ""
-            text = " ".join(item.text or "" for item in element.iter() if qname(item.tag) == "w:t")
-            add_comment(report, shown(part), text, done.get(last, False) or done.get(parents.get(last, ""), False))
+            add_comment(report, shown(part), comment_text(element), done.get(last, False) or done.get(parents.get(last, ""), False))
     check_links(package, report, shown)
 
 
@@ -1258,19 +1317,23 @@ def _check_slide(package: Package, part: str, report: Report, slide: str, *, not
 def _check_pptx(package: Package, main: str, report: Report) -> None:
     rels = package.relationships(main)
     places: dict[str, str] = {}
+    read: set[str] = set()  # notes, comments and diagrams already checked, for an earlier slide
     order = [_attribute(element.attrib, "id") or "" for element in package.xml(main).iter() if qname(element.tag) == "p:sldId"]
     for number, rid in enumerate(order, start=1):
         kind, part, external = rels.get(rid, ("", "", True))
         if external or not package.has(part):
             raise WorkbookError(f"slide {number} has no part in the package")
+        if part in places:
+            continue  # the slide list names it twice
         slide = f"slide {number}"
         places[part] = slide
         if (package.xml(part).get("show") or "1").lower() in FALSE_VALUES:
             report.add("hidden-slide", ADVISORY, slide, "the slide is hidden in the show, but it is in the file")
         _check_slide(package, part, report, slide)
         for kind, target in related(package.relationships(part), "notesSlide", "comments", "diagramData"):
-            if not package.has(target):
+            if not package.has(target) or target in read:
                 continue
+            read.add(target)
             if kind == "notesSlide":
                 places[target] = f"{slide} notes"
                 _check_slide(package, target, report, f"{slide} notes", notes=True)
@@ -1279,8 +1342,7 @@ def _check_pptx(package: Package, main: str, report: Report) -> None:
             else:
                 # p:cm (ISO/IEC 29500) or p188:cm (MS-PPTX 2018/8, with a status and replies inside)
                 for comment in (item for item in package.xml(target) if local(item.tag) == "cm"):
-                    text = " ".join(item.text or "" for item in comment.iter() if local(item.tag) in ("text", "t"))
-                    add_comment(report, slide, text, comment.get("status") in ("resolved", "closed"))
+                    add_comment(report, slide, comment_text(comment), comment.get("status") in ("resolved", "closed"))
     check_links(package, report, lambda part: places.get(part, shown(part) or "the package"))
 
 
@@ -1423,10 +1485,6 @@ def exit_code(reports: list[dict[str, Any]]) -> int:
     return RESULT_EXIT[overall(reports)]
 
 
-def _identity(text: str) -> str:
-    return text
-
-
 def _for_output(report: dict[str, Any], redact: Callable[[str], str]) -> dict[str, Any]:
     """A copy with every string from the file passed through `redact`, plus `passed` and `complete`
     in the shape the other `agentsmith check` kinds use."""
@@ -1450,7 +1508,7 @@ def to_json(reports: list[dict[str, Any]], redact: Callable[[str], str] = _ident
 def render_text(reports: list[dict[str, Any]], redact: Callable[[str], str] = _identity) -> str:
     lines = []
     for report in reports:
-        name = shown(report["path"], 200)
+        name = shown(redact(report["path"]), 200)
         if report["result"] == "error":
             lines.append(f"ERROR  {name}: {report['error']}")
             continue
@@ -1487,6 +1545,11 @@ def add_arguments(parser: argparse.ArgumentParser, kind: str = "xlsx") -> None:
 def run_args(args: argparse.Namespace, *, redact: Callable[[str], str] = _identity, kind: str = "xlsx") -> int:
     """Run the check for parsed arguments. `redact` sees every string printed (agentsmith passes its
     secret redactor; run as a script, nothing is redacted)."""
+    with redacting(redact):
+        return _run_args(args, redact, kind)
+
+
+def _run_args(args: argparse.Namespace, redact: Callable[[str], str], kind: str) -> int:
     allow = frozenset(args.allow)
     paths = [Path(name).expanduser() for name in args.files]
     if kind == "xlsx":

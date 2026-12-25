@@ -22,6 +22,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 import warnings
@@ -636,6 +637,16 @@ class CliTests(Base):
             self.assertNotIn("Summary", stdout.getvalue())
             self.assertIn("[REDACTED]", stdout.getvalue())
 
+    def test_every_field_is_redacted_again_on_the_way_out(self) -> None:
+        # For a caller that ran the check without redacting(): nothing leaves unredacted.
+        report = {"path": "Summary", "result": "fail", "error": None, "counts": {"gating": 1, "advisory": 0}, "omitted": {},
+                  "recalculation": {"status": "skipped", "detail": "Summary"},
+                  "findings": [{"code": "c", "severity": "gating", "where": "Summary", "message": "Summary"}]}
+        redact = lambda text: text.replace("Summary", "[REDACTED]")  # noqa: E731
+        for output in (office_checks.to_json([report, {**report, "error": "Summary"}], redact), office_checks.render_text([report], redact)):
+            self.assertNotIn("Summary", output)
+            self.assertIn("[REDACTED]", output)
+
     def test_agentsmith_check_runs_the_xlsx_kind(self) -> None:
         # The real command line, not register() alone: agentsmith.py must list office_checks in CHECK_MODULES.
         clean = build(self.tmp / "clean.xlsx", [("Data", '<c r="A1"><v>1</v></c>')])
@@ -998,11 +1009,50 @@ class PptxTests(DocumentBase):
         self.assertEqual(self.codes(report, "advisory"), ["hidden-slide", "linked-media"])
         self.assertEqual({f["where"] for f in report["findings"]}, {"slide 1"})
 
+    def test_a_part_named_many_times_is_read_once(self) -> None:
+        comments = f'<p:cmLst xmlns:p="{P_NS}"><p:cm authorId="0" idx="1"><p:text>note</p:text></p:cm></p:cmLst>'
+        again = tuple((f"c{n}", REL_NS + "/comments", "../comments/comment1.xml", "") for n in range(50))
+        path = pptx(self.tmp / "again.pptx", [shape(None, "TODO")], comments=(REL_NS + "/comments", comments), links=again)
+        with zipfile.ZipFile(path) as archive:
+            parts = {name: archive.read(name).decode("utf-8") for name in archive.namelist()}
+        main = parts["ppt/presentation.xml"]
+        slide = main[main.index("<p:sldId "):main.index("</p:sldIdLst>")]
+        parts["ppt/presentation.xml"] = main.replace(slide, slide * 50)
+        with mock.patch.object(office_checks, "parse_xml", side_effect=office_checks.parse_xml) as parse:
+            report = self.report(package(path, parts))
+        self.assertEqual(self.codes(report), ["todo-marker", "comment"])
+        self.assertLess(parse.call_count, 20)
+
     def test_a_missing_slide_part_is_an_error(self) -> None:
         path = pptx(self.tmp / "gone.pptx", [""])
         with zipfile.ZipFile(path) as archive:
             parts = {name: archive.read(name).decode("utf-8") for name in archive.namelist() if name != "ppt/slides/slide1.xml"}
         self.assertEqual(self.report(package(path, parts))["result"], "error")
+
+
+class CostTests(DocumentBase):
+    """Small files built to keep the check busy for a long time."""
+
+    def within(self, path: Path, run) -> dict:
+        start = time.monotonic()
+        report = run(path)
+        self.assertLess(time.monotonic() - start, 8, path.name)
+        return report
+
+    def test_pronunciation_marks(self) -> None:
+        marks = f'<sst xmlns="{MAIN_NS}"><si>{"<rPh><t>x</t></rPh>" * 20000}<t>CHF 30</t></si></sst>'
+        rows = '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><f>SUM(A1:A2)</f><v>0</v></c></row>'
+        path = build(self.tmp / "marks.xlsx", [("Data", rows)], extra={
+            "xl/sharedStrings.xml": marks,
+            "xl/_rels/workbook.xml.rels": rels([("rId1", WORKSHEET, "worksheets/sheet1.xml", ""),
+                                                ("rId2", REL_NS + "/sharedStrings", "sharedStrings.xml", "")])})
+        self.assertEqual(self.where(self.within(path, self.check), "text-number"), ["Data!A1"])
+
+    def test_two_sheets_on_one_part_are_refused(self) -> None:
+        sheets = "".join(f'<sheet name="S{n}" sheetId="{n}" r:id="rId1"/>' for n in range(1, 3))
+        path = build(self.tmp / "twice.xlsx", [("Data", '<c r="A1"><v>1</v></c>')], workbook_xml=(
+            f'<workbook xmlns="{MAIN_NS}" xmlns:r="{REL_NS}"><sheets>{sheets}</sheets></workbook>'))
+        self.assertEqual(self.check(path)["result"], "error")
 
 
 class DocumentCliTests(DocumentBase):
@@ -1037,6 +1087,31 @@ class DocumentCliTests(DocumentBase):
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertNotIn(token, result.stdout)
             self.assertNotIn(chr(0x202E), result.stdout)
+
+    def test_a_secret_is_redacted_before_the_text_is_shortened(self) -> None:
+        # Cut first, half a secret no longer looks like one. Every place that shortens text is aimed at its limit.
+        token = "gh" + "p_" + "a1B2" * 9
+        seen = token[:10]
+        def runs(text: str) -> str:  # Word splits a word over several runs
+            return "".join(f"<w:r><w:t>{text[n:n + 7]}</w:t></w:r>" for n in range(0, len(text), 7))
+        comment = '<w:comment w:id="1"><w:p>' + runs("x" * 9 + " " + token) + "</w:p></w:comment>"
+        body = (para("y" * 50 + " " + token + " lorem ipsum") + para(token + " z TODO " + "w" * 9 + " " + token)
+                + para("TODO " + "v" * 20 + " " + token)
+                + f'<w:p><w:fldSimple w:instr="LINK {"u" * 55} {token}"/><w:hyperlink r:id="h"/></w:p>')
+        document = docx(self.tmp / "secret.docx", body, stories={"comments": comment},
+                        links=(("h", REL_NS + "/hyperlink", "file:///" + "t" * 90 + "/" + token, OUTSIDE),))
+        formula = f'<c r="A1"><f>Missing!A1&amp;"{"s" * 80} {token}"</f><v>1</v></c><c r="B1" t="e"><v>{"r" * 95} {token}</v></c>'
+        workbook = build(self.tmp / "secret.xlsx", [("Data", formula)], names=(
+            f'<definedName name="{"q" * 95}.{token}">#REF!</definedName>'))
+        for kind, path, count in (("docx", document, 6), ("xlsx", workbook, 3)):
+            for extra in ([], ["--json"]):
+                with self.subTest(kind=kind, extra=extra):
+                    result = self.agentsmith(kind, str(path), *extra)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertGreaterEqual(result.stdout.count("[RED"), count, result.stdout)  # the tag may be cut
+                    self.assertNotIn(seen, result.stdout)
+        long = {"path": "/" + "p" * 180 + "/" + token, "result": "error", "error": "e"}
+        self.assertNotIn(seen, office_checks.render_text([long], lambda text: text.replace(token, "[REDACTED]")))
 
     def test_every_gating_code_can_be_allowed(self) -> None:
         source = (ROOT / "office_checks.py").read_text(encoding="utf-8")
