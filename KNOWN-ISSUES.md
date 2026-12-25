@@ -16,11 +16,14 @@ been authorized, so the entries are kept here.
   also after a `cd` in the same command. `cd .claude && echo x > settings.json`, `D=.claude; echo x >
   $D/settings.json` and `cd ~/.ssh && cat config` were allowed, so a session could rewrite its own hook
   configuration or guard policy, or read a key folder. Affected: every client in v0.8.0 and v0.9.0,
-  the two releases with the guard. Fixed: guard-integrity and secret-exposure read a path from every folder the
-  command text enters, with the variables the text sets written out; after a `cd` to a folder the guard
-  cannot name, a path that ends like a protected file is denied (`scripts/test-guard.py`,
-  `MovedFolderTests`). The guard stays a filter for mistakes, not a sandbox: a path that only exists
-  when the command runs, such as `$(printf ...)`, is not seen.
+  the two releases with the guard. Fixed: guard-integrity and secret-exposure follow `cd`, `pushd`, `popd`, `( )`
+  and the variables the text sets. After a `cd` to a folder the text does not name (`cd "$DIR"`), only
+  names that belong to the guard are denied, so `cd "$DIR" && echo x > settings.json` is still allowed.
+  Over 400 everyday commands that v0.9.0 allows are kept as a test and stay allowed
+  (`scripts/test-guard.py`, `tests/fixtures/guard/everyday.json`). The guard stays a filter for
+  mistakes, not a sandbox: a path that the text does not spell out (`ls | xargs rm`, an array, a script
+  argument), a writer the guard does not know (`curl -o`, `tar -x`), and `cd ~/.ssh && grep -r x .`
+  still pass.
 
 - [x] 2026-12-25 — `check xlsx` in v0.8.0 could make LibreOffice contact a server named in a workbook. Fixed in
   v0.9.0. Until you have v0.9.0, do not run `check xlsx` on files you do not trust. (In v0.8.0,
