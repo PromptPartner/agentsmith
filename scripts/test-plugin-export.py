@@ -142,20 +142,21 @@ class ExportTests(ExportTestCase):
         self.assertEqual(list(json.loads((self.output / "mcp.json").read_bytes())["mcpServers"]), ["ledger"])
 
     def test_a_connector_that_names_an_uncarried_file_is_left_out(self) -> None:
-        cases = (("node", "server/index.js"), ("node", "server"), ("node", "${PLUGIN_ROOT}/server/index.js"), ("node", ".."),
+        cases = (("node", "server/index.js"), ("node", "server.js"), ("node", "${PLUGIN_ROOT}/server/index.js"), ("node", ".."),
                  ("node", "--import=./a.js?x=1"), ("node", "-r./hook.js"), ("node", "${PWD}/a.js"), ("node", ".agentsmith"),
                  ("node", "."), ("node", "server/../server/index.js"), ("server/run", "x"))
         for index, (command, argument) in enumerate(cases):
             with self.subTest(command=command, argument=argument):
                 self.write(HEAD + f'\n[connectors.local]\ncommand = "{command}"\nargs = ["{argument}"]\n',
-                           {"server/index.js": b"//\n", "server/run": b"x\n"})
+                           {"server/index.js": b"//\n", "server/run": b"x\n", "server.js": b"//\n"})
                 self.output = self.root / f"out-{index}"
                 self.assertIn("Not carried: connector local", self.exported())
                 self.assertFalse((self.output / "mcp.json").exists())
 
     def test_a_connector_that_names_a_carried_file_stays(self) -> None:
         for index, argument in enumerate(("${PLUGIN_ROOT}/skills/reconcile/serve.py", "./skills/reconcile/serve.py",
-                                          "skills/reconcile/serve.py", "${PLUGIN_DATA}/cache")):
+                                          "skills/reconcile/serve.py", "${PLUGIN_DATA}/cache", "checks", "--toolsets=checks",
+                                          "${PLUGIN_ROOT}", "${PLUGIN_ROOT}/")):
             with self.subTest(argument):
                 self.write(HEAD + f'\n[connectors.local]\ncommand = "python3"\nargs = ["{argument}"]\n',
                            {"skills/reconcile/serve.py": b"print('ok')\n", "checks/a.py": b"print('ok')\n"})

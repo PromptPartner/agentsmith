@@ -44,8 +44,8 @@ The output has one `Not carried` line for each of these:
 - **A connector whose command names a project file or a pack file left behind**, for example
   `.agentsmith/packs/my-pack/server.js`, `./server.js` or `server/index.js`. A plugin's server starts
   in the plugin folder, where that file is missing. A file inside a skill folder is carried, so a
-  connector may name `${PLUGIN_ROOT}/skills/my-skill/server.js`. A bare name that is not in the pack,
-  such as `other.js`, is not recognized.
+  connector may name `${PLUGIN_ROOT}/skills/my-skill/server.js`. A bare word counts only
+  when a pack file has that name, so `docs` stays a setting and a missing `other.js` is not noticed.
 
 A `Note` line names each skill line that mentions a path under `.agentsmith/`. The description in
 `plugin.json` is the pack's own; if it promises a profile or checks, edit it before you share the

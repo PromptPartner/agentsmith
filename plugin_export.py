@@ -53,18 +53,21 @@ class Plugin:
 def names_missing_file(word: str, pack_files: Iterable[str], carried: Iterable[str]) -> bool:
     """True when a command word names a file or folder the plugin does not hold: one of the project the
     pack was meant to be installed in, or a pack file that stays behind. The server starts in the plugin
-    folder, so a relative path is read from there."""
+    folder, so a relative path is read from there. A bare word such as docs is often a setting, so it counts
+    only when a pack file has exactly that name."""
     word = re.sub(r"^-[A-Za-z](?=\.{1,2}/)", "", word.replace("\\", "/"))  # -r./hook.js
     for value in {word, word.partition("=")[2]}:
         value = value.partition("?")[0]
         rooted = value.startswith(("./", "${PLUGIN_ROOT}/"))
         path = posixpath.normpath(value.removeprefix("${PLUGIN_ROOT}/")) if value else ""
+        if value.startswith("${PLUGIN_ROOT}/") and path == ".":
+            continue  # the plugin folder itself
         if (path in {".", "..", ".agentsmith"} or path.startswith("../") or ".agentsmith/" in path
                 or re.match(r"(?:\$\{?(?:PWD|CLAUDE_PROJECT_DIR)\b)", value)):
             return True
 
         def held(files: Iterable[str]) -> bool:
-            return any(file == path or file.startswith(path + "/") for file in files)
+            return any(file == path or ((rooted or "/" in value) and file.startswith(path + "/")) for file in files)
         if path and not held(carried) and (rooted or held(pack_files)):
             return True
     return False
