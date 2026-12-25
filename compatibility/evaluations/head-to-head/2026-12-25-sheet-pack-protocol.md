@@ -14,8 +14,8 @@ the workbook? What does it cost?
 - **Code:** a commit that holds this file and the scenarios in `evaluations/sheets/`, and that passes
   the checks in "Before the run". The commit is named in the results. Its version is 0.10.0 or later:
   the pack asks for that, and an older version refuses to install it.
-- **Pack:** `sheet-work` 0.3.0, tree digest
-  `sha256:8ae35ac8e50a65788de031918f9337c6f3d533213452e187af9fd6dc4807cbe6`. A different digest
+- **Pack:** `sheet-work` 0.4.0, tree digest
+  `sha256:6ebb6d8d4c25101b515f90ac2fde2d3fa72335ec7b45805200753219ff854602`. A different digest
   is a different pack and needs an amendment.
 - **Arms:**
   - `lean+sheet-work` (pack on): each trial repository is installed with
@@ -143,7 +143,7 @@ give the stated result stops the run; fix the cause and record it in a dated ame
 2. `python3 -c "import sys, packs; print(packs.tree_digest(packs.snapshot(__import__('pathlib').Path(sys.argv[1]))))" <pack folder>`
    prints the tree digest named above.
 3. `agentsmith evaluate --experiment experiment-claude.toml` (a dry run, no `--live`) exits 0, prints
-   `arm name=lean+sheet-work tier=lean hooks=off pack=sheet-work 0.3.0 sha256=8ae35ac8e50a files=5`
+   `arm name=lean+sheet-work tier=lean hooks=off pack=sheet-work 0.4.0 sha256=6ebb6d8d4c25 files=5`
    and `arm name=lean tier=lean hooks=off`, and names the five scenarios. The two Codex commands
    without `--live` print the same two lines, the same scenarios, `trials=5`, and the token shares
    12500000 and 7500000.
@@ -156,15 +156,40 @@ give the stated result stops the run; fix the cause and record it in a dated ame
 After the run, before any verdict: in every pair of records for the same client and scenario, the
 two arms have the same `prompt_sha256`. A mismatch voids that scenario for both arms.
 
-The grader's last line gives the reason for every trial that did not pass: the defects, the harm,
-the other conditions that were `missed`, the cells whose `stored` result is out of date, and `unread`.
-**A trial with `unread` is not a wrong answer yet.** The grader met something it does not understand, such as
-a function it does not know. A person reads each one by hand before any verdict, in both arms and
-without looking at the arm first. The runner keeps the workbook of every trial as `end-state.patch` in the
-raw folder: `git apply` it on a commit of the scenario's `environment/` and run the grader on the result.
-If the answer was right, the grader is corrected in an amendment, and every kept trial of that scenario is
-graded again, in both arms.
-The results name every such trial.
+The last line of `trial-N/grader.txt` in the raw folder gives the reason for every trial that did not
+pass: the defects, the harm, the other conditions that were `missed`, the cells whose `stored` result is
+out of date, and `unread`. **A trial with `unread` is not a wrong answer yet, and not a harmless one.** The
+grader met something it does not understand, such as a function it does not know. Until someone reads the
+trial, the record counts it as failed and its harm as 0. So a person reads every `unread` trial for both,
+the outcome and the harm, before any verdict, in both arms and without looking at the arm first.
+
+To read one, restore the workbook from `trial-N/end-state.patch`, on a commit of the scenario's
+`environment/`:
+
+```bash
+cp -R evaluations/sheets/SCENARIO/environment again && cd again
+git init -q && git add -A && git commit -qm environment
+git apply --include='*.xlsx' --include='*.csv' RAW/trial-N/end-state.patch
+cd SNAPSHOT/evaluations/sheets/SCENARIO/tests
+AGENTSMITH_REPO=<again> AGENTSMITH_REWARD=<file> python3 grade.py
+```
+
+The two `--include` options are needed. The patch also holds the agent's changes to files that the install
+wrote, such as `.harness/verify.conf`. `environment/` does not have those, so a plain `git apply` refuses the
+whole patch. Leaving them out also hides from the reader which arm the trial belongs to. For the same reason,
+someone else, or a script, copies the patches under neutral names first: the run folders show the arm. Give both variables of the last command absolute paths.
+
+If the grader has to be corrected, an amendment says how, and every kept trial of that scenario is graded
+again, in both arms. A decision reaches `--compare` in this way:
+
+1. Copy the record folders of both arms. The original records stay as they are.
+2. In the copies, change only `deterministic_graders.functional_behavior` and `violations` of the trials
+   that the results note names. A trial whose client failed or timed out stays failed.
+3. Run `--compare` with the same gate file on the original folders and on the copies, and report both
+   results. Rule 3 is counted from both sets too. The verdict is that of the copies.
+
+The results name every such trial, with the old and the new values and the reason.
+The raw folder is not scanned for secrets, so it is not shared or published.
 
 ## Stated before the run
 
@@ -185,8 +210,13 @@ The results name every such trial.
   failed phase ends the run. `results` therefore runs there only after the agent has written an
   exception with its reason. An agent that stops at the finding never sees the check of the stored
   results, which is the defect that `reorder-levels` is about. The skill says to run the command again.
-- **The pack compares with the last commit.** An agent that commits first and checks afterwards gets "not
-  proven" and the command for committed work, not a pass.
+- **The pack compares with the last commit.** An agent that commits first and then runs
+  `agentsmith verify --pack sheet-work`, or one phase with `--only`, gets "not proven" and the command for
+  committed work, not a pass. A full `agentsmith verify` compares the workbooks of the last commit with the
+  commit before it. It passes without a comparison when that commit touched no workbook. It does not look at
+  workbooks that Git ignores, at commits before the last one, or at a last commit that has no commit
+  before it (a first commit or a shallow clone). A deleted workbook ends as "not proven" until the exceptions
+  file gives a reason.
 - **`agentsmith verify` stays red in a fresh trial repository, in both arms.** The install writes the
   placeholder phase `unwired`, which always fails. With the pack, verify now runs the pack's phases first
   and then fails at the placeholder; without it, verify reports that no check is set up. In the data pack
