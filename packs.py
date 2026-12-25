@@ -88,6 +88,7 @@ INLINE_CODE = {
 # Programs that only run the program after them; their own options come first.
 WRAPPERS = frozenset({"env", "nice", "nohup", "timeout", "stdbuf", "command", "exec", "time", "caffeinate"})
 SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "mksh", "fish", "ash", "busybox"})
+PYTHON_WORD = re.compile(r"(?<!\S)\{python\}(?!\S)")  # the Python that runs AgentSmith, as a word of its own
 NOT_PROVEN_LINE = re.compile(r"# exit ([3-9]|[1-9][0-9]|1[01][0-9]|12[0-5]) from (\S+) means not proven")
 # Names Windows maps to devices whatever the extension, so a pack file must never carry one.
 WINDOWS_DEVICES = frozenset({"con", "prn", "aux", "nul", *(f"com{n}" for n in range(1, 10)),
@@ -476,6 +477,9 @@ def parse_manifest(files: dict[str, tuple[bytes, bool]], *, reserved_skills: Ite
         if not isinstance(command, str) or not command.strip() or len(command) > MAX_COMMAND:
             raise PackError(f"verify command for {label} must be one line of at most {MAX_COMMAND} characters")
         one_line(command, f"verify command for {label}")
+        if "{python}" in PYTHON_WORD.sub("", command):
+            raise PackError(f"{{python}} must stand alone, without quotes, in the verify command for {label}: "
+                            "AgentSmith quotes the path itself")
         if any(label == known for known, _ in verify):
             raise PackError(f"two [[verify]] entries are labelled {label!r}")
         verify.append((label, command.strip()))
@@ -528,7 +532,7 @@ def audit_pack(pack: Pack, audit_module: Any) -> None:
             rendered = json.dumps({"mcpServers": pack.connectors}, indent=2) + "\n"
             contents[DERIVED_CONNECTORS] = (rendered.encode("utf-8"), False)
         if pack.verify:
-            script = "#!/bin/sh\n" + "".join(f"{command}\n" for _, command in pack.verify)
+            script = "#!/bin/sh\n" + "".join(f"{PYTHON_WORD.sub('python3', command)}\n" for _, command in pack.verify)
             contents[DERIVED_VERIFY] = (script.encode("utf-8"), False)
         for relative, (data, _) in contents.items():
             path = root.joinpath(*relative.split("/"))
@@ -1130,6 +1134,12 @@ def verify_block(pack: Pack) -> str:
         lines.append(f"pack-{pack.name}-{label} :: {command}")
     lines.append(f"# END AGENTSMITH PACK {pack.name}")
     return "\n".join(lines) + "\n"
+
+
+def with_python(command: str, executable: str, *, windows: bool) -> str:
+    """command with {python} replaced by this interpreter, quoted for cmd.exe or for a POSIX shell."""
+    quoted = f'"{executable}"' if windows else shlex.quote(executable)
+    return PYTHON_WORD.sub(lambda _: quoted, command)
 
 
 class PackPhase(NamedTuple):

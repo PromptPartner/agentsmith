@@ -101,7 +101,7 @@ args = ["-y", "ledger-mcp@1.2.3"]
 
 [[verify]]                       # optional verify phases
 label = "reconcile"
-command = "python3 .agentsmith/packs/my-pack/checks/reconcile.py"
+command = "{python} .agentsmith/packs/my-pack/checks/reconcile.py"
 not_proven = 3                   # optional: this exit code means "nothing wrong, but not proven"
 ```
 
@@ -109,6 +109,11 @@ not_proven = 3                   # optional: this exit code means "nothing wrong
 writes anything. If a program is missing, the install warns and goes on, because the rest of the pack
 works without it. `agentsmith doctor` reports both. LibreOffice (`soffice`) counts as present when
 `check xlsx` can find it, also when it is not on `PATH`.
+
+**Python.** `{python}` in a verify command is the Python that runs AgentSmith. Verify fills in its
+path when the phase starts and quotes it for the shell, also on Windows, where there is often no
+`python3`. Write it as a word of its own, without quotes. `verify.conf`, the printed output and the
+receipt keep the placeholder. `python3` still works where the machine has it.
 
 **Not proven.** Some checks end without a fault and without a proof, for example when the program
 that recalculates a workbook cannot start. Such a phase can declare the exit code it uses for that,

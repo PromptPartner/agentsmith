@@ -9257,6 +9257,16 @@ def pack_phase_details(conf: Path) -> dict[tuple[str, str], Any]:
     return packs_module().pack_phases(text) if "# BEGIN AGENTSMITH PACK " in text else {}
 
 
+def verify_shell_command(command: str, detail: Any) -> str:
+    """What the shell runs: only a pack phase's {python} is filled in; what is printed keeps the placeholder."""
+    if detail is None or "{python}" not in command:
+        return command
+    if not sys.executable:
+        raise CliError("a pack phase uses {python}, but this Python does not know its own path; start AgentSmith "
+                       "with the full path of an interpreter")
+    return packs_module().with_python(command, sys.executable, windows=os.name == "nt")
+
+
 def verify_phase_status(return_code: int, detail: Any) -> str:
     """passed, failed or not-proven. Only a pack phase that declared this exit code is not proven."""
     if return_code == 0:
@@ -9378,7 +9388,7 @@ def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phase
                 stdout_path = record_dir / phase["output_paths"]["stdout"]
                 stderr_path = record_dir / phase["output_paths"]["stderr"]
                 return_code, output_categories = recorded_verify_phase(
-                    command, root, stdout_path, stderr_path
+                    verify_shell_command(command, details.get((label, command))), root, stdout_path, stderr_path
                 )
                 phase["completed_at"] = verify_timestamp()
                 phase["duration_seconds"] = round(time.monotonic() - phase_started, 6)
@@ -9421,7 +9431,8 @@ def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phase
         return report_finished_verification(len(phases), not_proven, args.pack)
     for index, (label, command) in enumerate(phases, 1):
         print(f"[{index}/{len(phases)}] {label}\n  {command}", flush=True)
-        result = subprocess.run(command, cwd=root, shell=True, env=verify_phase_env())
+        result = subprocess.run(verify_shell_command(command, details.get((label, command))), cwd=root, shell=True,
+                                env=verify_phase_env())
         status = verify_phase_status(result.returncode, details.get((label, command)))
         if status == "failed":
             return report_failed_phase(label, command, result.returncode, not_proven, packs=bool(details))

