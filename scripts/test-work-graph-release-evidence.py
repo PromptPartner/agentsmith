@@ -9,6 +9,7 @@ import importlib.util
 import json
 import re
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -205,6 +206,13 @@ class WorkGraphReleaseEvidenceTests(unittest.TestCase):
             with self.subTest(step=step):
                 block = workflow.split(f"- name: {step}\n", 1)[1].split("\n      - ", 1)[0]
                 self.assertRegex(block, r"timeout-minutes: \d+")
+
+    def test_the_report_environment_leaves_a_stack_trace_when_python_crashes(self) -> None:
+        code = "import faulthandler; print(faulthandler.is_enabled())"
+        environment = runpy.run_path(str(ROOT / "scripts/work-graph-release-evidence.py"))["environment"]()
+        result = subprocess.run([sys.executable, "-c", code], env=environment, text=True,
+                                capture_output=True, check=True, timeout=60)
+        self.assertEqual(result.stdout.strip(), "True")
 
     def test_long_windows_suites_run_beside_the_compatibility_job(self) -> None:
         # In December 2026 the Windows compatibility job took 33-43 minutes against a 45-minute cap, and

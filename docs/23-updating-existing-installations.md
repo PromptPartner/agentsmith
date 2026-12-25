@@ -10,7 +10,7 @@ The current stable release is `v0.9.0`.
 
 `v0.9.0` closes a hole in `check xlsx` of `v0.8.0`: a crafted workbook could make LibreOffice contact a
 server or read a local file. Until you update, do not run it on files you do not trust. The release also adds
-experimental commands: `agentsmith audit` checks a skill, plugin, MCP configuration or pack before you
+experimental packs and lists two commands that `v0.8.0` left out of the main help: `agentsmith audit` checks a skill, plugin, MCP configuration or pack before you
 install it, `agentsmith check` tests data files, and `install --pack` installs a pack of skills, MCP
 connectors and verify phases into one project. An update from `v0.8.0` installs no pack and changes no
 rule text. A project uninstall now keeps the hooks that another tool still uses, and an installed copy

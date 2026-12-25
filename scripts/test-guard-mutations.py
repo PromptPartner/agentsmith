@@ -45,6 +45,7 @@ SCENARIO_FOLDERS = "scripts/test-eval-scenarios.py"
 CHECKS = "scripts/test-checks.py"
 DATA_SCENARIOS = "scripts/test-data-scenarios.py"
 PACKS = "scripts/test-packs.py"
+EXPORT = "scripts/test-plugin-export.py"
 
 
 @dataclass(frozen=True)
@@ -313,8 +314,30 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("audit-exact-package-version", ARTIFACT,
            "        if package is not None and not agentsmith.EXACT_PACKAGE_SPEC.fullmatch(package):", "        if False:",
            ((AUDIT, ("McpTests.test_unpinned_packages_fail",)),)),
-    Mutant("audit-mcp-credential-name", ARTIFACT, "            elif SECRET_NAME.search(str(key)) and _literal(value):",
+    Mutant("audit-mcp-any-scheme", ARTIFACT, "    allowed = SCHEME_AND_REFERENCES if scheme else ONLY_REFERENCES",
+           "    allowed = ONLY_REFERENCES",
+           ((AUDIT, ("McpTests.test_references_and_harmless_values_are_no_credentials",)),)),
+    Mutant("audit-mcp-key-file-path", ARTIFACT, "    if path and not any(_random_looking(part)", "    if path and not any(False and _random_looking(part)",
+           ((AUDIT, ("McpTests.test_a_literal_beside_a_reference_or_in_a_header_or_assignment_argument_fails",)),)),
+    Mutant("audit-mcp-plain-dollar", ARTIFACT, 'FILLED_REFERENCE = r"\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"',
+           'FILLED_REFERENCE = r"\\$\\{?[A-Za-z_][A-Za-z0-9_]*\\}?"',
+           ((AUDIT, ("McpTests.test_a_literal_beside_a_reference_or_in_a_header_or_assignment_argument_fails",)),)),
+    Mutant("audit-mcp-vague-name", ARTIFACT, "    return bool(VAGUE_NAME.fullmatch(name)) and _random_looking(value)", "    return False",
+           ((AUDIT, ("McpTests.test_a_literal_beside_a_reference_or_in_a_header_or_assignment_argument_fails",)),)),
+    Mutant("audit-env-file", ARTIFACT, "        if _env_file(relative):", "        if False:",
+           ((AUDIT, ("PackTests.test_a_real_env_file_fails_by_name_and_its_content_is_never_printed",)),)),
+    Mutant("audit-env-folder", ARTIFACT, '    return (any(folder.casefold() == ".env" for folder in folders)', "    return (False",
+           ((AUDIT, ("PackTests.test_a_real_env_file_fails_by_name_and_its_content_is_never_printed",)),)),
+    Mutant("audit-env-sample", ARTIFACT, " and not ENV_SAMPLE.fullmatch(name))", ")",
+           ((AUDIT, ("PackTests.test_sample_env_files_and_similar_names_pass",)),)),
+    Mutant("audit-mcp-credential-name", ARTIFACT, "            elif _credential_setting(str(key), value):",
            "            elif False:", ((AUDIT, ("McpTests.test_inline_credentials_fail_and_are_never_printed",)),)),
+    Mutant("audit-mcp-literal-beside-reference", ARTIFACT, "    return bool(value.strip()) and not allowed.fullmatch(value)",
+           "    return bool(value.strip()) and not ENV_REFERENCE.search(value)",
+           ((AUDIT, ("McpTests.test_a_literal_beside_a_reference_or_in_a_header_or_assignment_argument_fails",)),)),
+    Mutant("audit-mcp-credential-argument", ARTIFACT, "            inline = _credential_argument(argument, before)",
+           "            inline = False",
+           ((AUDIT, ("McpTests.test_a_literal_beside_a_reference_or_in_a_header_or_assignment_argument_fails",)),)),
     Mutant("audit-mcp-duplicate-keys", ARTIFACT, '                raise ValueError("duplicate JSON key")', "                pass",
            ((AUDIT, ("McpTests.test_malformed_configurations_fail",)),)),
     Mutant("audit-plugin-reserved-name", ARTIFACT,
@@ -484,6 +507,9 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("pack-line-breaks", "packs.py", "    if any(character in LINE_BREAKS or ord(character) < 32",
            "    if any(False or ord(character) < 32",
            ((PACKS, ("RefusalTests.test_every_line_break_python_splits_on_is_refused_in_line_based_fields",)),)),
+    Mutant("pack-error-escaped", "packs.py", '        super().__init__(shown(message, keep="\\n"))',
+           "        super().__init__(message)",
+           ((PACKS, ("ModuleTests.test_a_pack_error_escapes_terminal_control_text",)),)),
     Mutant("pack-copy-unchanged", "packs.py", '    if tree_digest(files) == record["sha256"]:\n        return',
            "    if True:\n        return",
            ((PACKS, ("RefusalTests.test_a_changed_copy_of_an_installed_pack_is_refused_on_every_reload",)),)),
@@ -653,6 +679,31 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("pack-note-ignored-in-comparison", "evaluate.py", '"skill": arm.get("skill"), "pack": arm.get("pack")}',
            '"skill": arm.get("skill"), "pack": None}',
            ((EVALUATE, ("HeadToHeadComparisonTests.test_one_pack_arm_folder_holds_one_pack",)),)),
+    # The plugin export (plugin_export.py): no literal value, the audit of the built plugin, no
+    # connector without its file, no existing folder, and no left-out part without a line.
+    Mutant("export-literal-value", "plugin_export.py", "            if not pattern.fullmatch(value):", "            if False:",
+           ((EXPORT, ("RefusalTests.test_only_environment_references_reach_env_and_headers",)),)),
+    Mutant("export-plugin-audit", "plugin_export.py",
+           '        packs.require_pass(audit_module.audit("plugin", root), f"exported plugin {pack.name}")', "        pass",
+           ((EXPORT, ("ModuleTests.test_the_built_plugin_is_audited_before_it_is_written",
+                      "RefusalTests.test_a_command_the_plugin_format_refuses_is_refused")),)),
+    Mutant("export-project-file", "plugin_export.py",
+           "        if path and not held(carried) and (rooted or held(pack_files)):", "        if False:",
+           ((EXPORT, ("ExportTests.test_a_connector_that_names_an_uncarried_file_is_left_out",)),)),
+    Mutant("export-existing-output", "plugin_export.py", "            output.mkdir()\n", "            output.mkdir(exist_ok=True)\n",
+           ((EXPORT, ("ModuleTests.test_a_folder_made_by_someone_else_is_never_written_to",
+                      "ModuleTests.test_a_folder_that_appears_during_the_write_is_kept")),)),
+    Mutant("export-termination", "plugin_export.py", "        raise SystemExit(128 + number)", "        os._exit(1)",
+           ((EXPORT, ("ModuleTests.test_a_termination_signal_leaves_nothing_behind",)),)),
+    Mutant("export-second-signal", "plugin_export.py", "        for each in before:\n            signal.signal(each, signal.SIG_IGN)\n", "",
+           ((EXPORT, ("ModuleTests.test_a_second_signal_does_not_stop_the_cleanup",)),)),
+    Mutant("export-ignored-signal", "plugin_export.py", " not in (None, signal.SIG_IGN)}", " is not None}",
+           ((EXPORT, ("ModuleTests.test_a_signal_the_caller_ignores_stays_ignored",)),)),
+    Mutant("export-output-in-pack", "plugin_export.py", "    if inside(source, output):", "    if False:",
+           ((EXPORT, ("RefusalTests.test_an_output_inside_the_pack_or_a_missing_folder_is_refused",)),)),
+    Mutant("export-silent-loss", "plugin_export.py",
+           '    plugin.not_carried += [f"pack file {relative}" for relative in sorted(set(pack.files) - used)]', "    pass",
+           ((EXPORT, ("ExportTests.test_what_a_plugin_cannot_carry_is_named",)),)),
 )
 
 

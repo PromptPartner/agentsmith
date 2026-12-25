@@ -480,6 +480,34 @@ class RefusalTests(PackTestCase):
                 self.assert_refused_without_writes("--pack", str(self.make_pack(f"quoted-{index}")),
                                                    message="already exists in .codex/config.toml")
 
+    def test_pack_text_in_a_refusal_never_reaches_the_terminal_raw(self) -> None:
+        hostile = "\\u001b]0;x\\u0007\\u009b2J\\u202eab\\nforged"
+        for label, manifest in {
+                "top key": f'schema_version = 0\n"{hostile}" = 1\n',
+                "pack key": BASE_MANIFEST.replace('license = "MIT"', f'"{hostile}" = "MIT"'),
+                "connector key": BASE_MANIFEST.replace('command = "npx"', f'command = "npx"\n"{hostile}" = "x"'),
+                "description": BASE_MANIFEST.replace("Checks for", "\\u009b31mChecks\\u202e for"),
+                "connector value": BASE_MANIFEST.replace('"ledger-mcp@1.2.3"', '"ledger-mcp@1.2.3", "\\u009b2J"')}.items():
+            with self.subTest(label):
+                result = self.install("--pack", str(self.make_pack(f"src-{label.replace(' ', '-')}", manifest)))
+                text = result.stdout + result.stderr
+                self.assertEqual(result.returncode, 2, text)
+                self.assertNotIn("Traceback", text)
+                self.assertFalse([c for c in text if c in "\x1b\x07\x9b\u202e"], ascii(text[-400:]))
+                self.assertNotIn("\nforged", text)
+
+    def test_a_pack_with_a_real_env_file_is_refused(self) -> None:
+        source = self.make_pack()
+        (source / "checks").mkdir(exist_ok=True)
+        (source / "checks" / ".env.local").write_bytes(b"NOTE=plain words\n")
+        self.assert_refused_without_writes("--pack", str(source), message="env-file checks/.env.local")
+
+    def test_deeply_nested_toml_is_an_ordinary_refusal(self) -> None:
+        manifest = "a = " + "[" * 5000 + "]" * 5000 + "\n" + BASE_MANIFEST
+        result = self.install("--pack", str(self.make_pack(manifest=manifest)))
+        self.assertEqual(result.returncode, 2, result.stderr[-400:])
+        self.assertNotIn("Traceback", result.stderr)
+
     def connector_pack(self, name: str, body: str) -> Path:
         start, end = BASE_MANIFEST.index("[connectors.ledger]"), BASE_MANIFEST.index("[[verify]]")
         return self.make_pack(name, BASE_MANIFEST[:start] + body + "\n" + BASE_MANIFEST[end:])
@@ -672,6 +700,10 @@ class ModuleTests(unittest.TestCase):
         self.assertTrue(agentsmith.allowed_update_path("target", ".agentsmith/packs/data-checks/x.md", installation))
         self.assertFalse(agentsmith.allowed_update_path("target", ".agentsmith/packs/other/x.md", installation))
         self.assertFalse(agentsmith.allowed_update_path("target", ".agentsmith/packs/data-checks/../../x", installation))
+
+    def test_a_pack_error_escapes_terminal_control_text(self) -> None:
+        text = str(packs.PackError("a" + chr(27) + "[2J" + chr(0x9B) + chr(0x202E) + " caf\u00e9\n  next"))
+        self.assertEqual(text, "a\\x1b[2J\\x9b\\u202e caf\u00e9\n  next")
 
     def test_check_relative_refuses_every_escape(self) -> None:
         for bad in ("", "/a", "a/../b", "..", "a//b", "C:x", "a\\b", "\\\\server\\share", "a/./b", "a\x00b",
