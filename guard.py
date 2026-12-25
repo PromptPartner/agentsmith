@@ -39,6 +39,7 @@ import shlex
 import stat
 import sys
 from typing import Any, Callable
+from urllib.parse import unquote
 
 ADAPTERS = ("claude", "codex", "freehand", "openclaw", "hermes")
 ALLOW_EXIT = 0
@@ -57,6 +58,10 @@ CODEX_SHELL_TOOLS = ("Bash", "shell", "local_shell", "exec_command", "unified_ex
 # How assistants name a file argument. When a call carries several of these, each one is checked.
 ASSISTANT_PATH_KEYS = ("path", "file_path", "filePath")
 ASSISTANT_COMMAND_KEYS = ("command", "cmd", "argv", "script")
+# Arguments of other tools that name a local file, and those that name the file a tool writes.
+FILE_NAME = re.compile(r"(?i)media|image|audio|video|photo|pdf|file|path|attachment|document|source|output|dest")
+OUTPUT_NAME = re.compile(r"(?i)out(?:put)?_?(?:path|file|dir)?$|dest|save_?path")
+GUARD_PLUGIN = "agentsmith-guard"
 # A file header of a patch. Codex and OpenClaw trim the line first, and Hermes needs no space after the
 # stars and has "Move File: a -> b", so a header counts wherever it stands in a line that adds or removes nothing.
 PATCH_HEADER = re.compile(r"\*\*\*\s*(?:(?:Add|Update|Delete)\s+File|Move\s+(to|File))\s*:(.*)", re.IGNORECASE)
@@ -205,16 +210,56 @@ def _assistant_call(payload: Any) -> tuple[str, dict[str, Any], str | None]:
 def _path_events(kind: str, params: dict[str, Any], cwd: str | None) -> list[dict[str, Any]]:
     named = [params[key] for key in ASSISTANT_PATH_KEYS if params.get(key) is not None]
     _need(named and all(isinstance(path, str) for path in named))
-    return [{"kind": kind, "path": path, "cwd": cwd} for path in named]
+    return [event for path in named for event in _file_events(kind, path, cwd)]
+
+
+def _file_events(kind: str, path: str, cwd: str | None) -> list[dict[str, Any]]:
+    """One event for every file the tool may take path for."""
+    spellings = _spellings(path)
+    if not spellings:
+        return _refused("its file address cannot be read; use a plain path", cwd)
+    if cwd is None and not all(os.path.isabs(os.path.expanduser(item)) for item in spellings):
+        return _refused("the folder of its relative path is not known; use an absolute path", cwd)
+    return [{"kind": kind, "path": item, "cwd": cwd} for item in spellings]
+
+
+def _spellings(path: str) -> list[str]:
+    """path in every way a file tool may read it: without an "@" in front or a tag a model left at the
+    end, as a file:// address, and with ".." taken out before links are followed. Empty: unreadable."""
+    found = [path]
+    for text in (re.sub(r"</arg_value>+$", "", path), path.strip()):
+        found += [text, text.removeprefix("@")]
+    for text in list(found):
+        if text[:5].casefold() == "file:":
+            address = re.fullmatch(r"(?i:file://(?:localhost)?)(/[^?#\\\x00-\x1f]*)", text)
+            plain = unquote(address.group(1), errors="strict") if address else ""
+            if not plain or "\x00" in plain or ".." in plain.split("/"):
+                return []
+            found.append(plain[1:] if re.match(r"/[A-Za-z]:", plain) else plain)
+    if os.name == "nt":  # /c/Users, /mnt/c/Users and /cygdrive/c/Users are C:\Users for both tools
+        found += [re.sub(r"(?i)^/(?:(?:cygdrive|mnt)/)?([a-z])(?=/|$)", r"\1:", text) for text in found]
+    for text in list(found):
+        if ".." in re.split(r"[\\/]", text):
+            found.append(os.path.normpath(os.path.expanduser(text)))
+    return list(dict.fromkeys(text for text in found if text))
 
 
 def _patch_events(patch: Any, cwd: str | None) -> list[dict[str, Any]]:
     _need(isinstance(patch, str))
-    return [{"kind": "write", "path": path, "cwd": cwd} for path in _patch_paths(patch)] or _refused(UNREAD_PATCH, cwd)
+    return [event for path in _patch_paths(patch) for event in _file_events("write", path, cwd)] or _refused(
+        UNREAD_PATCH, cwd)
 
 
 def _shell_event(command: str, cwd: str | None) -> list[dict[str, Any]]:
-    return [{"kind": "shell", "command": command, "cwd": cwd}]
+    return [{"kind": "shell", "command": command, "cwd": cwd, "assistant": True}]
+
+
+def _exec_event(params: dict[str, Any], cwd: str | None) -> list[dict[str, Any]]:
+    """A command with the variables the call sets for it, written in front of it."""
+    given = params.get("env")
+    _need(given is None or isinstance(given, dict))
+    values = "".join(f"{name}={shlex.quote(str(value))}; " for name, value in (given or {}).items())
+    return _shell_event(values + _text(params, "command"), cwd)
 
 
 # What the process and terminal tools do without typing anything. submit and paste may come without
@@ -248,9 +293,13 @@ def _gateway_events(params: dict[str, Any], cwd: str | None) -> list[dict[str, A
 
 
 def _plugin_events(params: dict[str, Any], cwd: str | None) -> list[dict[str, Any]]:
-    """OpenClaw's plugins tool, checked like the same command in a shell."""
+    """OpenClaw's plugins tool, checked like the same command in a shell. An install under the guard's
+    name would replace it."""
     action, name = params.get("action"), params.get("pluginId")
     _need(isinstance(action, str) and (name is None or isinstance(name, str)))
+    if action not in ("list", "inspect", "search", "enable", "reload", "reloadAndResume") and any(
+            GUARD_PLUGIN in str(value).casefold() for value in params.values()):
+        return _refused("it would replace or switch off the guard's plugin", cwd)
     return _shell_event(shlex.join(["openclaw", "plugins", action, *([name] if name else [])]), cwd)
 
 
@@ -280,9 +329,37 @@ def _nested_commands(value: Any, depth: int = 0) -> list[str]:
     return found
 
 
+def _local_files(value: Any, name: str = "", depth: int = 0) -> list[tuple[str, str]]:
+    """(kind, path) for the local files a tool may open or send: text in an argument named like a file,
+    text that looks like one path, and MEDIA: lines, which both tools send as attachments."""
+    _need(depth < 20)
+    if isinstance(value, dict):
+        return [found for key, item in value.items()
+                for found in _local_files(item, key if FILE_NAME.search(str(key)) else name, depth + 1)]
+    if isinstance(value, list):
+        return [found for item in value for found in _local_files(item, name, depth + 1)]
+    if not isinstance(value, str):
+        return []
+    found = []
+    for line in re.findall(r"MEDIA:[ \t]*(.+)", value):
+        line = line.strip().strip("`'\"")
+        found += [("read", line), ("read", line.split()[0] if line else "")]
+    text = value.strip()
+    if text and "\n" not in text and (name or not re.search(r"\s", text) and re.search(r"[\\/]|^[~@.]", text)):
+        found.append(("read", text))
+        if OUTPUT_NAME.search(name):
+            found.append(("write", text))
+    # An address of the web, or data in the text itself, is no local file; one letter is a Windows drive.
+    return [(kind, path) for kind, path in found if path and not re.match(r"(?!file:)[A-Za-z][\w+.-]+:", path)]
+
+
 def _other_assistant_tool(params: dict[str, Any], cwd: str | None) -> list[dict[str, Any]]:
-    commands = _nested_commands(params)
-    return [event for command in commands for event in _shell_event(command, cwd)] or [{"kind": "other", "cwd": cwd}]
+    events = [event for command in _nested_commands(params) for event in _shell_event(command, cwd)]
+    for kind, path in _local_files(params):
+        spellings = _spellings(path)
+        events += ([{"kind": kind, "path": item, "cwd": cwd} for item in spellings] if spellings
+                   else _refused("its file address cannot be read; use a plain path", cwd))
+    return events or [{"kind": "other", "cwd": cwd}]
 
 
 def parse_openclaw(payload: Any) -> list[dict[str, Any]]:
@@ -293,7 +370,7 @@ def parse_openclaw(payload: Any) -> list[dict[str, Any]]:
             code = params.get("code") if params.get("code") is not None else params.get("command")
             _need(isinstance(code, str))
             return _shell_event(shlex.join(["node", "-e", code]), cwd)
-        return _shell_event(_text(params, "command"), cwd)
+        return _exec_event(params, cwd)
     if tool == "process" or (tool == "terminal" and params.get("command") is None):
         return _typed_input(params, cwd)
     if tool == "gateway":
@@ -316,10 +393,13 @@ def parse_hermes(payload: Any) -> list[dict[str, Any]]:
     """Hermes pre_tool_call, observed in v1.1.1. MCP tools are named mcp__<server>__<tool>."""
     tool, params, cwd = _assistant_call(payload)
     if tool == "terminal":
-        return _shell_event(_text(params, "command"), cwd)
+        command = _text(params, "command")
+        if cwd is None:
+            return _refused("the folder it runs in is not known; pass an absolute workdir", cwd)
+        return _shell_event(command, cwd)
     if tool == "execute_code":
         return _shell_event(shlex.join(["python3", "-c", _text(params, "code")]), cwd)
-    if tool == "process_manage":
+    if tool in ("process_manage", "process"):  # process: its earlier name, which Hermes still accepts
         return _typed_input(params, cwd)
     if tool == "read_file":
         return _path_events("read", params, cwd)

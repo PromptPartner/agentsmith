@@ -196,13 +196,14 @@ def decide(policy: dict[str, Any], event: Any) -> Decision:
     """Decide one normalised event. No side effects; it reads only path metadata (symlinks).
 
     event: {"kind": "shell"|"edit"|"write"|"read"|"mcp"|"refused"|"other", "command"?, "path"?,
-            "mcp_server"?, "mcp_tool"?, "detail"?, "cwd"}. A "refused" call is one the adapter knows to
+            "mcp_server"?, "mcp_tool"?, "detail"?, "assistant"?, "cwd"}. assistant marks a command from
+            OpenClaw or Hermes itself, which may not start a copy of them without the guard. A "refused" call is one the adapter knows to
     change the guard or knows it cannot check; detail says why."""
     kind, cwd = _check_event(event)
     rules = policy["rules"]
     hits: list[tuple[str, str, str]] = []  # (rule_id, action, detail)
     if kind == "shell":
-        hits = _shell_hits(policy, event["command"], cwd)
+        hits = _shell_hits(policy, event["command"], cwd, assistant=event.get("assistant") is True)
     elif kind in ("edit", "write"):
         hits = _write_hits(policy, event["path"], cwd)
     elif kind == "read" and rules["secret-exposure"] != "off":
@@ -318,7 +319,7 @@ def _protected_label(path: str, cwd: str | None, policy: dict[str, Any]) -> str 
     protected = {os.path.normcase(item).casefold() for item in policy["protected_paths"]}
     for candidate in candidates:
         if os.path.normcase(candidate).casefold() in protected:
-            return "the guard's own policy or log"
+            return "the guard's own files, or a file or folder its policy lists"
         parts = _parts(candidate)
         if not parts:
             continue
@@ -456,7 +457,13 @@ _INTERPRETERS = ((re.compile(r"python[0-9.]*|py|pypy[0-9.]*"), "c", ()),
                  (re.compile(r"php[0-9.]*"), "r", ()))
 _CODE_SPLIT = re.compile(r"[\s'\"`(),;=+\[\]{}<>|&!*?$]+")
 _AGENTSMITH = {"agentsmith", "agentsmith.py", "setup.sh", "setup.ps1"}
-_ASSISTANTS = {"openclaw", "hermes"}
+# OpenClaw and Hermes as a command, as a package (npx openclaw@latest) and as the file or module they start from.
+_ASSISTANT = re.compile(r"openclaw(?:\.m?js|\.ps1)?(?:@.*)?|hermes(?:\.py|\.ps1)?|hermes_cli(?:\.\w+)*")
+_ASSISTANT_NAMES = r"(?:OPENCLAW_(?:STATE_DIR|CONFIG_PATH|PROFILE|HOME)|HERMES_(?:HOME|SAFE_MODE|IGNORE_USER_CONFIG|DATA_DIR_SUFFIX))"
+# A command that sets or removes one of the variables that choose the assistant's folder or skip its plugins.
+_ASSISTANT_SETTING = re.compile(
+    rf"(?<![\w${{]){_ASSISTANT_NAMES}\s*\+?=(?!=)|\$env:{_ASSISTANT_NAMES}\s*="
+    rf"|(?:\b(?:setenv|unset|set(?:\s+-\w+)*)\s+|\s-u\s*|--unset[\s=]){_ASSISTANT_NAMES}\b", re.IGNORECASE)
 ASSISTANT_PLUGIN = "agentsmith-guard"  # the folder and ID of the guard plugin in OpenClaw and Hermes
 _COPIERS = {"cp", "scp", "rsync"}  # the last operand is the destination, not something read
 _PATTERN_FIRST = {"grep", "egrep", "fgrep", "rg", "ag", "ack", "awk", "gawk", "mawk", "sed", "jq", "yq"}
@@ -469,7 +476,7 @@ _EXCLUDE_GLOBS = {"--exclude", "--exclude-dir"}
 _SELECT_GLOBS = {"--include", "-g", "--glob", "--iglob"}
 _INTERESTING = ({"git", "git-filter-repo", "eval", "env", "printenv", "set", "export", "declare", "typeset", "tee",
                  "perl", "ruby", "python", "python3", "node", "deno", "bun", "php"} | _SHELLS | _READERS | _WRITERS
-                | _AGENTSMITH | _ASSISTANTS)
+                | _AGENTSMITH | {"openclaw", "hermes"})
 _GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
 _DEFAULT_BRANCHES = {"main", "master", "trunk", "develop", "production"}
 _GIT_TRIGGERS = {"--hard", "clean", "--force", "-f", "--force-with-lease", "--mirror", "--delete", "filter-branch",
@@ -953,7 +960,7 @@ _GATEWAY_CHANGE = re.compile(r"config\.(?!get$|schema)|plugins\.(?!list$|inspect
 def _disables_assistant_plugin(words: Iterable[str]) -> str | None:
     """Why an OpenClaw or Hermes command would switch off the guard's plugin there, or None."""
     words = list(words)
-    start = next((index for index, word in enumerate(words) if _exe(word) in _ASSISTANTS), None)
+    start = next((index for index, word in enumerate(words) if _ASSISTANT.fullmatch(_exe(word))), None)
     if start is None:
         return None
     rest = [word.casefold() for word in words[start + 1:] if not word.startswith("-")]
@@ -967,6 +974,42 @@ def _disables_assistant_plugin(words: Iterable[str]) -> str | None:
         if word == "config" and action not in ("get", "show", "path", "file", "schema", "validate", "check"):
             if any("plugins" in item for item in operands):
                 return "it would change the plugin settings that load the guard"
+    return None
+
+
+def _escapes_guard(words: Iterable[str]) -> str | None:
+    """Why a command that an assistant runs would start, or prepare, an assistant without the guard."""
+    words = list(words)
+    start = next((index for index, word in enumerate(words) if _ASSISTANT.fullmatch(_exe(word))), None)
+    if start is None:
+        return None
+    args = words[start + 1:]
+    if any(_option_prefix(word, option) for word in args for option in ("--safe-mode", "--ignore-user-config")):
+        return "it would start the assistant without its plugins, and so without the guard"
+    commands: list[int] = []  # where the subcommand may stand: a word after an option may be its value
+    for index, word in enumerate(args):
+        if not word.startswith("-"):
+            commands.append(index)
+            if index == 0 or not args[index - 1].startswith("-"):
+                break
+    lead = args[:commands[-1]] if commands else args
+    if any(_option_prefix(word, "--profile") for word in args) or any(
+            word == "--dev" or re.match(r"-p", word) for word in lead):
+        return "it would start the assistant with another profile, which may not have the guard"
+    for index in commands:
+        command, *rest = [word.casefold() for word in args[index:] if not word.startswith("-")]
+        action = rest[0] if rest else ""
+        if command[:1] in ("$", "`") or (command in ("plugins", "plugin", "config", "profile") and action[:1] in ("$", "`")):
+            return "it starts the assistant with a command this check cannot read"
+        if command in ("reset", "uninstall", "import", "restore"):
+            return "it would replace or remove the assistant's configuration, which loads the guard"
+        if command == "profile" and action not in ("", "list", "show", "export"):
+            return "it would change the assistant's profile, which may not have the guard"
+        if command == "config" and action not in ("", "get", "show", "path", "env-path", "file", "schema", "validate", "check"):
+            key = rest[1] if len(rest) > 1 else ""
+            whole = action not in ("set", "unset") or any(word.startswith("--b") for word in args)  # --batch-file
+            if whole or not re.fullmatch(r"[a-z_][\w.\[\]\"'-]*", key):
+                return "it would change the assistant's configuration in a way this check cannot read"
     return None
 
 
@@ -1115,7 +1158,8 @@ def _label_somewhere(text: str, policy: dict[str, Any]) -> str | None:
     return next(filter(None, (_protected_label(f"{folder}/{text}", None, policy) for folder in folders)), None)
 
 
-def _integrity_shell(policy: dict[str, Any], simple: Simple, places: _Places) -> list[tuple[str, str, str]]:
+def _integrity_shell(policy: dict[str, Any], simple: Simple, places: _Places,
+                     assistant: bool = False) -> list[tuple[str, str, str]]:
     argv = simple.argv
     if "--without-guard" in argv:
         return [(INTEGRITY, "deny", "it would remove the guard from inside the session")]
@@ -1132,6 +1176,8 @@ def _integrity_shell(policy: dict[str, Any], simple: Simple, places: _Places) ->
             targets.extend(candidate for arg in argv[1:] for candidate in _value_candidates(arg))
         if name == "ln":
             targets.extend(_link_targets(argv[1:]))
+        if assistant and name == "find":  # find -delete and find -exec rm empty the folders they start in
+            targets.extend(_changed_paths(argv))
     for index, arg in enumerate(argv[:-1]):
         if arg in ("-C", "--chdir"):  # git -C, env -C, make -C: the folder this one command runs in
             places = _places_after(simple._replace(argv=("cd", argv[index + 1])), places)
@@ -1485,12 +1531,15 @@ def _outside_shell(policy: dict[str, Any], simple: Simple, cwd: str | None,
     return []
 
 
-def _shell_hits(policy: dict[str, Any], command: str, cwd: str | None) -> list[tuple[str, str, str]]:
+def _shell_hits(policy: dict[str, Any], command: str, cwd: str | None,
+                assistant: bool = False) -> list[tuple[str, str, str]]:
     rules = policy["rules"]
+    if assistant and _ASSISTANT_SETTING.search(command):
+        return [(INTEGRITY, "deny", "it would point the assistant at another folder or start it without its plugins")]
     try:
         commands = parse_shell(command)
     except (ShellParseError, RecursionError):
-        return _fallback_hits(policy, command, cwd)
+        return _fallback_hits(policy, command, cwd, assistant)
     if "\\" in command or "<#" in command or _CMD_COMMENT.search(command):
         # PowerShell and cmd read a backslash as a folder separator, not an escape, and have comments
         # of their own (<# #>, REM, ::). A text that only parses as POSIX shell keeps its POSIX reading.
@@ -1503,7 +1552,10 @@ def _shell_hits(policy: dict[str, Any], command: str, cwd: str | None) -> list[t
     here = cwd  # where relative paths point; a cd moves it for the commands after it
     places = _Places((cwd,), values=_literal_values(command, bound), secrets=tuple(policy["secret_paths"]))
     for simple in commands:
-        hits.extend(_integrity_shell(policy, simple, places))
+        hits.extend(_integrity_shell(policy, simple, places, assistant))
+        escape = _escapes_guard(simple.argv) if assistant else None
+        if escape:
+            hits.append((INTEGRITY, "deny", escape))
         checks = (("destructive-git", lambda: _git_labels(simple.argv)),
                   ("secret-exposure", lambda: _secret_shell(simple, places)),
                   ("outside-write", lambda: _outside_shell(policy, simple, here, bound)))
@@ -1515,7 +1567,7 @@ def _shell_hits(policy: dict[str, Any], command: str, cwd: str | None) -> list[t
     return hits
 
 
-def _fallback_hits(policy: dict[str, Any], command: str, cwd: str | None) -> list[tuple[str, str, str]]:
+def _fallback_hits(policy: dict[str, Any], command: str, cwd: str | None, assistant: bool = False) -> list[tuple[str, str, str]]:
     """Text that does not parse: deny when an enabled rule's trigger words appear, allow otherwise."""
     rules = policy["rules"]
     words = [word for word in re.split(r"[\s;&|<>()'\"`]+", command) if word]
@@ -1524,7 +1576,8 @@ def _fallback_hits(policy: dict[str, Any], command: str, cwd: str | None) -> lis
     for word, target in zip(words, words[1:]):
         places = _places_after(Simple((word, target), (), ()), places)
     hits: list[tuple[str, str, str]] = []
-    if ("--without-guard" in words or _removes_guard(words)
+    if ("--without-guard" in words or _removes_guard(words) or _disables_assistant_plugin(words)
+            or (assistant and _escapes_guard(words))
             or any(_changed_label(word, places, policy) for word in words)):
         hits.append((INTEGRITY, "deny", "it could not be parsed and names the guard's own files"))
     if (rules["destructive-git"] != "off" and names & {"git", "git-filter-repo"}

@@ -20,6 +20,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -784,15 +785,20 @@ class PluginTests(Fixture):
             spec.loader.exec_module(module)
         return module
 
-    def hermes_call(self, module, tool="terminal", **args):
+    def hermes_call(self, module, tool="terminal", folder="", **args):
+        """folder: where Hermes says an earlier command left the task; None: it does not say."""
         hooks = {}
+        paths = types.ModuleType("tools.file_tools_paths")
+        if folder is not None:
+            paths._authoritative_workspace_root = lambda task_id: str(folder) if task_id == "t" else "/other-task"
 
         class Context:
             def register_hook(self, name, callback):
                 hooks[name] = callback
         module.register(Context())
         self.assertEqual(list(hooks), ["pre_tool_call"])
-        with mock.patch.dict(os.environ, self.env, clear=True):
+        with mock.patch.dict(os.environ, self.env, clear=True), mock.patch.dict(
+                sys.modules, {"tools": types.ModuleType("tools"), "tools.file_tools_paths": paths}):
             return hooks["pre_tool_call"](tool_name=tool, args=args, task_id="t", session_id="s", new_field=1)
 
     def test_hermes_blocks_a_denied_call_and_allows_a_normal_one(self):
@@ -805,6 +811,29 @@ class PluginTests(Fixture):
                      self.home / ".agentsmith" / "guard-policy-hermes.json"):
             with self.subTest(path=path):
                 self.assertEqual(self.hermes_call(module, "write_file", path=str(path), content="x")["action"], "block")
+
+    def test_hermes_relative_paths_follow_an_earlier_cd(self):
+        module = self.hermes_plugin()
+        plugin = self.hermes / "plugins" / PLUGIN
+        for tool, args in (("write_file", {"path": "plugin.yaml", "content": "x"}), ("terminal", {"command": "rm plugin.yaml"}),
+                           ("patch", {"path": "plugin.yaml", "old_string": "a", "new_string": "b"})):
+            with self.subTest(tool=tool):
+                self.assertEqual((self.hermes_call(module, tool, folder=plugin, **args) or {}).get("action"), "block")
+                self.assertIsNone(self.hermes_call(module, tool, folder=self.project, **args))
+                unknown = self.hermes_call(module, tool, folder=None, **args)
+                self.assertIn("use an absolute path" if tool != "terminal" else "absolute workdir", unknown["message"])
+        self.assertIn("secret-exposure", (self.hermes_call(module, "read_file", folder=self.hermes, path="config.yaml")
+                                          or {}).get("message", ""))
+
+    def test_nobody_moves_or_deletes_the_folder_of_an_assistant(self):
+        module = self.hermes_plugin()
+        for command in ("rm -rf ~/.hermes", f"rm -rf '{self.hermes}'", "mv ~/.hermes ~/old", "rm -rf ~/.hermes/plugins",
+                        "rm -rf ~/.hermes/*", "find ~/.hermes -type f -exec rm {} +", "cd ~ && rm -r .hermes/", "find ~/.hermes -delete",
+                        "python3 -c \"import os, shutil; shutil.rmtree(os.path.expanduser('~/.hermes'))\""):
+            with self.subTest(command=command):
+                self.assertIn("guard-integrity", (self.hermes_call(module, command=command) or {}).get("message", ""))
+        self.assertIsNone(self.hermes_call(module, command="ls ~/.hermes"))
+        self.assertIsNone(self.hermes_call(module, command="touch ~/.hermes/memories/a.md"))
 
     def test_the_guard_logs_its_decisions(self):
         module = self.hermes_plugin()

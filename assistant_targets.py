@@ -555,13 +555,20 @@ def _block(message):
     return {"action": "block", "message": message.strip() or "AgentSmith guard: blocked (no reason was given)."}
 
 
-def check_tool_call(tool_name="", args=None, **_unused):
+def _folder(task_id):
+    """Where Hermes resolves a relative path: a cd in an earlier command moves it. None when this
+    version of Hermes does not say; the check then refuses relative paths."""
     try:
-        try:
-            cwd = os.getcwd()
-        except OSError:
-            cwd = None
-        payload = json.dumps({"tool_name": tool_name, "params": {} if args is None else args, "cwd": cwd})
+        from tools.file_tools_paths import _authoritative_workspace_root
+
+        return os.path.abspath(os.path.expanduser(_authoritative_workspace_root(task_id or "default") or os.getcwd()))
+    except Exception:
+        return None
+
+
+def check_tool_call(tool_name="", args=None, task_id="", **_unused):
+    try:
+        payload = json.dumps({"tool_name": tool_name, "params": {} if args is None else args, "cwd": _folder(task_id)})
         result = subprocess.run(COMMAND, input=payload.encode("utf-8"), capture_output=True, timeout=TIMEOUT_S)
         if result.returncode == 0 and result.stdout.strip() == ALLOW:
             return None
@@ -689,7 +696,7 @@ def plan_guard(host: Host, place: Place, target: Path, recorded: dict[str, Any])
         if current != data:
             changes.append(Change(runtime / name, current, data, "runtime"))
     policy = policy_path(host, place.agent)
-    protected = [str(place.config), str(place.home / ".env")]
+    protected = [str(place.home), str(place.config), str(place.home / ".env")]  # the folder: nobody moves it away
     if place.agent == "hermes":
         protected += [str(place.home / "plugins"), str(place.home / "active_profile")]
     listed = {"protected_paths": protected, "secret_paths": [str(place.config)]}  # the config holds tokens
