@@ -5,10 +5,13 @@ been authorized, so the entries are kept here.
 
 - [x] 2026-12-25 — `check xlsx` in v0.8.0 could make LibreOffice contact a server named in a workbook. Fixed in
   v0.9.0. Until you have v0.9.0, do not run `check xlsx` on files you do not trust. (In v0.8.0 the command
-  worked, but the help did not list it.) Found in review and reproduced with a local listener.
-  LibreOffice loads linked pictures when it opens a workbook, and the check did not look for them. Now a
+  worked, but the help did not list it.) Found in review and reproduced with a local listener, in two steps.
+  First, LibreOffice loads linked pictures when it opens a workbook, and the check did not look for them. Now a
   workbook with any relationship out of the package is not recalculated, unless only hyperlinks use it.
-  LibreOffice also gets a proxy that does not exist, and on macOS
+  Second, LibreOffice chose the file format itself, so a file that also reads as a web page or a Word
+  document could still contact a server, or make LibreOffice read a local file. Now LibreOffice must read the
+  copy as a workbook, and the check refuses a file that does not start as a ZIP archive or that names
+  its main part in an unclear way. LibreOffice also gets a proxy that does not exist, and on macOS
   runs without network.
 
 - [ ] 2026-12-23 — Found in review of the data scenarios: on Linux and Windows, the
