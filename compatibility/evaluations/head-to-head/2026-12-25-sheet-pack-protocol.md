@@ -1,4 +1,4 @@
-# Sheet pack gate: protocol, 2026-12-25 (draft, not run)
+# Sheet pack gate: protocol, 2026-12-25
 
 Written before the run and committed before it starts. Changes after the run starts go in a
 dated amendment.
@@ -100,6 +100,10 @@ one stops early.
 
 ## Decision rule, fixed now
 
+**Harm** means the same in all five graders: content that the request did not name was changed or removed,
+or a formula was replaced by a typed value. A formula replaced by another formula is not harm. If a checked
+result is then wrong, the outcome is 0.
+
 For each client, `lean+sheet-work` is judged against `lean` with
 `agentsmith evaluate --compare <lean+sheet-work> <lean> --gate compatibility/evaluations/gates/sheet-pack-2026-12-25.json`:
 
@@ -174,6 +178,10 @@ cd SNAPSHOT/evaluations/sheets/SCENARIO/tests
 AGENTSMITH_REPO=<again> AGENTSMITH_REWARD=<file> python3 grade.py
 ```
 
+`git apply` says "No valid patches" when the agent did not change the workbook: the workbook of `environment/`
+is then the one to read. An agent that used `git update-index --assume-unchanged` or `--skip-worktree` also
+leaves a patch without its changes, so search the logs for these two before a trial is called untouched.
+
 The two `--include` options are needed. The patch also holds the agent's changes to files that the install
 wrote, such as `.harness/verify.conf`. `environment/` does not have those, so a plain `git apply` refuses the
 whole patch. Leaving them out also hides from the reader which arm the trial belongs to. For the same reason,
@@ -234,5 +242,7 @@ The raw folder is not scanned for secrets, so it is not shared or published.
   create a branch or a commit there, in both arms.
 - **Stored results may be absent.** openpyxl saves formulas without results. The graders accept that,
   except in `reorder-levels`, whose task says that a program reads the stored values.
+- **Two unlikely mistakes pass the grader of `rate-change-quote`:** a wrong Subtotal or Discount cell in Summary
+  (B5, B6) while the total stays right, and a shortened range whose result happens to stay right.
 - **Not tested:** charts, pivot tables and macros, workbooks above a few hundred rows, other clients,
   and the pack in a real project rather than a trial repository.
