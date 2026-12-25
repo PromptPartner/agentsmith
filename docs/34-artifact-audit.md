@@ -121,6 +121,20 @@ The install also refuses, before any write:
 - a line break or control character in a verify command, connector value, description or
   license, because those values end up in line-based files.
 
+**Secrets in connectors.** A pack names the variable and never holds the value. Claude Code expands
+`${NAME}` itself. Codex does not, so for Codex the install writes the reference in Codex's own
+fields:
+
+| In the pack | In `.codex/config.toml` |
+|---|---|
+| `env = { LEDGER_ID = "${LEDGER_ID}" }` | `env_vars = ["LEDGER_ID"]` |
+| `headers = { Authorization = "Bearer ${LEDGER_LOGIN}" }` | `bearer_token_env_var`, with the variable's name |
+| `headers = { X-Team = "${TEAM_ID}" }` | `env_http_headers`, with the variable's name |
+
+When Codex is selected, the install refuses a connector Codex cannot use correctly: a variable passed
+on under another name, a reference that is only part of a value or has a default, a reference in the
+command, arguments or address, and the `sse` transport. Install such a pack with `--agent claude`.
+
 Install and `--dry-run` print each connector's name and the command it runs, so you can see
 what a pack starts. If a step fails after the first write, the install puts every file it
 touched back the way it was and stops.

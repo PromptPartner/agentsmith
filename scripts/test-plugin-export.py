@@ -11,6 +11,7 @@ _fixture_git.isolate()
 import contextlib
 import json
 import os
+import shutil
 from pathlib import Path
 import signal
 import subprocess
@@ -193,7 +194,7 @@ class ExportTests(ExportTestCase):
         self.assertEqual((self.output / "plugin.json").stat().st_mode & 0o777, 0o644)
 
     def test_the_copy_installed_in_a_project_exports_too(self) -> None:
-        # That copy has no bundled skills or MCP list to compare names with; it says so.
+        # That copy holds the bundled skills and the MCP list too, so it refuses their names as well.
         project = self.root / "project"
         project.mkdir()
         installed = subprocess.run(
@@ -203,8 +204,12 @@ class ExportTests(ExportTestCase):
         self.write()
         result = self.run_export(core=project / ".agentsmith" / "agentsmith.py")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("names were not compared", result.stdout)
         self.assertEqual(set(tree(self.output)), {"plugin.json", "skills/reconcile/SKILL.md"})
+        shutil.rmtree(self.output)
+        self.write(files={"skills/verify/SKILL.md": SKILL.replace("name: reconcile", "name: verify").encode("utf-8")})
+        result = self.run_export(core=project / ".agentsmith" / "agentsmith.py")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("the name of a skill AgentSmith ships", result.stderr)
 
     def test_a_skill_name_agentsmith_ships_is_refused_as_in_an_install(self) -> None:
         self.write(skill=None, files={"skills/verify/SKILL.md": SKILL.replace("name: reconcile", "name: verify").encode("utf-8")})

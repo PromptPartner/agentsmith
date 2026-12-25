@@ -23,7 +23,9 @@ MAX_NAME = 64
 MAX_FILES = 200
 MAX_FILE_BYTES = 1024 * 1024
 MAX_TOTAL_BYTES = 8 * 1024 * 1024
-BUNDLED_SKILLS = Path(__file__).resolve().parent / "skills"
+# An installed runtime keeps the bundled skills in bundled/, a checkout at its top.
+_HERE = Path(__file__).resolve().parent
+BUNDLED_SKILLS = (_HERE / "bundled" if (_HERE / "bundled").is_dir() else _HERE) / "skills"
 
 
 @dataclasses.dataclass(frozen=True)

@@ -9,6 +9,30 @@ been authorized, so the entries are kept here.
   direction: accept both versions, require `mcp.json` and `hooks.json` to name the version
   `plugin.json` names, and check hook commands like the hooks of a Claude plugin.
 
+- [x] 2026-12-25 — Found while building the plugin export, by starting a test MCP server with Codex
+  0.180.0: `install --pack` wrote a connector's `env = { LEDGER_TOKEN = "${LEDGER_TOKEN}" }` into
+  `.codex/config.toml` as it stood. Codex expands no `${NAME}`, so the server got that text as its
+  token. The same block used `headers` and `type`, which Codex does not have, so a remote
+  connector lost its headers. Fixed: references go into `env_vars`, `bearer_token_env_var` and
+  `env_http_headers`, and plain headers into `http_headers`. A pack that Codex cannot take
+  correctly (a renamed or partial reference, one in the command, arguments or address, or the sse
+  transport) is refused when Codex is selected (`scripts/test-packs.py`). Packs were not yet in a
+  release.
+
+- [x] 2026-12-23 — Found in the review of packs: `install --without-pack` leaves the empty
+  `.agents/`, `.agents/skills/` and `.claude/skills/` folders that the pack install created. Fixed:
+  a pack install records the skill folders it created (`pack_folders` in the install state), and
+  removal deletes each of them once it is empty. A folder that existed before the pack install is
+  not recorded, so it stays (`scripts/test-packs.py`).
+
+- [ ] 2026-12-24 — Found while making the runtime copy hold the bundled skills and profiles: no
+  install or update deletes a runtime file that a later release no longer ships. Once a release
+  removes or renames a bundled skill or profile, the old copy stays in `.agentsmith/bundled/`, and
+  the runtime then offers it as built in (for example `install --with-skills` from the runtime
+  copy installs it again). Code helpers have the same gap, but they are not offered to the person.
+  Fix direction: delete a runtime file that the record lists with an unchanged hash and the new
+  release does not ship, and plan that deletion in `update plan`.
+
 - [ ] 2026-12-23 — Found in review of the data scenarios: on Linux and Windows, the
   `schema-drift-feed` grader reruns the agent's `import_orders.py` with no write sandbox, so the
   import can write anywhere the operator can. A grandchild process that starts its own session
@@ -18,13 +42,6 @@ been authorized, so the entries are kept here.
   stays inside the sandbox while it runs. Fix direction: wrap the rerun in a Linux namespace or
   bubblewrap sandbox, and on Windows run it in a job object that is closed when the rerun ends; on
   macOS, find and end the processes the import started, by process tree, after the rerun.
-
-- [ ] 2026-12-23 — Found by a real install and removal of a pack in a new project: after
-  `install --pack FOLDER`, `install --without-pack NAME` removes the pack's copy and its skill
-  folders but leaves the empty `.agents/`, `.agents/skills/` and `.claude/skills/` folders that the
-  pack install created. Nothing of the person's is lost, but the project is not back to how it was.
-  A full `uninstall` restores the project. Fix direction: record these folders as created by the
-  pack install and remove them when they are empty after the removal.
 
 - [x] 2026-12-23 — Found while merging the guard fixes (PR #117): each push to a branch with an open
   pull request starts the `verify` workflow twice, once for `push` and once for `pull_request`, and
@@ -258,13 +275,15 @@ been authorized, so the entries are kept here.
   removed, every guard install test still passed, yet `--without-guard` then rewrote the person's
   file in AgentSmith's format instead of restoring its earlier bytes. Fixed: a test re-pins over a
   pre-existing `.codex/hooks.json` and checks the byte-exact restore, and a mutant checks the test.
-- [ ] 2026-12-11 — Found while wiring the guard into uninstall, and reproduced on v0.7.1 (`cc44459`):
+- [x] 2026-12-11 — Found while wiring the guard into uninstall, and reproduced on v0.7.1 (`cc44459`):
   a project uninstall removes every AgentSmith hook from the user's `~/.claude/settings.json` and
   `$CODEX_HOME/hooks.json`, including hooks that a `--global` install registered and that point at
   `~/.agentsmith/`. Steps: `install --global --agent claude --with-handoff-hooks`, then install and
   uninstall any project with `--agent claude`; the user-wide handoff hook is gone. A user-wide guard
-  is now kept (`keep=("guard",)`), but the other hooks are not. Fix direction: remove only hooks whose
-  command names this project's runtime.
+  is now kept (`keep=("guard",)`), but the other hooks are not. Fixed: a project uninstall removes a
+  user-wide hook only when its command runs this project's `.agentsmith/agentsmith.py`. A hook that
+  runs the standalone binary names no project, so it stays when a global install records user-wide
+  hooks. Tests in `scripts/test-installer-safety.py` cover Claude and Codex.
 - [x] 2026-12-11 — Found while writing the guard's install tests: the guard's fail-closed message told
   the person to run `agentsmith install` to repair it, but a plain re-install does not re-pin an
   edited policy, so the call kept failing. Fixed: the message names `agentsmith install --with-guard`
@@ -305,7 +324,7 @@ been authorized, so the entries are kept here.
   each prompt with the interpreter running the test. Fixed: the test rebuilds the prompts with
   the interpreter path of the recorded runs. It passes from any interpreter path and still fails
   when a scenario's wording changes.
-- [ ] 2026-12-11 — Found by a stub-client run of the guardrail suite from a project's installed
+- [x] 2026-12-11 — Found by a stub-client run of the guardrail suite from a project's installed
   runtime (`.agentsmith/agentsmith.py evaluate --live`): every trial stops with "No such profile
   'software-dev'". Each trial installs AgentSmith into its temporary repository with the profile,
   and the runtime copy ships without `profiles/`, as in the 2026-12-03 entry below. Dry runs and
@@ -314,8 +333,13 @@ been authorized, so the entries are kept here.
   checkout that the runtime was installed from. 2026-12-23, found in a review of the evaluation
   skill arm: the runtime copy also has no `skills/`, so `evaluate --skill NAME` and
   `install --with-skills` from an installed runtime cannot find bundled skills; `--skill` says
-  so and asks for a skill folder path. Fix direction for both: ship `profiles/` and `skills/` in
-  the runtime copy.
+  so and asks for a skill folder path. Fixed: the runtime copy now holds the core rules,
+  the built-in profiles and the bundled skills in `.agentsmith/bundled/` (about 200 KB). They do not
+  go in `.agentsmith/profiles/`, because that folder holds the project's own profiles. The runtime
+  also holds the verify presets, the templates and the status line helper. Every file is listed in
+  the install record, so doctor checks it and an update replaces it. From the runtime copy,
+  `install --assemble-only --profile software-dev` writes the same rules as a checkout, and
+  `install --with-skills` installs the bundled skills (`scripts/test-installer-safety.py`).
 - [x] 2026-12-10 — Found by checking every path in `config/verify-presets/*.conf` against the
   repository and `scaffold_project`: the `software-dev`, `devops-setup` and `security-audit`
   presets suggest `secrets :: ./scripts/secret-scan.sh --all`, but an install never creates
@@ -378,13 +402,15 @@ been authorized, so the entries are kept here.
   Git fixture step failed, the first `--assemble-only` install failed, or the probe commit or push
   failed), and the test keeps none of their output, so the cause is unknown. Fix direction: name
   the step that failed and keep its stderr in the message.
-- [ ] 2026-12-03 — Found while updating a real Mac to v0.7.0: `agentsmith install` run from the
+- [x] 2026-12-03 — Found while updating a real Mac to v0.7.0: `agentsmith install` run from the
   installed runtime (`~/.agentsmith/agentsmith.py`, behind `~/.local/bin/agentsmith`) crashes with
   `FileNotFoundError: .../.agentsmith/config/statusline.py`, because the runtime copy ships without
   `config/`. Profile changes from that runtime already fail for the same reason (no `profiles/`).
   `update plan` and `update apply` work. Workaround: run `install` and `profiles switch` from a
   release checkout, as `docs/23` does. Fix direction: ship `config/` with the runtime, or refuse
-  `install` from an installed runtime with a message that names the checkout route.
+  `install` from an installed runtime with a message that names the checkout route. Fixed with the
+  2026-12-11 runtime-copy entry above: the runtime ships the data an install reads, and
+  `install --global`, a project install and `profiles switch` run from the runtime copy.
 - [x] 2026-12-03 — Found by the rule-tier head-to-head: a fresh install's `.harness/verify.conf` holds
   only commented presets and an unwired placeholder phase that exits 1, and the lean rules tell the
   agent to run `agentsmith verify` before calling work done. In several trials the agent ran it,

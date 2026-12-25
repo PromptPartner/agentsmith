@@ -1035,7 +1035,9 @@ class UpdateCheckTests(unittest.TestCase):
             malformed_state_doctor.returncode, 0, malformed_state_doctor.stdout + malformed_state_doctor.stderr
         )
         malformed_result = json.loads(malformed_state_doctor.stdout)
-        self.assertEqual(malformed_result["claude"]["skills"]["state"], "foreign")
+        # A record that is not an object is read as a pre-manifest install, so ownership is inferred
+        # from the bundled bytes. The runtime copy now carries them, so it infers like a checkout.
+        self.assertEqual(malformed_result["claude"]["skills"]["state"], "managed")
 
         state_path.write_bytes(updated_state_bytes)
         receipt_line = next(line for line in applied.stdout.splitlines() if "rollback receipt:" in line)
@@ -1625,7 +1627,9 @@ class UpdateCheckTests(unittest.TestCase):
             item["path"]
             for item in json.loads(state_path.read_text(encoding="utf-8"))["installation"]["managed_files"]
         }
-        self.assertFalse(any(path.endswith("/handoff/SKILL.md") for path in inventory_paths))
+        # The runtime keeps its own copy in .agentsmith/bundled/; only the skill folders are in question.
+        self.assertFalse(any(path.endswith("/handoff/SKILL.md") and not path.startswith(".agentsmith/")
+                             for path in inventory_paths))
         plan_path = self.root / "colliding-skills-plan.json"
         planned = self.run_core(
             "update", "plan", "--target", str(target), "--version", NEXT_TAG,
@@ -1633,7 +1637,8 @@ class UpdateCheckTests(unittest.TestCase):
         )
         self.assertEqual(planned.returncode, 0, planned.stdout + planned.stderr)
         plan = json.loads(plan_path.read_text(encoding="utf-8"))
-        self.assertFalse(any("/handoff/" in f"/{item['path']}/" for item in plan["proposed_changes"]))
+        self.assertFalse(any("/handoff/" in f"/{item['path']}/" and not item["path"].startswith(".agentsmith/")
+                             for item in plan["proposed_changes"]))
 
         applied = self.run_core("update", "apply", "--plan", str(plan_path), env=environment)
 
@@ -1643,7 +1648,9 @@ class UpdateCheckTests(unittest.TestCase):
             item["path"]
             for item in json.loads(state_path.read_text(encoding="utf-8"))["installation"]["managed_files"]
         }
-        self.assertFalse(any(path.endswith("/handoff/SKILL.md") for path in updated_inventory))
+        # The runtime keeps its own copy in .agentsmith/bundled/; only the skill folders are in question.
+        self.assertFalse(any(path.endswith("/handoff/SKILL.md") and not path.startswith(".agentsmith/")
+                             for path in updated_inventory))
         uninstalled = self.run_core(
             "install", "--agent", "claude", "--target", str(target), "--uninstall", env=environment,
         )

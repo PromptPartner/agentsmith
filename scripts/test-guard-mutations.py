@@ -472,6 +472,12 @@ MUTANTS: tuple[Mutant, ...] = (
            ((PACKS, ("InstallTests.test_without_pack_and_uninstall_restore_shared_files_byte_for_byte",)),)),
     Mutant("pack-rollback", "packs.py", "        failed = journal.roll_back()", "        failed = []",
            ((PACKS, ("ModuleTests.test_a_failure_after_the_first_write_puts_every_byte_back",)),)),
+    Mutant("pack-codex-reference-written-as-text", "packs.py", 'if value == f"${{{key}}}":', "if False:",
+           ((PACKS, ("RefusalTests.test_codex_gets_variable_references_in_its_own_fields",)),)),
+    Mutant("pack-codex-reference-not-refused", "packs.py", """        elif "${" in value:
+            raise refuse(f"sets {key} from""", """        elif False:
+            raise refuse(f"sets {key} from""",
+           ((PACKS, ("RefusalTests.test_a_reference_codex_cannot_take_is_refused_for_codex_only",)),)),
     Mutant("pack-codex-toml-names", "packs.py",
            '    return set(servers) if isinstance(servers, dict) else set()\n\n\ndef verify_labels',
            '    return set()\n\n\ndef verify_labels',

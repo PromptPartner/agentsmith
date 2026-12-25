@@ -164,8 +164,8 @@ split evenly across the arms. With a gate, the first arm is judged against the s
 command exits by the gate.
 
 `--skill SOURCE` (or `skill = "SOURCE"` on an experiment arm) installs one skill in every trial
-repository of the arm. SOURCE is a skill folder, or the name of a skill in the checkout's
-`skills/` folder (an installed runtime has none, so there SOURCE must be a folder). In an
+repository of the arm. SOURCE is a skill folder, or the name of a bundled skill (in a
+checkout's `skills/` folder, or in `.agentsmith/bundled/skills/` of an installed runtime). In an
 experiment file a path is read from the file's own folder only; a name that is not a folder there
 is a bundled skill, and the working folder is not searched. Every arm's skill is checked before
 the first arm runs. The folder needs a `SKILL.md` whose frontmatter has a `name` equal to the
