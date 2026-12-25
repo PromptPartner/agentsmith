@@ -640,7 +640,9 @@ class PackTests(TempCase):
     def test_a_real_env_file_fails_by_name_and_its_content_is_never_printed(self):
         value = "plain" + "-looking words"
         for name in (".env", "skills/.env", "checks/deep/.ENV", ".env.local", "a/.Env.Production", ".env.example.local",
-                     ".env.examples", ".env.dist.bak"):
+                     ".env.examples", ".env.dist.bak", "prod.env", "a/My.ENV", "dist.env", "app.example.env", ".envrc", ".EnvRC",
+                     ".env~", ".env-local", ".env-example", ".env_prod", ".env/local", "a/.ENV/deep/readme.txt",
+                     ".env/.env.example"):
             with self.subTest(name):
                 self.fresh()
                 pack = self.pack()
@@ -651,7 +653,8 @@ class PackTests(TempCase):
 
     def test_sample_env_files_and_similar_names_pass(self):
         pack = self.pack()
-        for name in (".env.example", "a/.env.sample", "b/.ENV.Template", ".env.dist", ".envrc", "my.env", "env", ".env/readme.txt"):
+        for name in (".env.example", "a/.env.sample", "b/.ENV.Template", ".env.dist", "example.env", "a/Sample.env",
+                     "b/template.ENV", "env", "a/env/readme.txt", "environment.md", "my-env", ".environment", "env.py"):
             write(pack, name, "NAME=\n")
         self.assertEqual(gating(artifact_audit.audit("pack", pack)), set())
 

@@ -63,8 +63,11 @@ credentials it recognizes. It misses, for example, a secret in a URL path, one b
 option, a plain password in a skill file, or one in the pack description. Read all of these before
 you share a plugin. A `Note` line reminds you when the plugin has connectors.
 
-A pack that holds a `.env` file, or a variant such as `.env.local`, is not exported. Only the sample
-names `.env.example`, `.env.sample`, `.env.template` and `.env.dist` are allowed.
+A pack that holds an environment file, such as `.env`, `.env.local`, `prod.env` or `.envrc`, is not
+exported. Sample names such as `.env.example` and `example.env` are allowed; the `env-file` row in
+[Artifact audit](34-artifact-audit.md) lists them all. The check goes by name. It does not look for
+plain passwords in sample files, and it does not cover other settings files such as `.flaskenv` or
+`.dev.vars`, so read those yourself.
 
 Agent Plugins clients replace only `${PLUGIN_ROOT}` and `${PLUGIN_DATA}`. They pass any other
 reference to the server as plain text: Codex 0.180.0 started a test server with the text
