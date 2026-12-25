@@ -95,9 +95,12 @@ WINDOWS_DEVICES = frozenset({"con", "prn", "aux", "nul", *(f"com{n}" for n in ra
 # The audit sees the connectors and verify commands as these two files beside the pack's own.
 DERIVED_CONNECTORS = ".agentsmith-pack-connectors/.mcp.json"
 DERIVED_VERIFY = ".agentsmith-pack-verify.sh"
-TOP_KEYS = frozenset({"schema_version", "pack", "connectors", "verify"})
+TOP_KEYS = frozenset({"schema_version", "pack", "connectors", "verify", "requires"})
 PACK_KEYS = frozenset({"name", "version", "description", "license", "skills", "profile"})
 VERIFY_KEYS = frozenset({"label", "command", "not_proven"})
+REQUIRES_KEYS = frozenset({"agentsmith", "python", "commands"})
+PYTHON_VERSION = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\.(0|[1-9]\d*))?")
+COMMAND_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}")
 STDIO_KEYS = frozenset({"command", "args", "env"})
 REMOTE_KEYS = frozenset({"type", "url", "headers"})
 RECORD_KEYS = frozenset({"name", "version", "sha256", "copied", "skills", "connectors", "profile", "verify"})
@@ -159,6 +162,7 @@ class Pack:
     origin: str  # "path": copied from a folder; "name": the copy already in the project
     license: str | None = None
     not_proven: dict[str, int] = field(default_factory=dict)  # verify label -> the exit code that means it
+    requires: dict[str, Any] = field(default_factory=dict)  # REQUIRES_KEYS, each optional
 
     def skill_files(self, folder: str) -> dict[str, tuple[bytes, bool]]:
         prefix = folder + "/"
@@ -483,7 +487,36 @@ def parse_manifest(files: dict[str, tuple[bytes, bool]], *, reserved_skills: Ite
             not_proven[label] = code
     return Pack(name=name, version=meta["version"], description=description, files=files, skills=skills,
                 profile=profile, connectors=connectors, verify=verify, digest=tree_digest(files), origin=origin,
-                license=meta.get("license"), not_proven=not_proven)
+                license=meta.get("license"), not_proven=not_proven, requires=_requires(manifest.get("requires", {})))
+
+
+def _requires(table: Any) -> dict[str, Any]:
+    if not isinstance(table, dict):
+        raise PackError("[requires] must be a table")
+    if set(table) - REQUIRES_KEYS:
+        raise PackError(f"[requires] has unknown key(s): {key_names(set(table) - REQUIRES_KEYS)}")
+    for key, pattern, example in (("agentsmith", SEMVER, "0.9.0"), ("python", PYTHON_VERSION, "3.11")):
+        if key in table and not (isinstance(table[key], str) and pattern.fullmatch(table[key])):
+            raise PackError(f"[requires] {key} must be the lowest version that works, such as {example}")
+    commands = table.get("commands", [])
+    if (not isinstance(commands, list) or not all(isinstance(c, str) and COMMAND_NAME.fullmatch(c) for c in commands)
+            or len(set(commands)) != len(commands)):
+        raise PackError("[requires] commands must be a list of different program names such as soffice")
+    return dict(table)
+
+
+def _version_key(version: str) -> tuple[tuple[int, ...], bool]:
+    """Numbers first; a pre-release (1.0.0-rc.1) comes before its release."""
+    numbers, prerelease, _ = version.split("+", 1)[0].partition("-")
+    parts = [int(part) for part in numbers.split(".")]
+    return tuple(parts + [0] * (3 - len(parts))), not prerelease
+
+
+def version_problems(pack: Pack, *, agentsmith: str, python: str) -> list[str]:
+    """Each version the pack needs and this machine does not have."""
+    return [f"pack {pack.name} needs {name} {pack.requires[key]} or later; this is {name} {have}"
+            for key, name, have in (("agentsmith", "AgentSmith", agentsmith), ("python", "Python", python))
+            if key in pack.requires and _version_key(have) < _version_key(pack.requires[key])]
 
 
 def audit_pack(pack: Pack, audit_module: Any) -> None:
@@ -857,7 +890,7 @@ def describe_connector(name: str, entry: dict[str, Any]) -> str:
 def prepare(target: Path, agents: list[str], *, requested: Iterable[str], without: Iterable[str],
             installation: dict[str, Any], profiles: Iterable[str], global_mode: bool, force: bool,
             audit_module: Any, reserved_skills: Iterable[str], reserved_connectors: Iterable[str],
-            user_servers: dict[str, set[str]] | None = None) -> Plan:
+            user_servers: dict[str, set[str]] | None = None, versions: dict[str, str] | None = None) -> Plan:
     """Everything a pack install checks before its first write. Raises PackError to refuse."""
     PENDING_PROFILES.clear()
     requested, without = list(requested), list(without)
@@ -891,6 +924,9 @@ def prepare(target: Path, agents: list[str], *, requested: Iterable[str], withou
         if name not in loaded and name not in plan.remove:
             check_copy_unchanged(plain_copy(target, name), plan.prior[name])
             loaded[name] = load(plain_copy(target, name), origin="name", audit_module=audit_module, **reserved)
+    too_low = [problem for pack in loaded.values() for problem in (version_problems(pack, **versions) if versions else [])]
+    if too_low:
+        raise PackError("; ".join(too_low))
     lock = read_lock(target)
     for pack in loaded.values():
         entry = (lock or {}).get(pack.name)

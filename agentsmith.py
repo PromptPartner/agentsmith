@@ -5205,14 +5205,57 @@ def prepare_packs(args: argparse.Namespace, target: Path, agents: list[str], pro
     import artifact_audit
     reserved_skills, reserved_connectors = pack_reserved_names()
     try:
-        return packs.prepare(
+        plan = packs.prepare(
             target, agents, requested=requested, without=without, installation=installation, profiles=profiles,
             global_mode=args.global_mode, force=args.force, audit_module=artifact_audit,
             reserved_skills=reserved_skills, reserved_connectors=reserved_connectors,
-            user_servers=packs.user_scope_servers(target, home_dir(), codex_home()),
+            user_servers=packs.user_scope_servers(target, home_dir(), codex_home()), versions=pack_versions(),
         )
     except (packs.PackError, OSError) as exc:
         raise CliError(f"Pack refused before any write: {exc}") from exc
+    for pack in plan.packs:
+        for message in missing_pack_commands(pack):
+            warn(message)
+    return plan
+
+
+def pack_versions() -> dict[str, str]:
+    return {"agentsmith": VERSION, "python": "{}.{}.{}".format(*sys.version_info[:3])}
+
+
+def missing_pack_commands(pack: Any) -> list[str]:
+    """One message when programs the pack names are not on this machine; its other parts still work."""
+    def found(name: str) -> bool:
+        if name in ("soffice", "libreoffice"):  # often installed without being on PATH
+            import office_checks
+            return office_checks.find_libreoffice() is not None
+        return shutil.which(name) is not None
+
+    missing = [name for name in pack.requires.get("commands", []) if not found(name)]
+    return [f"pack {pack.name} needs {', '.join(missing)}, not found on this machine; what depends on it will not "
+            "work until you install it"] if missing else []
+
+
+def pack_requirement_findings(target: Path) -> list[dict[str, str]]:
+    """What the installed packs need and this machine lacks, read from their copies in the project."""
+    installation = load_state(target).get("installation")
+    records = installation.get("packs") if isinstance(installation, dict) else None
+    if not records:
+        return []
+    packs = packs_module()
+    findings = []
+    try:
+        for record in packs.validate_records(records):
+            pack = packs.parse_manifest(packs.snapshot(packs.plain_copy(target, record["name"])))
+            findings += [doctor_warning("pack-version-too-low", problem, "Update it, or remove the pack: agentsmith "
+                                        f"install --without-pack {pack.name}")
+                         for problem in packs.version_problems(pack, **pack_versions())]
+            findings += [doctor_warning("pack-command-missing", message, "Install the program.")
+                         for message in missing_pack_commands(pack)]
+    except (packs.PackError, OSError) as exc:
+        findings.append(doctor_warning("pack-unreadable", f"An installed pack cannot be read: {exc}",
+                                       "Install the pack again from its source folder."))
+    return findings
 
 
 def apply_packs(plan: Any, target: Path, agents: list[str], args: argparse.Namespace) -> list[Path]:
@@ -6801,7 +6844,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     unhealthy = False
     firing_counts, firing_logs = hook_firing_counts(target)
     # Findings about the project, not one agent; every agent's report carries them.
-    project_findings = managed_block_behind_default(target) + feedback_findings(target) + workspace_findings(target)
+    project_findings = managed_block_behind_default(target) + feedback_findings(target) + workspace_findings(target) \
+        + pack_requirement_findings(target)
     for agent_id in selected:
         agent = rows[agent_id]
         instructions, warnings = inspect_instructions(agent_id, agent, target)

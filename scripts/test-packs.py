@@ -849,6 +849,76 @@ class OnePackTests(PhaseTestCase):
         self.assertEqual([phase["label"] for phase in receipt["phases"]], ["pack-second-other"])
 
 
+class RequirementTests(PhaseTestCase):
+    """[requires]: a version that is too low refuses the install, a missing command only warns."""
+
+    def pack_that_requires(self, *lines: str, folder: str = "phase-src") -> Path:
+        return self.phase_pack(self.phase("first", 0), head="\n".join(["[requires]", *lines, ""]), folder=folder)
+
+    def test_a_version_that_is_too_low_is_refused_before_any_write(self) -> None:
+        for index, (line, message) in enumerate((('agentsmith = "99.0.0"', "needs AgentSmith 99.0.0 or later"),
+                                                 ('python = "99.1"', "needs Python 99.1 or later"))):
+            with self.subTest(line=line):
+                self.assert_refused_without_writes(
+                    "--pack", str(self.pack_that_requires(line, folder=f"src-{index}")), message=message)
+
+    def test_a_version_that_is_met_installs_without_a_word(self) -> None:
+        result = self.install("--pack", str(self.pack_that_requires(
+            'agentsmith = "0.8.0"', 'python = "3.11"', 'commands = ["git"]')))
+        self.assert_ok(result)
+        self.assertNotIn("needs", result.stdout + result.stderr)
+
+    def test_a_missing_command_warns_and_installs(self) -> None:
+        source = self.pack_that_requires('commands = ["git", "no-such-program-here"]')
+        for extra in (("--dry-run",), ()):
+            result = self.install("--pack", str(source), *extra)
+            self.assert_ok(result)
+            said = [line for line in (result.stdout + result.stderr).splitlines() if "no-such-program-here" in line]
+            self.assertEqual(len(said), 1, result.stdout + result.stderr)
+            self.assertIn("pack phases needs no-such-program-here, not found", said[0])
+        self.assertTrue((self.target / ".agentsmith" / "packs" / "phases").is_dir())
+
+    def test_versions_compare_as_numbers(self) -> None:
+        pack = packs.parse_manifest(packs.snapshot(self.pack_that_requires('agentsmith = "0.10.0"', 'python = "3.11"')))
+        problems = lambda agentsmith, python: packs.version_problems(pack, agentsmith=agentsmith, python=python)
+        self.assertEqual(problems("0.10.0", "3.13.1"), [])
+        self.assertEqual(problems("1.0.0", "3.11.0"), [])
+        self.assertEqual(len(problems("0.9.0", "3.13.1")), 1)
+        self.assertEqual(len(problems("0.10.0-rc.1", "3.13.1")), 1)  # a release candidate comes before its release
+        self.assertEqual(len(problems("0.9.0", "3.9.18")), 2)
+
+    def test_malformed_requirements_are_refused(self) -> None:
+        for index, line in enumerate((
+                'agentsmith = "1.0"', "agentsmith = 1", 'agentsmith = ">=0.9.0"', 'python = "3"', 'python = "three"',
+                'commands = "soffice"', 'commands = ["a b"]', 'commands = ["../x"]', 'commands = [""]',
+                'commands = ["-x"]', "commands = [1]", 'commands = ["git", "git"]', 'node = "20"')):
+            with self.subTest(line=line), self.assertRaisesRegex(packs.PackError, "requires"):
+                packs.parse_manifest(packs.snapshot(self.pack_that_requires(line, folder=f"bad-{index}")))
+
+    def test_doctor_reports_a_missing_command_and_a_version_that_is_too_low(self) -> None:
+        self.assert_ok(self.install("--pack", str(self.pack_that_requires(
+            'agentsmith = "0.8.0"', 'commands = ["no-such-program-here"]'))))
+
+        def warnings() -> dict[str, str]:
+            report = json.loads(self.run_core("doctor", "--agent", "claude", "--target", str(self.target), "--json").stdout)
+            return {item["code"]: item["message"] for item in report["claude"]["warnings"]}
+
+        found = warnings()
+        self.assertIn("no-such-program-here", found["pack-command-missing"])
+        self.assertNotIn("pack-version-too-low", found)
+        # What a downgrade of AgentSmith looks like: the installed copy asks for more than there is.
+        manifest = self.target / ".agentsmith" / "packs" / "phases" / "agentsmith-pack.toml"
+        manifest.write_text(manifest.read_text(encoding="utf-8").replace("0.8.0", "99.0.0"), encoding="utf-8")
+        self.assertIn("needs AgentSmith 99.0.0", warnings()["pack-version-too-low"])
+
+    def test_a_pack_that_is_no_longer_met_can_still_be_removed(self) -> None:
+        self.assert_ok(self.install("--pack", str(self.pack_that_requires('agentsmith = "0.8.0"'))))
+        manifest = self.target / ".agentsmith" / "packs" / "phases" / "agentsmith-pack.toml"
+        manifest.write_text(manifest.read_text(encoding="utf-8").replace("0.8.0", "99.0.0"), encoding="utf-8")
+        self.assert_ok(self.install("--without-pack", "phases"))
+        self.assertNotIn("pack-phases", self.conf.read_text(encoding="utf-8"))
+
+
 class LockTests(PackTestCase):
     def test_lock_pins_the_copy_and_install_refuses_a_different_one(self) -> None:
         self.assert_ok(self.install("--pack", str(self.make_pack())))

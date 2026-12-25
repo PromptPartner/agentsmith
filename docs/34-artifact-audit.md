@@ -90,6 +90,11 @@ license = "MIT"                  # optional
 skills = ["skills/reconcile"]    # optional; by default every skills/<name>/SKILL.md
 profile = "profile.md"           # optional; selected with --profile pack:my-pack
 
+[requires]                       # optional; every key is optional
+agentsmith = "0.9.0"             # lowest version that works
+python = "3.11"
+commands = ["soffice"]           # programs the pack starts
+
 [connectors.ledger]              # optional MCP servers
 command = "npx"
 args = ["-y", "ledger-mcp@1.2.3"]
@@ -99,6 +104,11 @@ label = "reconcile"
 command = "python3 .agentsmith/packs/my-pack/checks/reconcile.py"
 not_proven = 3                   # optional: this exit code means "nothing wrong, but not proven"
 ```
+
+**Requirements.** If AgentSmith or Python is older than `[requires]` says, the install stops before it
+writes anything. If a program is missing, the install warns and goes on, because the rest of the pack
+works without it. `agentsmith doctor` reports both. LibreOffice (`soffice`) counts as present when
+`check xlsx` can find it, also when it is not on `PATH`.
 
 **Not proven.** Some checks end without a fault and without a proof, for example when the program
 that recalculates a workbook cannot start. Such a phase can declare the exit code it uses for that,

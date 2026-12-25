@@ -132,11 +132,12 @@ class ExportTests(ExportTestCase):
         self.write(
             HEAD + 'profile = "profile.md"\n' + STDIO
             + '\n[connectors.local]\ncommand = "node"\nargs = [".agentsmith/packs/data-checks/server.js"]\n'
-            + '\n[[verify]]\nlabel = "totals"\ncommand = "python3 checks/totals.py"\n',
+            + '\n[[verify]]\nlabel = "totals"\ncommand = "python3 checks/totals.py"\n'
+            + '\n[requires]\ncommands = ["git"]\n',
             {"profile.md": b"## Data work\n", "checks/totals.py": b"print('ok')\n", "server.js": b"// server\n"},
             skill=SKILL + "3. Copy `.agentsmith/packs/data-checks/checks/totals.py`.\n")
         text = self.exported()
-        for part in ("profile overlay (profile.md)", "verify phase totals", "connector local",
+        for part in ("profile overlay (profile.md)", "verify phase totals", "[requires]", "connector local",
                      "pack file checks/totals.py", "pack file server.js", "skills/reconcile/SKILL.md:10",
                      "${LEDGER_TOKEN}", "Claude Code", "own description"):
             self.assertIn(part, text)
