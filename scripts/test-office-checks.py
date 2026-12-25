@@ -38,6 +38,8 @@ REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 PKG_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 WORKSHEET = REL_NS + "/worksheet"
 EXTERNAL = REL_NS + "/externalLink"
+A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
+OUTSIDE = ' TargetMode="External"'
 CONTENT_TYPES = (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
@@ -372,6 +374,7 @@ class RecalculationTests(Base):
         self.assertNotEqual(Path(call["source"]).resolve().parent, book.resolve().parent)
         self.assertEqual(call["source_sha"], before[0])
         self.assertIn("--headless", call["args"])
+        self.assertIn("--infilter=Calc MS Excel 2007 XML", call["args"][:call["args"].index("--convert-to")])
         self.assertEqual(call["args"][call["args"].index("--convert-to") + 1], "xlsx")
         settings = call["settings"]
         for path, name, value in (("/org.openoffice.Office.Calc/Formula/Load", "OOXMLRecalcMode", "0"),
@@ -496,6 +499,15 @@ class RecalculationTests(Base):
 
     def test_real_libreoffice_reaches_no_server(self) -> None:
         # The check refuses the workbook; then what stands around LibreOffice holds without that refusal.
+        soffice, address, seen = self.listener()
+        book = self.linked_picture(f"{address}/p.png")
+        self.assertEqual(office_checks.check_file(book, soffice=soffice)["result"], "incomplete")
+        self.assertEqual(seen, [], "the check opened a workbook with outside content")
+        status, _, detail = office_checks.recalculate(book.read_bytes(), soffice, 120)
+        self.assertEqual((status, seen), ("done", []), detail)
+
+    def listener(self) -> tuple[list[str], str, list[str]]:
+        """The real LibreOffice, the address of a listener on this machine, and the requests it gets."""
         import http.server
         import threading
         soffice = office_checks.find_libreoffice()
@@ -517,11 +529,79 @@ class RecalculationTests(Base):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
-        book = self.linked_picture(f"http://127.0.0.1:{server.server_port}/p.png")
-        self.assertEqual(office_checks.check_file(book, soffice=soffice)["result"], "incomplete")
-        self.assertEqual(seen, [], "the check opened a workbook with outside content")
-        status, _, detail = office_checks.recalculate(book.read_bytes(), soffice, 120)
-        self.assertEqual((status, seen), ("done", []), detail)
+        return soffice, f"http://127.0.0.1:{server.server_port}", seen
+
+    def page_before_workbook(self, address: str) -> Path:
+        """A web page with a picture, and a valid workbook behind it: a ZIP archive is read from its end."""
+        path = self.tmp / "page.xlsx"
+        path.write_text(f'<html><body><p>z</p><img src="{address}"></body></html><!--', encoding="utf-8")
+        with zipfile.ZipFile(build(self.tmp / "plain.xlsx", [("Data", self.FORMULAS)])) as plain, zipfile.ZipFile(path, "a") as both:
+            for name in plain.namelist():
+                both.writestr(name, plain.read(name))
+        return path
+
+    def two_main_parts(self, kind: str, page: str) -> Path:
+        """A package whose first main part is the workbook, and whose second is a Word document that loads a page."""
+        word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        types = CONTENT_TYPES.replace("</Types>", (
+            '<Default Extension="html" ContentType="text/html"/><Override PartName="/word/document.xml" ContentType='
+            '"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'))
+        return build(self.tmp / "two.xlsx", [("Data", self.FORMULAS)], extra={
+            "[Content_Types].xml": types,
+            "_rels/.rels": rels([("r1", kind, "xl/workbook.xml", ""), ("r2", REL_NS + "/officeDocument", "word/document.xml", "")]),
+            "word/document.xml": f'<w:document xmlns:w="{word}" xmlns:r="{REL_NS}"><w:body><w:altChunk r:id="h"/><w:p/></w:body></w:document>',
+            "word/_rels/document.xml.rels": rels([("h", REL_NS + "/aFChunk", "page.html", "")]), "word/page.html": page})
+
+    def test_a_file_that_is_also_another_format_is_refused(self) -> None:
+        books = {"page before the workbook": lambda: self.page_before_workbook("http://192.0.2.1/p.png"),
+                 "only a made-up main type": lambda: build(self.tmp / "made-up.xlsx", [("Data", self.FORMULAS)], extra={
+                     "_rels/.rels": rels([("r1", "urn:x/officeDocument", "xl/workbook.xml", "")])}),
+                 "made-up main type": lambda: self.two_main_parts("urn:x/officeDocument", "x"),
+                 "two main parts": lambda: self.two_main_parts(REL_NS + "/officeDocument", "x")}
+        for name, make in books.items():
+            with self.subTest(case=name):
+                self.assertEqual(self.check(make())["result"], "error")
+        self.assertEqual(self.calls(), [])
+
+    def test_libreoffice_reads_the_copy_as_a_workbook_only(self) -> None:
+        # Left to choose, LibreOffice opens these as a web page or a Word document and loads the picture. The
+        # proxy and the sandbox are off, so the import filter alone has to hold.
+        soffice, address, seen = self.listener()
+        settings = tuple(item for item in office_checks.PROFILE_SETTINGS if "Inet" not in item[0])
+        picture = self.tmp / "local.png"
+        picture.write_bytes(b"x" * 64)
+
+        def was_read() -> bool:
+            return picture.stat().st_atime != 1e9
+
+        os.utime(picture, (1e9, 1.7e9))
+        picture.read_bytes()
+        can_tell = was_read()  # some file systems do not record reads
+        books = {"page, web picture": lambda: self.page_before_workbook(address + "/p.png"),
+                 "page, local picture": lambda: self.page_before_workbook(picture.as_uri()),
+                 "Word part": lambda: self.two_main_parts("urn:x/officeDocument", f'<html><body><img src="{address}/w.png"></body></html>')}
+        with mock.patch.object(office_checks, "PROFILE_SETTINGS", settings), mock.patch.object(office_checks, "SANDBOX", "/no-such-program"):
+            for name, make in books.items():
+                with self.subTest(case=name):
+                    seen.clear()
+                    data = make().read_bytes()
+                    os.utime(picture, (1e9, 1.7e9))
+                    office_checks.recalculate(data, soffice, 120)
+                    self.assertEqual(seen, [])
+                    self.assertFalse(can_tell and was_read(), "LibreOffice read a local file named in the workbook")
+
+    def test_macro_workbooks_and_templates_are_still_recalculated(self) -> None:
+        soffice = office_checks.find_libreoffice()
+        if soffice is None:
+            self.skipTest("LibreOffice is not installed here; the formats were not recalculated")
+        normal = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
+        for suffix, kind in (("xlsm", "application/vnd.ms-excel.sheet.macroEnabled.main+xml"),
+                             ("xltx", "application/vnd.openxmlformats-officedocument.spreadsheetml.template.main+xml")):
+            with self.subTest(suffix=suffix):
+                book = build(self.tmp / f"book.{suffix}", [("Data", '<c r="A1"><v>2</v></c><c r="B1"><f>A1*3</f><v>7</v></c>')],
+                             extra={"[Content_Types].xml": CONTENT_TYPES.replace(normal, kind)})
+                report = office_checks.check_file(book, soffice=soffice)
+                self.assertEqual((report["recalculation"]["status"], self.codes(report)), ("done", ["stale-value"]), report)
 
     def test_find_libreoffice_searches_path_then_install_folders(self) -> None:
         bin_dir = self.tmp / "bin"
@@ -804,11 +884,9 @@ class OtherProgramsTests(Base):
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 P_NS = "http://schemas.openxmlformats.org/presentationml/2006/main"
-A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
 W14_NS = "http://schemas.microsoft.com/office/word/2010/wordml"
 W15_NS = "http://schemas.microsoft.com/office/word/2012/wordml"
 MC_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006"
-OUTSIDE = ' TargetMode="External"'
 
 
 def package(path: Path, parts: dict[str, str]) -> Path:

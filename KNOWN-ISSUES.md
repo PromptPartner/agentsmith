@@ -3,6 +3,17 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-25 — `check xlsx` in v0.8.0 could make LibreOffice contact a server named in a workbook. Fixed in
+  v0.9.0. Until you have v0.9.0, do not run `check xlsx` on files you do not trust. (In v0.8.0 the command
+  worked, but the help did not list it.) Found in review and reproduced with a local listener, in two steps.
+  First, LibreOffice loads linked pictures when it opens a workbook, and the check did not look for them. Now a
+  workbook with any relationship out of the package is not recalculated, unless only hyperlinks use it.
+  Second, LibreOffice chose the file format itself, so a file that also reads as a web page or a Word
+  document could still contact a server, or make LibreOffice read a local file. Now LibreOffice must read the
+  copy as a workbook, and the check refuses a file that does not start as a ZIP archive or that names
+  its main part in an unclear way. LibreOffice also gets a proxy that does not exist, and on macOS
+  runs without network.
+
 - [x] 2026-12-25 — Found in review of the office checks. Fixed, each with a test that failed first:
   `check xlsx` missed amounts stored as text when the total was filled across or down, and stopped reading
   totals at 100,000 columns without saying so; it failed a correct workbook whose column heading is a
@@ -10,14 +21,6 @@ been authorized, so the entries are kept here.
   crafted files kept the checks busy for up to a minute; and `check docx` and `check pptx` failed linked
   pictures that also have a stored copy in the older VML form, and sentences such as "Click to add a
   user to the group".
-
-- [x] 2026-12-25 — Found in review of the office checks and reproduced with a local listener: `check xlsx`
-  let a workbook contact a server. LibreOffice loads linked pictures when it opens a workbook, and the
-  check looked only for links to other workbooks, `xl/connections.xml` and three functions in cells.
-  A picture typed as a hyperlink, an id used twice and an odd `TargetMode` were loaded as well. Fixed: a
-  workbook with any relationship out of the package is not recalculated, unless only hyperlinks use it;
-  defined names, conditional formats and validation rules are searched too. LibreOffice also gets a
-  proxy that does not exist, and on macOS runs without network. The check ran but was not yet listed in the help.
 
 - [ ] 2026-12-25 — Found by running `check xlsx` on real workbooks: LibreOffice counts `TRUE` as 1 in
   `SUBTOTAL(109, Table[Column])` over a column of logical values, and Excel skips it, so a correct

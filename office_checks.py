@@ -51,6 +51,7 @@ RATIO_GRACE_BYTES = 1024 * 1024
 MAX_LISTED = 50  # findings listed per code; the rest are counted
 MAX_SHOWN_CHARS = 120
 DEFAULT_TIMEOUT = 180
+ZIP_MAGIC = b"PK\x03\x04"
 CFB_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")  # password-protected .xlsx and legacy .xls
 
 ERROR_VALUES = frozenset({"#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A", "#NUM!", "#NULL!", "#SPILL!", "#CALC!"})
@@ -175,6 +176,9 @@ class Package:
     def __init__(self, data: bytes, kind: str = "xlsx") -> None:
         if data[:8] == CFB_MAGIC:
             raise WorkbookError(f"this is a password-protected or legacy .{kind[:3]} file; save it as .{kind} without a password")
+        if data[:4] != ZIP_MAGIC:
+            # A ZIP archive is read from its end, so another format, such as a web page, can stand before it.
+            raise WorkbookError(f"not {ARTICLE[kind]} .{kind} file (it does not start as a ZIP archive)")
         try:
             self.zip = zipfile.ZipFile(io.BytesIO(data))
             infos = self.zip.infolist()
@@ -570,14 +574,16 @@ class _SheetTarget:
         return None
 
 
+MAIN_PART_TYPES = frozenset({  # ISO/IEC 29500, the transitional and the strict form
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument",
+    "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument",
+})
+
+
 class Workbook:
     def __init__(self, data: bytes) -> None:
         self.package = Package(data)
-        root_rels = self.package.relationships("")
-        main = next((target for kind, target, external in root_rels.values()
-                     if kind.endswith("/officeDocument") and not external), None)
-        if not main or not self.package.has(main):
-            raise WorkbookError("not an .xlsx file (no workbook part)")
+        main = self._main_part()
         self.main = main
         self.rels = self.package.relationships(main)
         tree = self.package.xml(main)
@@ -603,6 +609,20 @@ class Workbook:
             raise WorkbookError("refused: two sheets share one part of the package")
         self.sheet_names = {sheet["name"].casefold() for sheet in self.sheets}
         self._shared: list[str] | None = None
+
+    def _main_part(self) -> str:
+        """The one part the package names as its document. Every entry is counted, also one with a made-up type or
+        a repeated id: another program might follow the entry this check would leave out."""
+        if self.package.has("_rels/.rels"):
+            kinds = [item.get("Type", "") for item in self.package.xml("_rels/.rels").iter() if local(item.tag) == "Relationship"]
+            kinds = [kind for kind in kinds if kind.strip().casefold().endswith("/officedocument")]
+            if len(kinds) > 1:
+                raise WorkbookError("refused: the package names more than one main part")
+            if kinds and kinds[0] in MAIN_PART_TYPES:
+                for kind, target, external in self.package.relationships("").values():
+                    if kind == kinds[0] and not external and self.package.has(target):
+                        return target
+        raise WorkbookError("not an .xlsx file (no workbook part)")
 
     def cells(self, on_cell: Callable[[Cell], None], on_rule: Callable[[str, str], None] | None = None) -> None:
         for sheet in self.sheets:
@@ -1452,6 +1472,9 @@ def check_document(path: Path, kind: str, *, allow: frozenset[str] = frozenset()
 
 # --- LibreOffice ------------------------------------------------------------------------------------
 
+# Left to choose, LibreOffice looks at the content, and may open a web page or a Word document that this check
+# never looked at. The name is LibreOffice's own for .xlsx, .xlsm and .xltx.
+IMPORT_FILTER = "--infilter=Calc MS Excel 2007 XML"
 SANDBOX = "/usr/bin/sandbox-exec"
 NO_NETWORK = "(version 1)(allow default)(deny network* (remote ip))(deny network* (local ip))"
 
@@ -1537,7 +1560,7 @@ def recalculate(data: bytes, soffice: list[str], timeout: int) -> tuple[str, byt
         (profile / "user").mkdir(parents=True)
         (profile / "user" / "registrymodifications.xcu").write_text(profile_settings(), encoding="utf-8")
         command = [*soffice, "--headless", "--norestore", "--nolockcheck", "--nodefault", "--nologo",
-                   f"-env:UserInstallation={profile.as_uri()}", "--convert-to", "xlsx", "--outdir", str(out), str(source)]
+                   f"-env:UserInstallation={profile.as_uri()}", IMPORT_FILTER, "--convert-to", "xlsx", "--outdir", str(out), str(source)]
         # The last layer, where it costs nothing: macOS can take the network away from one program. When the
         # sandbox cannot start (inside another sandbox, for example), LibreOffice runs without it.
         sandboxed = sys.platform == "darwin" and os.access(SANDBOX, os.X_OK)
