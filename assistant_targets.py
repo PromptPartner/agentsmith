@@ -293,10 +293,12 @@ def openclaw_add(data: dict[str, Any], servers: dict[str, Any], plugin: str | No
     entries = _child(plugins, "entries", {}, "plugins.entries", created)
     if PLUGIN in entries and not owned.get("plugin"):
         raise NotEditable(f"it already has a plugin entry {PLUGIN} that AgentSmith did not write")
-    entries[PLUGIN] = {"enabled": True}
+    entry = entries.get(PLUGIN)
+    entries[PLUGIN] = {**(entry if isinstance(entry, dict) else {}), "enabled": True}  # its other settings are the person's
     paths = _child(_child(plugins, "load", {}, "plugins.load", created), "paths", [], "plugins.load.paths", created)
     if plugin not in paths:
         paths.append(plugin)
+        owned["path"] = True  # one that was there before stays after an uninstall
     allow = plugins.get("allow")
     if allow is not None and not isinstance(allow, list):
         raise NotEditable("plugins.allow does not have the expected form")
@@ -321,9 +323,10 @@ def openclaw_remove(data: dict[str, Any], owned: dict[str, Any], *, guard_only: 
     if owned.get("plugin"):
         if isinstance(at("plugins.entries"), dict):
             at("plugins.entries").pop(PLUGIN, None)
-        for name, value in (("plugins.load.paths", owned["plugin"]), ("plugins.allow", PLUGIN)):
+        for name, value, ours in (("plugins.load.paths", owned["plugin"], owned.get("path")),
+                                  ("plugins.allow", PLUGIN, owned.get("allow"))):
             items = at(name)
-            if isinstance(items, list) and value in items and (name != "plugins.allow" or owned.get("allow")):
+            if ours and isinstance(items, list) and value in items:
                 items.remove(value)
     for name in sorted(owned.get("created", []), key=lambda item: -item.count(".")):
         if at(name) in ({}, []):

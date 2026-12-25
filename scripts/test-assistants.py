@@ -627,6 +627,20 @@ class OwnershipTests(Fixture):
                         self.assertEqual(rules.read_bytes(), original)
                         self.assertEqual(self.backups, [])
 
+    def test_plugin_settings_and_a_load_path_of_the_person_survive(self):
+        plugin = str(self.home / ".agentsmith" / "guard" / "openclaw-plugin")
+        self.write_config({**CONFIG, "plugins": {"load": {"paths": [plugin, "/mine"]}}})
+        self.openclaw("--with-guard")
+        data = json.loads(self.config.read_text(encoding="utf-8"))
+        data["plugins"]["entries"][PLUGIN]["config"] = {"note": "mine"}
+        self.write_config(data)
+        self.openclaw("--with-guard")
+        data = json.loads(self.config.read_text(encoding="utf-8"))
+        self.assertEqual(data["plugins"]["entries"][PLUGIN], {"enabled": True, "config": {"note": "mine"}})
+        self.ok("install", "--agent", "openclaw", "--uninstall")
+        data = json.loads(self.config.read_text(encoding="utf-8"))
+        self.assertEqual(data["plugins"], {"load": {"paths": [plugin, "/mine"]}})
+
 
 class PluginTests(Fixture):
     """The written plugins, with the real guard process behind them."""
