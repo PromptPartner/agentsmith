@@ -82,6 +82,10 @@ GLOBAL_INSTRUCTION_TARGETS: dict[str, tuple[str, str]] = {
     "pi": ("pi_home", "AGENTS.md"),
     "freehand": ("freehand_home", "AGENTS.md"),
 }
+# Personal assistants (experimental): their own group, outside every group above. Only install and
+# doctor accept them, and never together with a coding agent (see assistant_targets.py).
+ASSISTANT_IDS = ("openclaw", "hermes")
+ASSISTANT_GROUP = "assistant"
 SAFETY_MODES = ("cautious", "trusted", "container")
 # The native settings each safety mode writes. Container keeps human approval but turns off the
 # Codex sandbox: bubblewrap cannot create user namespaces in a default Docker container, so the
@@ -137,6 +141,7 @@ RUNTIME_FILES = (
     ".agentsmith/eval_scenarios.py",
     ".agentsmith/packs.py",
     ".agentsmith/eval_skills.py",
+    ".agentsmith/assistant_targets.py",
 )
 
 
@@ -246,6 +251,8 @@ def resolve_agents(agent_values: Iterable[str] | None, platform: str | None) -> 
     for value in requested:
         choices = GROUPS.get(value, (value,))
         for choice in choices:
+            if choice in (*ASSISTANT_IDS, ASSISTANT_GROUP):
+                raise CliError(f"'{choice}' is a personal assistant. Only 'install' and 'doctor' accept it, on its own.")
             if choice not in AGENT_IDS:
                 raise CliError(f"Unknown agent or group '{value}'. Run 'agentsmith agents list'.")
             if choice not in expanded:
@@ -683,6 +690,22 @@ def reconcile_markdown(path: Path, block: str, *, force: bool, dry_run: bool) ->
     ok(f"reconciled managed instructions in {path}{suffix}")
 
 
+def without_managed_block(raw: bytes, markers: tuple[str, str]) -> bytes:
+    """The document without its managed block. Works on bytes so the user's text survives exactly, line
+    endings included. Install wrote the block with one line break before it (when text preceded it)
+    and one after; those go too."""
+    newline = b"\r\n" if b"\r\n" in raw else b"\n"
+    begin, end = (marker.encode("utf-8") for marker in markers)
+    start = raw.find(begin)
+    finish = raw.find(end, start) + len(end)
+    before, after = raw[:start], raw[finish:]
+    if after.startswith(newline):
+        after = after[len(newline):]
+    if before.endswith(newline):
+        before = before[:-len(newline)]
+    return before + after
+
+
 def remove_managed_markdown(path: Path, *, dry_run: bool) -> None:
     if not path.exists():
         return
@@ -694,19 +717,7 @@ def remove_managed_markdown(path: Path, *, dry_run: bool) -> None:
         say(f"DRY RUN — would remove managed instructions from {path}")
         return
     backup(path)
-    # Work on bytes so the user's text survives exactly, line endings included. Install wrote the
-    # block with one line break before it (when text preceded it) and one after; remove those too.
-    raw = path.read_bytes()
-    newline = b"\r\n" if b"\r\n" in raw else b"\n"
-    begin, end = (marker.encode("utf-8") for marker in markers)
-    start = raw.find(begin)
-    finish = raw.find(end, start) + len(end)
-    before, after = raw[:start], raw[finish:]
-    if after.startswith(newline):
-        after = after[len(newline):]
-    if before.endswith(newline):
-        before = before[:-len(newline)]
-    remaining = before + after
+    remaining = without_managed_block(path.read_bytes(), markers)
     if not remaining:
         path.unlink()  # the file held nothing but the block
     else:
@@ -2121,7 +2132,8 @@ def copy_runtime(target: Path, *, dry_run: bool) -> Path:
                             "ci_watch.py", "factory.py", "risk_map.py", "lenses.py", "inbox.py",
                             "guard.py", "guard_core.py", "guard_install.py",
                             "artifact_audit.py", "office_checks.py", "eval_stats.py",
-                            "eval_scenarios.py", "checks.py", "packs.py", "eval_skills.py"):
+                            "eval_scenarios.py", "checks.py", "packs.py", "eval_skills.py",
+                            "assistant_targets.py"):
             helper_source = ROOT / helper_name
             if helper_source.exists():
                 contained_copy(helper_source, destination.parent / helper_name)
@@ -4491,6 +4503,109 @@ def packs_module() -> Any:
     return packs
 
 
+def assistant_module() -> Any:
+    """assistant_targets, found like guard_install: beside this file, in the installed runtime, or in the build."""
+    guard_module()  # adds this file's folder to the import path where that is needed
+    import assistant_targets
+    return assistant_targets
+
+
+def assistant_selection(args: argparse.Namespace) -> list[str]:
+    """The personal assistants --agent names, or [] when it names none."""
+    requested = csv(args.agent or [])
+    known = {ASSISTANT_GROUP: ASSISTANT_IDS, **{name: (name,) for name in ASSISTANT_IDS}}
+    if not any(value in known for value in requested):
+        return []
+    if getattr(args, "platform", None) or any(value not in known for value in requested):
+        raise CliError("OpenClaw and Hermes are personal assistants: select them on their own "
+                       "(--agent openclaw, hermes or assistant), without a coding agent")
+    return list(dict.fromkeys(agent for value in requested for agent in known[value]))
+
+
+def assistant_host(args: argparse.Namespace | None) -> Any:
+    import artifact_audit
+
+    def render_rules(path: Path, target: Path, profiles: list[str]) -> tuple[list[str], bytes, bytes]:
+        selected = [selector for selector, _ in resolve_profiles(profiles, target)]
+        block = build_instructions(args, selected, True, recover_identity([path]), target)
+        # The source comments of core/ and profiles/ say nothing to an assistant, and Hermes drops a file
+        # with a comment that names, for example, "system". The block's own three marker lines stay.
+        head, metadata, *body = block.split("\n")
+        body = [line for line in body[:-1] if not re.fullmatch(r"<!--.*-->", line.strip())] + body[-1:]
+        block = "\n".join([head, metadata, *body])
+        return selected, *render_profile_switch_document(path, block)
+
+    def strip_rules(raw: bytes) -> bytes | None:
+        markers = managed_markers(raw.decode("utf-8", "replace"))
+        return without_managed_block(raw, markers) if markers else None
+
+    def project_managed(target: Path) -> bool:
+        installation = load_state(target).get("installation")
+        return isinstance(installation, dict) and installation.get("scope") == "project"
+    return assistant_module().Host(
+        home=Path(os.path.realpath(home_dir())), source=ROOT, skills=BUNDLED_ROOT / "skills", env=os.environ,
+        python=guard_python, write_bytes=atomic_write_bytes, contained=contained_writes,
+        link_problem=contained_link_problem, project_managed=project_managed, render_rules=render_rules,
+        strip_rules=strip_rules, servers=mcp_source, audit=lambda path: artifact_audit.audit("skill", path),
+        say=say, ok=ok, warn=warn,
+    )
+
+
+# Install options that mean something for OpenClaw and Hermes; any other one is refused by name.
+ASSISTANT_OPTIONS = frozenset({
+    "agent", "platform", "command", "target", "profile", "operator_name", "operator_role", "operator_bio", "tracker",
+    "tracker_writes", "tier", "with_skills", "with_mcp", "with_guard", "without_guard", "dry_run", "uninstall",
+})
+
+
+def cmd_install_assistants(args: argparse.Namespace, agents: list[str]) -> int:
+    """`install` for OpenClaw and Hermes (experimental)."""
+    flags = argparse.ArgumentParser(add_help=False)
+    add_common_install_flags(flags)
+    for action in flags._actions:
+        if action.dest not in ASSISTANT_OPTIONS and getattr(args, action.dest, action.default) != action.default:
+            raise CliError(f"{action.option_strings[0]} does not apply to OpenClaw and Hermes")
+    if args.target and len(agents) > 1:
+        raise CliError("--target names one folder; install OpenClaw and Hermes one at a time to use it")
+    writes = args.profile or args.with_skills or args.with_mcp or args.with_guard
+    if (args.without_guard or args.uninstall) and writes:
+        raise CliError("--without-guard and --uninstall only remove; run them without --profile and --with-... options")
+    module, host, code = assistant_module(), assistant_host(args), 0
+    try:
+        for agent in agents:
+            if args.uninstall or args.without_guard:
+                code |= module.uninstall(host, agent, target=args.target, guard_only=not args.uninstall,
+                                         dry_run=args.dry_run)
+            else:
+                code |= module.install(host, agent, target=args.target, profiles=csv(args.profile),
+                                       with_skills=args.with_skills, mcp=csv(args.with_mcp),
+                                       with_guard=args.with_guard, dry_run=args.dry_run)
+    except (module.AssistantError, OSError) as exc:
+        raise CliError(str(exc)) from exc
+    return code
+
+
+def cmd_doctor_assistants(args: argparse.Namespace, agents: list[str]) -> int:
+    if args.target:
+        raise CliError("--target does not apply to OpenClaw and Hermes; doctor checks every recorded folder")
+    module, host = assistant_module(), assistant_host(None)
+    try:
+        result = {agent: module.inspect(host, agent) for agent in agents}
+    except (module.AssistantError, OSError) as exc:
+        raise CliError(str(exc)) from exc
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        for agent, report in result.items():
+            print(f"{module.NAMES[agent]} (experimental): {report['state']}")
+            for label, value in (("rules in", ", ".join(report["targets"]) or "none"), ("skills", report["skills"]),
+                                 ("MCP servers", ", ".join(report["mcp"]) or "none"), ("guard", report["guard"]["state"])):
+                print(f"  {label}: {value}")
+            for item in report["warnings"]:
+                print(f"  WARN {item['code']}: {item['message']} {item['recommendation']}")
+    return 1 if args.strict and any(report["warnings"] for report in result.values()) else 0
+
+
 def pack_host() -> Any:
     def remove_tree(path: Path) -> None:
         guard_write(path)
@@ -5310,6 +5425,9 @@ def install_destinations(target: Path, agents: list[str], profiles: list[str], a
 
 
 def cmd_install(args: argparse.Namespace) -> int:
+    assistants = assistant_selection(args)
+    if assistants:
+        return cmd_install_assistants(args, assistants)
     agents = resolve_agents(args.agent, args.platform)
     if args.self_update:
         return self_update(args)
@@ -5533,6 +5651,9 @@ def cmd_agents_list(args: argparse.Namespace) -> int:
             f"{skills_tools.get('mcp',{}).get('client_support','unknown'):<12} "
             f"{native_runtime.get('hooks',{}).get('client_support','unknown')}"
         )
+    print(f"\nPersonal assistants (experimental; install and doctor only, on their own; group: {ASSISTANT_GROUP}):")
+    for assistant in registry.get("assistants", []):
+        print(f"{assistant['id']:<17} {assistant['name']}")
     return 0
 
 
@@ -5542,8 +5663,11 @@ def compatibility_rows(selected: list[str] | None = None) -> list[dict[str, Any]
 
 
 def cmd_compatibility(args: argparse.Namespace) -> int:
-    selected = resolve_agents(args.agent, None) if args.agent else None
-    rows = compatibility_rows(selected)
+    assistants = assistant_selection(args)
+    if assistants:
+        rows = [row for row in load_registry().get("assistants", []) if row["id"] in assistants]
+    else:
+        rows = compatibility_rows(resolve_agents(args.agent, None) if args.agent else None)
     payload = {
         "contract_version": load_registry().get("contract_version"),
         "python": ">=3.11",
@@ -6780,6 +6904,9 @@ def hook_firing_report(target: Path, hooks: dict[str, Any], counts: dict[str, in
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
+    assistants = assistant_selection(args)
+    if assistants:
+        return cmd_doctor_assistants(args, assistants)
     selected = resolve_agents(args.agent, args.platform)
     target = Path(args.target or os.getcwd()).resolve()
     rows = {row["id"]: row for row in compatibility_rows(selected)}
@@ -10574,7 +10701,8 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
 
 
 def add_common_install_flags(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--agent", action="append", help="agent ID/group; repeatable or comma-separated")
+    parser.add_argument("--agent", action="append", help="agent ID/group; repeatable or comma-separated. Experimental: openclaw, hermes "
+                             "or assistant (both), on their own")
     parser.add_argument("--platform", choices=("claude", "codex", "both"), help="deprecated alias for --agent")
     parser.add_argument(
         "--profile", action="append",

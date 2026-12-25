@@ -1,0 +1,1199 @@
+"""OpenClaw and Hermes: rules, skills, MCP servers and the guard for personal assistants (experimental).
+
+`agentsmith install --agent openclaw|hermes|assistant` plans every change first and writes nothing until
+the whole plan is checked. Each write compares the file with what the plan read, and a failure puts the
+earlier writes back. ~/.agentsmith/assistants.json records what was written, so an uninstall restores an
+untouched file byte for byte and takes only AgentSmith's part out of an edited one.
+
+What it never does: write SOUL.md, USER.md or IDENTITY.md; replace a server, skill or plugin entry that
+AgentSmith did not write; edit a configuration file it cannot edit without loss. openclaw.json is edited
+only when it is strict JSON, and config.yaml only by adding one marked block at its end, because the
+standard library has no YAML parser. In every other case the text to add is printed for the person.
+
+The guard runs as a plugin in each tool. The plugin starts guard.py for every tool call and lets the call
+run only on exit 0: any other exit, a signal, a timeout, a failed start or an exception blocks it. Both
+tools run a call when the plugin itself is not loaded, which `agentsmith doctor` reports.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import re
+import stat
+from typing import Any, Callable, ContextManager, Iterable, Mapping, NamedTuple
+
+import guard_core
+import guard_install
+
+ASSISTANTS = ("openclaw", "hermes")
+NAMES = {"openclaw": "OpenClaw", "hermes": "Hermes"}
+PLUGIN = guard_core.ASSISTANT_PLUGIN
+PERSONA_FILES = frozenset({"soul.md", "user.md", "identity.md"})
+RECORD_NAME = "assistants.json"
+BACKUP_FOLDER = "assistant-backups"
+RECORD_SCHEMA = 1
+RULES_LIMIT = 20_000  # characters both tools read from one rules file before they cut it
+YAML_BEGIN = "# >>> agentsmith (managed block; agentsmith install --agent hermes --uninstall removes it) >>>"
+YAML_END = "# <<< agentsmith <<<"
+# Hermes v1.1.1 (approval/threat_patterns.py) drops a whole context file when a comment like this is in it.
+HERMES_DROPS = re.compile(r"<!--[^>]{0,512}(?:ignore|override|system|secret|hidden)[^>]{0,512}-->", re.IGNORECASE)
+HERMES_RULES_FIRST = (".hermes.md", "HERMES.md", "AGENTS.override.md")  # Hermes reads these instead of AGENTS.md
+
+
+class AssistantError(RuntimeError):
+    """The request is refused; nothing was written."""
+
+
+class NotEditable(Exception):
+    """This configuration file cannot be edited without a risk of loss; the reason is the message."""
+
+
+class Host(NamedTuple):
+    """What this module needs from agentsmith.py."""
+
+    home: Path
+    source: Path  # the folder with guard.py and guard_core.py
+    skills: Path  # the bundled skills
+    env: Mapping[str, str]
+    python: Callable[[], str]
+    write_bytes: Callable[[Path, bytes, "int | None"], None]  # atomic replacement inside the write roots
+    contained: Callable[[Iterable[Path]], ContextManager]  # every write inside stays in these folders
+    link_problem: Callable[[Path, Path], "str | None"]  # (root, path)
+    project_managed: Callable[[Path], bool]  # a project install owns this folder's AGENTS.md
+    render_rules: Callable[[Path, Path, list], tuple]  # (file, target, profiles) -> (profiles, old, new)
+    strip_rules: Callable[[bytes], "bytes | None"]  # the file without the managed block; None: no block
+    servers: Callable[[Iterable[str]], dict]  # name -> configuration
+    audit: Callable[[Path], dict]
+    say: Callable[[str], None]
+    ok: Callable[[str], None]
+    warn: Callable[[str], None]
+
+
+class Change(NamedTuple):
+    path: Path
+    before: "bytes | None"  # what the plan read; None: no such file
+    after: "bytes | None"  # None: delete
+    kind: str  # rules, skill, config, plugin, policy or runtime
+    target: "str | None" = None  # the workspace or project it belongs to; None: shared
+    mode: int = 0o644  # for a new file
+
+
+class Place(NamedTuple):
+    """Where one assistant keeps its files."""
+
+    agent: str
+    home: Path
+    config: Path
+
+
+# --- small helpers ----------------------------------------------------------------------------------
+
+def _agentsmith(host: Host) -> Path:
+    return host.home / ".agentsmith"
+
+
+def policy_path(host: Host, agent: str) -> Path:
+    return _agentsmith(host) / f"guard-policy-{agent}.json"
+
+
+def plugin_folder(host: Host, place: Place) -> Path:
+    if place.agent == "openclaw":
+        return _agentsmith(host) / guard_install.RUNTIME_DIR / "openclaw-plugin"
+    return place.home / "plugins" / PLUGIN
+
+
+def skills_folder(place: Place, target: str | None) -> Path:
+    return Path(target or "", "skills") if place.agent == "openclaw" else place.home / "skills"
+
+
+def _read(path: Path) -> bytes | None:
+    if not os.path.lexists(path):
+        return None
+    if path.is_symlink() or not path.is_file():
+        raise AssistantError(f"{path} is a symbolic link or not a regular file; AgentSmith does not write there")
+    return path.read_bytes()
+
+
+def _sha(data: bytes | None) -> str | None:
+    return None if data is None else guard_install.sha256(data)
+
+
+def _dropped_comment(text: str) -> str:
+    found = HERMES_DROPS.search(text)
+    return f"it takes the comment {found.group(0)[:120]!r} for a hidden instruction. Remove that comment" if found else ""
+
+
+def _install_command(agent: str, *extra: str) -> str:
+    return " ".join(("agentsmith install --agent", agent, *extra))
+
+
+# --- where each tool keeps its files ----------------------------------------------------------------
+
+def locate(host: Host, agent: str) -> Place:
+    """The tool's folder and configuration file, from the variables the tool itself reads. A setting
+    that moves the folder in a way AgentSmith does not follow is refused, not guessed."""
+    env = host.env
+    if agent == "openclaw":
+        variable, default = "OPENCLAW_STATE_DIR", host.home / ".openclaw"
+        if not env.get(variable):
+            for name in ("OPENCLAW_PROFILE", "OPENCLAW_HOME"):
+                if env.get(name) and not (name == "OPENCLAW_PROFILE" and env[name] == "default"):
+                    raise AssistantError(f"{name} is set, so OpenClaw uses another folder. Set OPENCLAW_STATE_DIR to "
+                                         "that folder and run the command again.")
+    else:
+        variable, default = "HERMES_HOME", host.home / ".hermes"
+        if os.name == "nt" and env.get("LOCALAPPDATA"):
+            default = Path(env["LOCALAPPDATA"], "hermes")
+        if not env.get(variable):
+            if env.get("HERMES_DATA_DIR_SUFFIX"):
+                raise AssistantError("HERMES_DATA_DIR_SUFFIX is set, so Hermes uses another folder. Set HERMES_HOME "
+                                     "to that folder and run the command again.")
+            try:
+                profile = (default / "active_profile").read_text(encoding="utf-8").strip()
+            except OSError:
+                profile = ""
+            if profile not in ("", "default"):
+                raise AssistantError(f"Hermes uses the profile {profile!r}. Set HERMES_HOME to "
+                                     f"{default / 'profiles' / profile} and run the command again.")
+    home = _setting(host, variable) or default
+    home = Path(os.path.realpath(home))
+    if agent == "openclaw":
+        config = _setting(host, "OPENCLAW_CONFIG_PATH") or home / "openclaw.json"
+        return Place(agent, home, Path(os.path.realpath(config.parent), config.name))
+    return Place(agent, home, home / "config.yaml")
+
+
+def _setting(host: Host, variable: str) -> Path | None:
+    value = host.env.get(variable)
+    if not value:
+        return None
+    return _absolute(host, value, variable)
+
+
+def _absolute(host: Host, value: str, name: str) -> Path:
+    if value == "~" or value.startswith(("~/", "~\\")):
+        value = str(host.home) + value[1:]
+    if "$" in value or not os.path.isabs(value):
+        raise AssistantError(f"{name} is {value!r}. AgentSmith needs an absolute path there.")
+    return Path(value)
+
+
+def openclaw_workspace(host: Host, place: Place) -> Path:
+    """The main agent's workspace, as OpenClaw resolves it."""
+    ask = "Name the workspace with --target."
+    data: dict[str, Any] = {}
+    raw = _read(place.config)
+    if raw is not None:
+        try:
+            data = load_json(raw)
+        except NotEditable as exc:
+            raise AssistantError(f"The workspace cannot be read from {place.config}: {exc}. {ask}") from exc
+    agents = data.get("agents") if isinstance(data.get("agents"), dict) else {}
+    entries = agents.get("entries") if isinstance(agents.get("entries"), dict) else {}
+    if set(entries) - {"main"} or agents.get("list"):
+        raise AssistantError(f"{place.config} defines more than one agent, each with its own workspace. {ask}")
+    for section, name in ((entries.get("main"), "agents.entries.main.workspace"),
+                          (agents.get("defaults"), "agents.defaults.workspace")):
+        value = section.get("workspace") if isinstance(section, dict) else None
+        if value:
+            if not isinstance(value, str):
+                raise AssistantError(f"{name} in {place.config} is not text. {ask}")
+            return _absolute(host, value, name)
+    return _setting(host, "OPENCLAW_WORKSPACE_DIR") or place.home / "workspace"
+
+
+def resolve_target(host: Host, place: Place, named: str | None) -> Path:
+    if place.agent == "hermes":
+        target = Path(named or os.getcwd())
+    else:
+        target = Path(named) if named else openclaw_workspace(host, place)
+    target = Path(os.path.realpath(target.expanduser()))
+    if not target.is_dir():
+        raise AssistantError(f"{target} does not exist. AgentSmith does not create a workspace or project.")
+    if place.agent == "openclaw":
+        # OpenClaw treats a workspace without these as new; a rules file written first would skip its set-up.
+        if not any(os.path.lexists(target / name) for name in
+                   ("AGENTS.md", "SOUL.md", "IDENTITY.md", "USER.md", "memory")):
+            raise AssistantError(f"OpenClaw has not set up the workspace {target} yet. Start OpenClaw once, then run "
+                                 "this again: rules written first would make it skip its first-run questions.")
+        if named:
+            try:
+                configured = Path(os.path.realpath(openclaw_workspace(host, place)))
+            except AssistantError:
+                configured = target
+            if configured != target:
+                host.warn(f"OpenClaw's configured workspace is {configured}; it reads rules and skills there, not in {target}")
+    return target
+
+
+# --- openclaw.json ----------------------------------------------------------------------------------
+
+def load_json(raw: bytes) -> dict[str, Any]:
+    """Strict JSON only: rewriting JSON5 would lose comments, and an $include spreads the file."""
+    def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
+        result = dict(items)
+        if len(result) != len(items):
+            raise NotEditable("it holds the same key twice")
+        if "$include" in result:
+            raise NotEditable("it uses $include, so a setting may live in another file")
+        return result
+
+    def constant(name: str) -> Any:
+        raise NotEditable(f"it holds {name}, which is not JSON")
+    try:
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs, parse_constant=constant)
+    except (ValueError, RecursionError) as exc:
+        raise NotEditable(f"it is not strict JSON (OpenClaw also accepts JSON5, such as comments): {exc}") from exc
+    if not isinstance(data, dict):
+        raise NotEditable("it does not hold a JSON object")
+    return data
+
+
+def dump_json(data: dict[str, Any]) -> bytes:
+    try:
+        return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise NotEditable("it holds text that is not valid Unicode") from exc
+
+
+def _child(parent: dict[str, Any], key: str, empty: Any, name: str, created: list[str]) -> Any:
+    if key not in parent:
+        parent[key] = empty
+        if name not in created:
+            created.append(name)
+    if type(parent[key]) is not type(empty):
+        raise NotEditable(f"{name} does not have the expected form")
+    return parent[key]
+
+
+def openclaw_add(data: dict[str, Any], servers: dict[str, Any], plugin: str | None, owned: dict[str, Any]) -> None:
+    """Add the servers and the plugin to `data`; `owned` learns which keys are AgentSmith's."""
+    created = owned.setdefault("created", [])
+    if servers:
+        current = _child(_child(data, "mcp", {}, "mcp", created), "servers", {}, "mcp.servers", created)
+        for name, configuration in servers.items():
+            if name in current and current[name] != configuration and current[name] != owned["mcp"].get(name):
+                raise NotEditable(f"it already has an MCP server named {name} that AgentSmith did not write")
+            if name not in current or name in owned["mcp"]:
+                owned["mcp"][name] = configuration
+            current[name] = configuration
+    if plugin is None:
+        return
+    plugins = _child(data, "plugins", {}, "plugins", created)
+    if plugins.get("enabled") is False:
+        raise NotEditable("plugins.enabled is false, so OpenClaw loads no plugin")
+    if PLUGIN in (plugins.get("deny") or []):
+        raise NotEditable(f"plugins.deny names {PLUGIN}")
+    entries = _child(plugins, "entries", {}, "plugins.entries", created)
+    if PLUGIN in entries and not owned.get("plugin"):
+        raise NotEditable(f"it already has a plugin entry {PLUGIN} that AgentSmith did not write")
+    entries[PLUGIN] = {"enabled": True}
+    paths = _child(_child(plugins, "load", {}, "plugins.load", created), "paths", [], "plugins.load.paths", created)
+    if plugin not in paths:
+        paths.append(plugin)
+    allow = plugins.get("allow")
+    if allow is not None and not isinstance(allow, list):
+        raise NotEditable("plugins.allow does not have the expected form")
+    if allow and PLUGIN not in allow:  # an empty or absent list allows every plugin, so it stays that way
+        allow.append(PLUGIN)
+        owned["allow"] = True
+    owned["plugin"] = plugin
+
+
+def openclaw_remove(data: dict[str, Any], owned: dict[str, Any], *, guard_only: bool) -> None:
+    """Take out what AgentSmith still owns. A server the person changed is theirs now."""
+    def at(name: str) -> Any:
+        value: Any = data
+        for part in name.split("."):
+            value = value.get(part) if isinstance(value, dict) else None
+        return value
+    if not guard_only:
+        servers = at("mcp.servers")
+        for name, configuration in owned.get("mcp", {}).items():
+            if isinstance(servers, dict) and servers.get(name) == configuration:
+                del servers[name]
+    if owned.get("plugin"):
+        if isinstance(at("plugins.entries"), dict):
+            at("plugins.entries").pop(PLUGIN, None)
+        for name, value in (("plugins.load.paths", owned["plugin"]), ("plugins.allow", PLUGIN)):
+            items = at(name)
+            if isinstance(items, list) and value in items and (name != "plugins.allow" or owned.get("allow")):
+                items.remove(value)
+    for name in sorted(owned.get("created", []), key=lambda item: -item.count(".")):
+        if at(name) in ({}, []):
+            parent, _, key = name.rpartition(".")
+            del (at(parent) if parent else data)[key]
+
+
+def openclaw_loads_plugin(data: dict[str, Any], plugin: str) -> bool:
+    plugins = data.get("plugins") if isinstance(data.get("plugins"), dict) else {}
+    entry = (plugins.get("entries") or {}).get(PLUGIN)
+    allow = plugins.get("allow")
+    return bool(plugins.get("enabled") is not False and isinstance(entry, dict) and entry.get("enabled") is True
+                and plugin in ((plugins.get("load") or {}).get("paths") or [])
+                and PLUGIN not in (plugins.get("deny") or []) and (not allow or PLUGIN in allow))
+
+
+# --- config.yaml ------------------------------------------------------------------------------------
+
+_YAML_KEY = re.compile(r"([A-Za-z_][A-Za-z0-9_.-]*):(?: |$)")
+_ODD_CHARACTERS = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f" + chr(0x2028) + chr(0x2029) + chr(0xFEFF) + "]")
+
+
+def yaml_block(servers: dict[str, Any], plugin: bool, newline: str) -> str:
+    lines = [YAML_BEGIN]
+    if servers:
+        lines += ["mcp_servers:", *(f"  {json.dumps(name)}: {json.dumps(value)}" for name, value in servers.items())]
+    if plugin:
+        lines += ["plugins:", "  enabled:", f"    - {json.dumps(PLUGIN)}"]
+    return "".join(line + newline for line in [*lines, YAML_END])
+
+
+def yaml_appendable(text: str, needed: set[str]) -> None:
+    """Raise unless a new top-level key can follow this text. Every line must be blank, a comment,
+    indented, a list item or a plain top-level key, so the root is one ordinary mapping that is still
+    open at the end."""
+    if text and not text.endswith("\n"):
+        raise NotEditable("its last line has no line end")
+    if _ODD_CHARACTERS.search(text.replace("\r\n", "\n")):
+        raise NotEditable("it holds a control character or a byte order mark")
+    started = False
+    for number, line in enumerate(text.replace("\r\n", "\n").split("\n"), 1):
+        if not line.strip(" ") or line.startswith("#"):
+            continue
+        key = _YAML_KEY.match(line)
+        if key is None and not (started and (line.startswith((" ", "- ")) or line == "-")):
+            raise NotEditable(f"line {number} is not a plain top-level key, so its structure is not certain")
+        if key and key.group(1) in needed:
+            raise NotEditable(f"it already has the key {key.group(1)}")
+        started = True
+
+
+def yaml_enabled(text: str) -> bool:
+    """Whether plugins.enabled lists the guard and plugins.disabled does not. Reads only the plain forms
+    that Hermes writes; anything else counts as not enabled."""
+    section: list[str] = []
+    inside = False
+    for line in text.replace("\r\n", "\n").split("\n"):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line.startswith((" ", "-")):
+            inside = re.match(r"plugins:\s*(#.*)?$", line) is not None
+        elif inside:
+            section.append(line)
+    keys = [len(line) - len(line.lstrip()) for line in section if not line.lstrip().startswith("-")]
+    lists: dict[str, list[str]] = {}
+    current = ""
+    for line in section:
+        body = line.strip()
+        if body.startswith("- "):
+            lists.setdefault(current, []).append(body[2:])
+        elif len(line) - len(line.lstrip()) == min(keys):
+            current, _, value = body.partition(":")
+            if value.strip().startswith("[") and value.strip().endswith("]"):
+                lists[current] = value.strip()[1:-1].split(",")
+        else:
+            current = ""  # a deeper key: its list is not ours
+    names = {key: {re.sub(r"\s+#.*$", "", item).strip().strip("\"'") for item in items} for key, items in lists.items()}
+    return PLUGIN in names.get("enabled", set()) and PLUGIN not in names.get("disabled", set())
+
+
+def yaml_without_block(text: str, block: str | None) -> str | None:
+    """The text without AgentSmith's block, or None when the block is not there exactly as written."""
+    return text.replace(block, "", 1) if block and text.count(block) == 1 else None
+
+
+# --- the configuration change -----------------------------------------------------------------------
+
+def _config_text(raw: bytes) -> str:
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise NotEditable("it is not UTF-8 text") from exc
+
+
+def config_with(host: Host, place: Place, raw: bytes | None, servers: dict[str, Any], plugin: str | None,
+                owned: dict[str, Any]) -> tuple[bytes | None, dict[str, Any]]:
+    """The configuration with these servers and the plugin, and what AgentSmith then owns in it."""
+    owned = json.loads(json.dumps(owned))
+    owned.setdefault("mcp", {})
+    if raw is None:
+        raise NotEditable("it does not exist yet. Finish the tool's own set-up first")
+    if place.agent == "openclaw":
+        for name in ("OPENCLAW_CONFIG_READONLY", "OPENCLAW_NIX_MODE"):
+            if host.env.get(name) == "1":
+                raise NotEditable(f"{name} marks it as read-only")
+        data = load_json(raw)
+        before = json.dumps(data)
+        openclaw_add(data, servers, plugin, owned)
+        return (raw if json.dumps(data) == before else dump_json(data)), owned
+    text = _config_text(raw)
+    rest = yaml_without_block(text, owned.get("block"))
+    base = text if rest is None else rest
+    wanted = {**(owned["mcp"] if rest is not None else {}), **servers}
+    enable = bool(plugin or (rest is not None and owned.get("plugin"))) and not yaml_enabled(base)
+    if YAML_BEGIN in base and (wanted or enable):
+        raise NotEditable("AgentSmith's block in it changed")
+    if not wanted and not enable:
+        return base.encode("utf-8"), {**owned, "block": None}
+    yaml_appendable(base, {name for name, needed in (("mcp_servers", wanted), ("plugins", enable)) if needed})
+    if enable and rest is None:
+        folder = place.home / "plugins"
+        others = sorted(item.name for item in folder.iterdir() if item.is_dir() and item.name != PLUGIN) if folder.is_dir() else []
+        if others:
+            raise NotEditable("Hermes has other plugins installed (" + ", ".join(others) + "), and a new "
+                              "plugins.enabled list would switch them off")
+    block = yaml_block(wanted, enable, "\r\n" if "\r\n" in base else "\n")
+    return (base + block).encode("utf-8"), {"mcp": wanted, "plugin": (plugin or owned.get("plugin")) if enable else None, "block": block}
+
+
+def config_without(place: Place, raw: bytes, owned: dict[str, Any], *, guard_only: bool) -> tuple[bytes, dict[str, Any]]:
+    """The configuration without AgentSmith's part (or only without the guard)."""
+    left = {"mcp": dict(owned.get("mcp", {})) if guard_only else {}, "created": owned.get("created", [])}
+    if place.agent == "openclaw":
+        data = load_json(raw)
+        before = json.dumps(data)
+        openclaw_remove(data, owned, guard_only=guard_only)
+        return (raw if json.dumps(data) == before else dump_json(data)), left
+    text = _config_text(raw)
+    if not owned.get("block"):
+        if yaml_enabled(text):
+            raise NotEditable("the plugin was enabled there with Hermes's own command")
+        return raw, left
+    rest = yaml_without_block(text, owned["block"])
+    if rest is None:
+        raise NotEditable("AgentSmith's block in it changed")
+    if left["mcp"]:
+        block = yaml_block(left["mcp"], False, "\r\n" if "\r\n" in rest else "\n")
+        return (rest + block).encode("utf-8"), {**left, "block": block}
+    return rest.encode("utf-8"), left
+
+
+def manual_add(place: Place, servers: dict[str, Any], plugin: str | None) -> str:
+    """What the person adds by hand when AgentSmith does not edit the file."""
+    if place.agent == "openclaw":
+        data: dict[str, Any] = {}
+        openclaw_add(data, servers, plugin, {"mcp": {}})
+        return "Merge this into it, then restart OpenClaw:\n" + json.dumps(data, indent=2, ensure_ascii=False)
+    parts = []
+    if servers:
+        parts.append("Add this to it:\n" + "\n".join(yaml_block(servers, False, "\n").split("\n")[1:-2]))
+    if plugin:
+        parts.append(f"Switch the guard on with: hermes plugins enable {PLUGIN}")
+    return "\n".join(parts)
+
+
+def manual_remove(place: Place, owned: dict[str, Any], *, guard_only: bool) -> str:
+    servers = [] if guard_only else list(owned.get("mcp", {}))
+    if place.agent == "openclaw":
+        names = [f"mcp.servers.{name}" for name in servers]
+        if owned.get("plugin"):
+            names += [f"plugins.entries.{PLUGIN}", f"{owned['plugin']} in plugins.load.paths"]
+        return "Remove by hand: " + ", ".join(names)
+    commands = [f"hermes plugins disable {PLUGIN}", *(f"hermes mcp remove {name}" for name in servers)]
+    return "Run: " + "; ".join(commands)
+
+
+# --- the plugins ------------------------------------------------------------------------------------
+
+HERMES_PLUGIN = '''"""AgentSmith guard for Hermes. Written by AgentSmith; an edit makes doctor report it.
+
+Every tool call is checked by guard.py in a separate process. Only exit 0 lets the call run.
+"""
+import json
+import os
+import subprocess
+
+COMMAND = @COMMAND@
+TIMEOUT_S = 20  # Hermes stops a hook after 30 seconds
+
+
+def _block(message):
+    return {"action": "block", "message": message.strip() or "AgentSmith guard: blocked (no reason was given)."}
+
+
+def check_tool_call(tool_name="", args=None, **_unused):
+    try:
+        try:
+            cwd = os.getcwd()
+        except OSError:
+            cwd = None
+        payload = json.dumps({"tool_name": tool_name, "params": {} if args is None else args, "cwd": cwd})
+        result = subprocess.run(COMMAND, input=payload.encode("utf-8"), capture_output=True, timeout=TIMEOUT_S)
+        if result.returncode == 0:
+            return None
+        reason = result.stderr.decode("utf-8", "replace").strip()[-4000:]
+        return _block(reason or f"AgentSmith guard: the check ended with code {result.returncode}, so the call is blocked.")
+    except Exception as exc:
+        return _block(f"AgentSmith guard: the check could not run ({type(exc).__name__}), so the call is blocked. "
+                      "Run: agentsmith doctor --agent hermes")
+
+
+def register(ctx):
+    ctx.register_hook("pre_tool_call", check_tool_call)
+'''
+HERMES_MANIFEST = f"""name: {PLUGIN}
+version: 1.0.0
+description: Checks every tool call against the AgentSmith guard policy and blocks what it denies.
+provides_hooks:
+  - pre_tool_call
+"""
+OPENCLAW_PLUGIN = '''// AgentSmith guard for OpenClaw. Written by AgentSmith; an edit makes doctor report it.
+// Every tool call is checked by guard.py in a separate process. Only exit 0 lets the call run.
+import { spawn } from "node:child_process";
+
+const PYTHON = @PYTHON@;
+const ARGS = @ARGS@;
+const WORKSPACE = @WORKSPACE@;
+const TIMEOUT_MS = 25000;
+
+const block = (reason) => ({ block: true, blockReason: reason });
+const failed = (why) =>
+  block(`AgentSmith guard: ${why}, so the call is blocked. Run: agentsmith doctor --agent openclaw`);
+
+function check(payload) {
+  return new Promise((resolve) => {
+    const child = spawn(PYTHON, ARGS, { stdio: ["pipe", "ignore", "pipe"], windowsHide: true });
+    let reason = "";
+    const timer = setTimeout(() => {
+      resolve(failed("the check took too long"));
+      child.kill("SIGKILL");
+    }, TIMEOUT_MS);
+    const finish = (result) => {
+      clearTimeout(timer);
+      resolve(result);
+    };
+    child.on("error", () => finish(failed("the check could not start")));
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (text) => {
+      reason = (reason + text).slice(-4000);
+    });
+    child.stdin.on("error", () => {}); // the exit code decides
+    child.on("close", (code) =>
+      finish(code === 0 ? undefined : reason.trim() ? block(reason.trim()) : failed(`the check ended with code ${code}`)),
+    );
+    child.stdin.end(payload);
+  });
+}
+
+async function checkToolCall(event) {
+  try {
+    return await check(
+      JSON.stringify({
+        tool_name: event.toolName,
+        params: event.params ?? {},
+        tool_kind: event.toolKind,
+        cwd: WORKSPACE,
+      }),
+    );
+  } catch {
+    return failed("the check could not run");
+  }
+}
+
+export default {
+  id: "@PLUGIN@",
+  name: "AgentSmith guard",
+  description: "Checks every tool call against the AgentSmith guard policy and blocks what it denies.",
+  register(api) {
+    api.on("before_tool_call", checkToolCall, { timeoutMs: 30000, priority: 1000 });
+  },
+};
+'''
+
+
+def plugin_files(agent: str, command: list[str], workspace: Path) -> dict[str, bytes]:
+    if agent == "hermes":
+        files = {"plugin.yaml": HERMES_MANIFEST, "__init__.py": HERMES_PLUGIN.replace("@COMMAND@", ascii(command))}
+    else:
+        code = OPENCLAW_PLUGIN.replace("@PLUGIN@", PLUGIN).replace("@PYTHON@", json.dumps(command[0]))
+        code = code.replace("@ARGS@", json.dumps(command[1:])).replace("@WORKSPACE@", json.dumps(str(workspace)))
+        package = {"name": PLUGIN, "version": "1.0.0", "type": "module", "openclaw": {"extensions": ["./index.js"]}}
+        manifest = {"id": PLUGIN, "name": "AgentSmith guard", "version": "1.0.0",
+                    "description": "Checks every tool call against the AgentSmith guard policy.",
+                    "activation": {"onStartup": True},
+                    "configSchema": {"type": "object", "additionalProperties": False, "properties": {}}}
+        files = {"index.js": code, "package.json": json.dumps(package, indent=2) + "\n",
+                 "openclaw.plugin.json": json.dumps(manifest, indent=2) + "\n"}
+    return {name: text.encode("utf-8") for name, text in files.items()}
+
+
+# --- plans ------------------------------------------------------------------------------------------
+
+def plan_guard(host: Host, place: Place, target: Path) -> tuple[list[Change], dict[str, str]]:
+    """The runtime, the policy and the plugin. An existing policy keeps the person's rules."""
+    changes: list[Change] = []
+    runtime = guard_install.runtime_folder(host.home, guard_install.runtime_digest(host.source))
+    for name in guard_install.RUNTIME_NAMES:
+        data = (host.source / name).read_bytes()
+        current = _read(runtime / name)
+        if current != data:
+            changes.append(Change(runtime / name, current, data, "runtime"))
+    policy = policy_path(host, place.agent)
+    protected = [str(place.config), str(place.home / ".env")]
+    if place.agent == "hermes":
+        protected += [str(place.home / "plugins"), str(place.home / "active_profile")]
+    before = _read(policy)
+    if before is None:
+        data = guard_install.render_policy(guard_install.default_policy("global", None, protected_paths=protected))
+    else:
+        problem = guard_install.policy_problem(before, policy)
+        if problem:
+            raise AssistantError(f"The guard policy {policy} is not valid ({problem}). Fix it, or delete it so the "
+                                 "install writes the default.")
+        content = json.loads(before.decode("utf-8"))
+        missing = [path for path in protected if path not in content.get("protected_paths", [])]
+        data = before
+        if missing:
+            content["protected_paths"] = [*content.get("protected_paths", []), *missing]
+            data = guard_install.render_policy(content)
+        host.say(f"kept the existing guard policy {policy} and pinned its current contents")
+    if data != before:
+        changes.append(Change(policy, before, data, "policy", mode=0o600))
+    try:
+        python = guard_install.hook_python(host.python(), [target, place.home])
+    except guard_install.GuardInstallError as exc:
+        raise AssistantError(str(exc)) from exc
+    digest = guard_install.sha256(data)
+    command = guard_install._guard_arguments(python, runtime / "guard.py", place.agent, policy, digest,
+                                             _agentsmith(host) / "logs" / guard_install.LOG_NAME)
+    folder = plugin_folder(host, place)
+    for name, content_bytes in plugin_files(place.agent, command, target).items():
+        current = _read(folder / name)
+        if current != content_bytes:
+            changes.append(Change(folder / name, current, content_bytes, "plugin"))
+    return changes, {"python": python, "script": str(runtime / "guard.py"), "policy": str(policy), "sha256": digest}
+
+
+def _tree(folder: Path) -> dict[str, Path]:
+    """The files below folder by relative path, without generated clutter. A link is refused."""
+    files: dict[str, Path] = {}
+    for path in sorted(folder.rglob("*")):
+        relative = path.relative_to(folder)
+        if path.is_symlink():
+            raise AssistantError(f"{path} is a symbolic link; AgentSmith does not copy or replace links in a skill")
+        if path.is_file() and "__pycache__" not in relative.parts and path.name != ".DS_Store":
+            files[relative.as_posix()] = path
+    return files
+
+
+def plan_skills(host: Host, folder: Path, recorded: dict[str, Any], target: str | None = None) -> list[Change]:
+    """Copy every bundled skill that passes the audit. A skill of the same name that AgentSmith did not
+    write, or that the person changed, stays as it is."""
+    changes: list[Change] = []
+    for source in sorted(item for item in host.skills.iterdir() if (item / "SKILL.md").is_file()):
+        files = {name: (path.read_bytes(), stat.S_IMODE(path.stat().st_mode)) for name, path in _tree(source).items()}
+        report = host.audit(source)
+        if not report["complete"] or any(finding["gating"] for finding in report["findings"]):
+            found = "; ".join(f"{finding['path']}: {finding['message']}" for finding in report["findings"] if finding["gating"])
+            raise AssistantError(f"The skill {source.name} did not pass the audit, so nothing was installed. "
+                                 f"{found or 'The audit was not complete.'}")
+        if any(path.read_bytes() != files.get(name, (None,))[0] for name, path in _tree(source).items()):
+            raise AssistantError(f"The skill {source.name} changed during the audit; run the install again")
+        destination = folder / source.name
+        prefix = str(destination) + os.sep
+        ours = {path: entry["after"] for path, entry in recorded.items()
+                if entry["kind"] == "skill" and path.startswith(prefix)}
+        current: dict[str, bytes] = {}
+        if destination.is_symlink():
+            raise AssistantError(f"{destination} is a symbolic link; AgentSmith does not write there")
+        if destination.exists():
+            current = {str(path): path.read_bytes() for path in _tree(destination).values()} if destination.is_dir() else {}
+            if not ours or {path: _sha(data) for path, data in current.items()} != ours:
+                host.warn(f"kept the skill {destination}: " + ("you changed it" if ours else "AgentSmith did not write it"))
+                continue
+        for name, (data, mode) in files.items():
+            path = destination / name
+            if current.get(str(path)) != data:
+                changes.append(Change(path, current.get(str(path)), data, "skill", target, mode))
+        changes += [Change(Path(path), data, None, "skill", target) for path, data in current.items()
+                    if Path(path).relative_to(destination).as_posix() not in files]
+    return changes
+
+
+# --- writing ----------------------------------------------------------------------------------------
+
+def check_paths(host: Host, roots: Iterable[Path], changes: Iterable[Change]) -> None:
+    """Refuse the whole run when a path is a link, or a link takes it out of its folder."""
+    roots = sorted({Path(root) for root in roots}, key=lambda root: -len(root.parts))
+    for change in changes:
+        if change.path.name.casefold() in PERSONA_FILES:
+            raise AssistantError(f"AgentSmith never writes {change.path.name}")
+        root = next((root for root in roots if change.path.is_relative_to(root)), None)
+        problem = "it is outside every folder of this install" if root is None else host.link_problem(root, change.path)
+        if change.path.is_symlink():
+            problem = "it is a symbolic link"
+        if problem:
+            raise AssistantError(f"Refused before writing anything: {change.path}: {problem}")
+
+
+def _private_folder(host: Host) -> Path:
+    folder = _agentsmith(host) / BACKUP_FOLDER
+    if folder.is_symlink() or (os.path.lexists(folder) and not folder.is_dir()):
+        raise AssistantError(f"{folder} is not a regular folder, so the backups have no safe place")
+    folder.mkdir(parents=True, exist_ok=True)
+    folder.chmod(0o700)
+    return folder
+
+
+def apply(host: Host, changes: list[Change]) -> tuple[dict[str, str], list[str]]:
+    """Write the changes in order. Returns the backup name per path and the folders that were created.
+    A file that no longer holds what the plan read stops the run; a failure undoes the earlier writes."""
+    for change in changes:
+        if change.path.name.casefold() in PERSONA_FILES:
+            raise AssistantError(f"AgentSmith never writes {change.path.name}")
+        if _read(change.path) != change.before:
+            raise AssistantError(f"{change.path} changed while AgentSmith was working; nothing was written. Run it again")
+    backups: dict[str, str] = {}
+    folders: list[str] = []
+    done: list[tuple[Change, int]] = []
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    try:
+        for index, change in enumerate(changes):
+            if change.before is not None and change.kind in ("rules", "config", "policy"):
+                # Not beside the file: OpenClaw rotates backups there, and a configuration may hold secrets.
+                name = f"{stamp}-{index}-{change.path.name}"
+                host.write_bytes(_private_folder(host) / name, change.before, 0o600)
+                backups[str(change.path)] = name
+            if _read(change.path) != change.before:
+                raise AssistantError(f"{change.path} changed while AgentSmith was working; the run was undone. Run it again")
+            mode = stat.S_IMODE(change.path.stat().st_mode) if change.before is not None else change.mode
+            if change.after is None:
+                change.path.unlink()
+            else:
+                missing = [folder for folder in change.path.parents if not folder.exists()]
+                if change.kind in ("skill", "plugin"):
+                    folders += [str(folder) for folder in missing if str(folder) not in folders]
+                host.write_bytes(change.path, change.after, mode)
+            done.append((change, mode))
+    except BaseException:
+        for change, mode in reversed(done):
+            if change.before is None:
+                change.path.unlink(missing_ok=True)
+            else:
+                host.write_bytes(change.path, change.before, mode)
+        remove_empty(folders)
+        raise
+    return backups, folders
+
+
+def remove_empty(folders: Iterable[str]) -> list[str]:
+    """Delete the folders that are empty, deepest first; return the ones that stay."""
+    left = []
+    for folder in sorted(folders, key=len, reverse=True):
+        try:
+            os.rmdir(folder)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            left.append(folder)
+    return left
+
+
+# --- the record -------------------------------------------------------------------------------------
+
+def load_record(host: Host) -> tuple[bytes | None, dict[str, Any]]:
+    path = _agentsmith(host) / RECORD_NAME
+    raw = _read(path)
+    if raw is None:
+        return None, {}
+    try:
+        data = json.loads(raw.decode("utf-8"))
+        assert isinstance(data, dict) and data["schema"] == RECORD_SCHEMA
+        for agent, entry in data["assistants"].items():
+            assert agent in ASSISTANTS and set(entry) == {"home", "config", "targets", "files", "folders", "owned", "guard"}
+            assert all(isinstance(item, dict) and set(item) == {"kind", "target", "before", "after", "backup"}
+                       for item in entry["files"].values())
+            assert isinstance(entry["targets"], dict) and isinstance(entry["folders"], list)
+            assert isinstance(entry["owned"], dict) and isinstance(entry["owned"].get("mcp"), dict)
+    except (ValueError, KeyError, TypeError, AttributeError, AssertionError) as exc:
+        raise AssistantError(f"The record {path} is damaged, so AgentSmith cannot tell what it wrote. Restore it from "
+                             "a backup, or move it away and remove AgentSmith's parts by hand.") from exc
+    return raw, data["assistants"]
+
+
+def save_record(host: Host, assistants: dict[str, Any]) -> None:
+    data = {"schema": RECORD_SCHEMA, "assistants": assistants}
+    host.write_bytes(_agentsmith(host) / RECORD_NAME, (json.dumps(data, indent=2) + "\n").encode("utf-8"), 0o600)
+
+
+def update_record(entry: dict[str, Any], changes: Iterable[Change], backups: dict[str, str], folders: list[str]) -> None:
+    files = entry["files"]
+    for change in changes:
+        path = str(change.path)
+        prior = files.get(path)
+        if change.kind == "runtime":
+            continue  # shared by every guard install, so no uninstall deletes it
+        if change.kind == "plugin" and change.after is not None:  # wholly AgentSmith's, never a baseline
+            files[path] = {"kind": "plugin", "target": None, "before": None, "after": _sha(change.after), "backup": None}
+            continue
+        if change.after is None:
+            files.pop(path, None)
+        elif prior is not None and change.before is not None:
+            # Our own output changed again: the first baseline stays. Over the person's edit no exact
+            # restore is possible, so an empty hash marks the file for a careful edit instead.
+            files[path] = {**prior, "after": _sha(change.after) if prior["after"] == _sha(change.before) else ""}
+        elif change.kind != "policy" or change.before is None:
+            files[path] = {"kind": change.kind, "target": change.target, "before": _sha(change.before),
+                           "after": _sha(change.after), "backup": backups.get(path)}
+    entry["folders"] = sorted({*entry["folders"], *folders})
+
+
+def check_record(host: Host, place: Place, entry: dict[str, Any]) -> None:
+    """Every recorded path must be one this module writes, so a changed record cannot aim a removal."""
+    if entry["home"] != str(place.home) or entry["config"] != str(place.config):
+        variable = "OPENCLAW_STATE_DIR" if place.agent == "openclaw" else "HERMES_HOME"
+        raise AssistantError(f"AgentSmith was installed for {entry['config']}, but this run found {place.config}. Set "
+                             f"{variable} to {entry['home']} to change that install.")
+    plugin = plugin_folder(host, place)
+    skills = [skills_folder(place, target) for target in entry["targets"]]
+    for name, item in entry["files"].items():
+        path = Path(name)
+        known = {"rules": item["target"] in entry["targets"] and path == Path(item["target"] or "", "AGENTS.md"),
+                 "config": path == place.config, "policy": path == policy_path(host, place.agent),
+                 "plugin": path.parent == plugin,
+                 "skill": any(path.is_relative_to(folder) for folder in skills)}.get(item["kind"], False)
+        backup = item["backup"]
+        if not known or ".." in path.parts or not (backup is None or (isinstance(backup, str) and Path(backup).name == backup)):
+            raise AssistantError(f"The record {_agentsmith(host) / RECORD_NAME} names {path}, which AgentSmith never "
+                                 "writes. Nothing was changed.")
+    for name in entry["folders"]:
+        path = Path(name)
+        inside = [plugin, *skills]
+        if ".." in path.parts or not any(path.is_relative_to(base) or base.is_relative_to(path) for base in inside):
+            raise AssistantError(f"The record {_agentsmith(host) / RECORD_NAME} names {path}, which AgentSmith never "
+                                 "creates. Nothing was changed.")
+
+
+def _roots(host: Host, place: Place, targets: Iterable[str | Path]) -> list[Path]:
+    return [_agentsmith(host), place.home, place.config.parent, *(Path(target) for target in targets)]
+
+
+def _announce(host: Host, changes: list[Change], dry_run: bool) -> None:
+    skills = {change.path for change in changes if change.kind == "skill"}
+    for change in changes:
+        if change.path not in skills:
+            verb = "remove" if change.after is None else "write"
+            host.say(f"DRY RUN — would {verb} {change.path}") if dry_run else host.ok(
+                f"{'removed' if change.after is None else 'wrote'} {change.path}")
+    if skills:
+        folders = sorted({str(path.parent) for path in skills if path.name == "SKILL.md"})
+        host.say(f"DRY RUN — would change {len(skills)} skill files") if dry_run else host.ok(
+            f"changed {len(skills)} skill files" + (f" in {len(folders)} skills" if folders else ""))
+
+
+# --- install ----------------------------------------------------------------------------------------
+
+def install(host: Host, agent: str, *, target: str | None, profiles: list[str], with_skills: bool,
+            mcp: list[str], with_guard: bool, dry_run: bool) -> int:
+    """0: done. 1: done, except for a step in the tool's configuration that the person has to take."""
+    place = locate(host, agent)
+    if not place.home.is_dir():
+        raise AssistantError(f"{place.home} does not exist. Install {NAMES[agent]} and run its set-up first.")
+    folder = resolve_target(host, place, target)
+    _, assistants = load_record(host)
+    entry = assistants.get(agent) or {"home": str(place.home), "config": str(place.config), "targets": {}, "files": {},
+                                      "folders": [], "owned": {"mcp": {}}, "guard": None}
+    check_record(host, place, entry)
+    if agent == "openclaw" and set(entry["targets"]) - {str(folder)}:
+        raise AssistantError(f"AgentSmith is already installed in the OpenClaw workspace {next(iter(entry['targets']))}. "
+                             f"Run {_install_command(agent, '--uninstall')} first to use another workspace.")
+    changes: list[Change] = []
+    guard = entry["guard"]
+    if with_guard:
+        added, guard = plan_guard(host, place, folder)
+        changes += added
+    rules = folder / "AGENTS.md"
+    before = _read(rules)
+    chosen = profiles or entry["targets"].get(str(folder), {}).get("profiles", [])
+    if host.project_managed(folder):
+        host.say(f"{rules} already holds the rules of a project install; they stay as they are")
+        text = (before or b"").decode("utf-8", "replace")
+    else:
+        chosen, _, after = host.render_rules(rules, folder, chosen)
+        text = after.decode("utf-8")
+        if after != before:
+            changes.append(Change(rules, before, after, "rules", str(folder)))
+    if len(text) > RULES_LIMIT:
+        host.warn(f"{rules} has {len(text):,} characters; {NAMES[agent]} may read only the first {RULES_LIMIT:,}")
+    if agent == "hermes" and HERMES_DROPS.search(text):
+        host.warn(f"Hermes drops the whole {rules}: {_dropped_comment(text)}")
+    if with_skills:
+        owner = str(folder) if agent == "openclaw" else None
+        changes += plan_skills(host, skills_folder(place, str(folder)), entry["files"], owner)
+    servers = host.servers(mcp) if mcp else {}
+    plugin = str(plugin_folder(host, place)) if with_guard else None
+    owned, manual = entry["owned"], ""
+    if servers or plugin:
+        try:
+            raw = _read(place.config)
+            data, owned = config_with(host, place, raw, servers, plugin, owned)
+            if data != raw:
+                changes.append(Change(place.config, raw, data, "config"))  # last: it switches the plugin on
+        except NotEditable as exc:
+            manual = f"{place.config} was not changed: {exc}. {manual_add(place, servers, plugin)}"
+    roots = _roots(host, place, [folder])
+    check_paths(host, roots, changes)
+    if not dry_run:
+        untouched = _untouched(entry, changes)
+        with host.contained(roots):
+            backups, folders = apply(host, changes)
+            _forget_backups(host, [], [name for path, name in backups.items() if path in untouched])
+            update_record(entry, changes, backups, folders)
+            entry["targets"][str(folder)] = {"profiles": chosen}
+            entry.update(owned=owned, guard=guard)
+            save_record(host, {**assistants, agent: entry})
+    _announce(host, changes, dry_run)
+    if manual:
+        host.say(manual)
+        host.warn(f"{NAMES[agent]}: one step is left for you, see above")
+        return 1
+    if not dry_run:
+        host.ok(f"installed for {NAMES[agent]} (experimental). Restart {NAMES[agent]} so it reads the change")
+    return 0
+
+
+# --- uninstall --------------------------------------------------------------------------------------
+
+def _original(host: Host, item: dict[str, Any], current: bytes) -> tuple[bool, bytes | None]:
+    """(True, earlier bytes or None for no file) when the file is untouched since AgentSmith wrote it."""
+    backup = None
+    if item["backup"]:
+        path = _agentsmith(host) / BACKUP_FOLDER / item["backup"]
+        backup = path.read_bytes() if path.is_file() and not path.is_symlink() else None
+    action = guard_install.restore_action(item, current, backup)
+    return action != "edit", backup if action == "restore" else None
+
+
+def _undo_config(host: Host, place: Place, entry: dict[str, Any], *, guard_only: bool) -> tuple[list[Change], dict[str, Any], str]:
+    owned = entry["owned"]
+    empty = {"mcp": {}}
+    raw = _read(place.config)
+    if raw is None or not (owned.get("plugin") or owned["mcp"] or entry["guard"]):
+        return [], empty, ""
+    folder = str(plugin_folder(host, place))
+    if place.agent == "openclaw" and not owned.get("plugin") and not (owned["mcp"] and not guard_only):
+        by_hand = json.dumps(folder)[1:-1].encode("utf-8") in raw or folder.encode("utf-8") in raw
+        note = manual_remove(place, {"plugin": folder}, guard_only=True)
+        return [], {**empty, "mcp": owned["mcp"]}, f"{place.config} still loads the plugin. {note}" if by_hand else ""
+    item = entry["files"].get(str(place.config))
+    if item and not (guard_only and owned["mcp"]):
+        exact, data = _original(host, item, raw)
+        if exact:
+            return [Change(place.config, raw, data, "config")], empty, ""
+    try:
+        data, left = config_without(place, raw, owned, guard_only=guard_only)
+    except NotEditable as exc:
+        return [], empty, f"{place.config} was not changed: {exc}. {manual_remove(place, owned, guard_only=guard_only)}"
+    return ([Change(place.config, raw, data, "config")] if data != raw else []), left, ""
+
+
+def uninstall(host: Host, agent: str, *, target: str | None, guard_only: bool, dry_run: bool) -> int:
+    """0: everything recorded is out. 1: something in the tool's configuration is left for the person."""
+    place = locate(host, agent)
+    _, assistants = load_record(host)
+    entry = assistants.get(agent)
+    if entry is None:
+        host.say(f"nothing recorded for {NAMES[agent]}; nothing to remove")
+        return 0
+    check_record(host, place, entry)
+    leaving = set(entry["targets"])
+    if target is not None and not guard_only:
+        named = os.path.realpath(Path(target).expanduser())
+        if named not in leaving:
+            raise AssistantError(f"AgentSmith is not installed for {NAMES[agent]} in {named}. Recorded: "
+                                 + (", ".join(sorted(leaving)) or "none"))
+        leaving = {named}
+    shared = not set(entry["targets"]) - leaving  # nobody is left who needs the common part
+    changes: list[Change] = []
+    owned, manual = entry["owned"], ""
+    if guard_only or shared:
+        changes, owned, manual = _undo_config(host, place, entry, guard_only=guard_only)  # first: switch it off
+    kept: list[str] = []
+    skills: dict[str, list[str]] = {}
+    for name, item in entry["files"].items():
+        path, kind = Path(name), item["kind"]
+        chosen = kind in ("plugin", "policy") if guard_only else (item["target"] in leaving if item["target"] else shared)
+        if not chosen or kind == "config":
+            continue
+        if kind == "skill":
+            base = skills_folder(place, item["target"])
+            skills.setdefault(str(base / path.relative_to(base).parts[0]), []).append(name)
+            continue
+        current = _read(path)
+        if current is None:
+            continue
+        if kind == "rules" and host.project_managed(path.parent):
+            host.say(f"{path} now belongs to a project install; its rules stay")
+            continue
+        exact, data = _original(host, item, current)
+        if not exact and kind == "rules":
+            data = host.strip_rules(current)
+            exact = data is not None
+            data = None if data == b"" and item["before"] is None else data
+        if exact:
+            changes.append(Change(path, current, data, kind))
+        else:
+            kept.append(name)
+    for folder, names in skills.items():
+        current_files = {str(path): path.read_bytes() for path in _tree(Path(folder)).values()} if Path(folder).is_dir() else {}
+        if not current_files:
+            continue
+        if {path: _sha(data) for path, data in current_files.items()} == {name: entry["files"][name]["after"] for name in names}:
+            changes += [Change(Path(path), data, None, "skill") for path, data in current_files.items()]
+        else:
+            kept.append(folder)
+    roots = _roots(host, place, entry["targets"])
+    check_paths(host, roots, changes)
+    if not dry_run:
+        untouched = _untouched(entry, changes)
+        with host.contained(roots):
+            backups, _ = apply(host, changes)
+        update_record(entry, changes, {}, [])
+        if guard_only or shared:
+            _remove_bytecode(host, place)
+        entry["folders"] = remove_empty(entry["folders"])
+        _forget_backups(host, changes, [name for path, name in backups.items() if path in untouched])
+        entry["owned"] = owned
+        if guard_only or shared:
+            entry["guard"] = None
+            entry["files"] = {name: item for name, item in entry["files"].items() if item["kind"] not in ("plugin", "policy")}
+        if not guard_only:
+            entry["targets"] = {name: value for name, value in entry["targets"].items() if name not in leaving}
+            entry["files"] = {name: item for name, item in entry["files"].items() if item["target"] not in leaving}
+        remaining = {name: value for name, value in assistants.items() if name != agent}
+        if entry["targets"]:
+            remaining[agent] = entry
+        with host.contained(roots):
+            save_record(host, remaining)
+    _announce(host, changes, dry_run)
+    for name in kept:
+        host.warn(f"kept {name}: it changed after AgentSmith wrote it")
+    if manual:
+        host.say(manual)
+        host.warn(f"{NAMES[agent]}: one step is left for you, see above")
+        return 1
+    return 0
+
+
+def _remove_bytecode(host: Host, place: Place) -> None:
+    """Hermes compiles the plugin when it loads it; that copy goes with the plugin."""
+    cache = plugin_folder(host, place) / "__pycache__"
+    if place.agent == "hermes" and cache.is_dir() and not cache.is_symlink():
+        for path in cache.glob("__init__.*.pyc"):
+            path.unlink()
+        remove_empty([str(cache)])
+
+
+def _untouched(entry: dict[str, Any], changes: Iterable[Change]) -> set[str]:
+    """The paths that hold exactly what AgentSmith wrote last."""
+    return {str(change.path) for change in changes
+            if entry["files"].get(str(change.path), {}).get("after") == _sha(change.before)}
+
+
+def _forget_backups(host: Host, changes: Iterable[Change], own: Iterable[str]) -> None:
+    """Delete backups nobody needs, because each one is a second copy of possible secrets: those whose
+    bytes are back in place, and `own`, this run's copies of AgentSmith's untouched output."""
+    folder = _agentsmith(host) / BACKUP_FOLDER
+    if folder.is_symlink() or not folder.is_dir():
+        return
+    restored = {_sha(change.after) for change in changes if change.after is not None}
+    names = {change.path.name for change in changes}
+    for path in folder.iterdir():
+        if not path.is_file() or path.is_symlink():
+            continue
+        if path.name in own or (path.name.split("-", 4)[-1] in names and _sha(path.read_bytes()) in restored):
+            path.unlink()
+
+
+# --- doctor -----------------------------------------------------------------------------------------
+
+def inspect(host: Host, agent: str) -> dict[str, Any]:
+    """What is installed for one assistant, and every way it does not work."""
+    warnings: list[dict[str, str]] = []
+
+    def finding(code: str, message: str, recommendation: str) -> None:
+        warnings.append({"code": code, "message": message, "recommendation": recommendation})
+    place = locate(host, agent)
+    _, assistants = load_record(host)
+    entry = assistants.get(agent)
+    report: dict[str, Any] = {"state": "absent", "experimental": True, "home": str(place.home), "config": str(place.config),
+                              "targets": [], "skills": 0, "mcp": [], "guard": {"state": "absent"}, "warnings": warnings}
+    if entry is None:
+        return report
+    check_record(host, place, entry)
+    again = _install_command(agent)
+    report.update(state="installed", targets=sorted(entry["targets"]), mcp=sorted(entry["owned"]["mcp"]),
+                  skills=sum(1 for name in entry["files"] if Path(name).name == "SKILL.md"))
+    for target in report["targets"]:
+        path = Path(target, "AGENTS.md")
+        text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+        if host.strip_rules(text.encode("utf-8")) is None:
+            finding("assistant-rules-missing", f"{path} has no AgentSmith rules.", f"Run: {again} --target {target}")
+        if len(text) > RULES_LIMIT:
+            finding("assistant-rules-too-long", f"{path} has {len(text):,} characters; {NAMES[agent]} may read only the "
+                    f"first {RULES_LIMIT:,}.", "Shorten your own text in it.")
+        if agent == "hermes" and HERMES_DROPS.search(text):
+            finding("assistant-rules-blocked", f"Hermes drops the whole {path}, so it reads none of the rules in it.",
+                    f"{_dropped_comment(text)[:1].upper()}{_dropped_comment(text)[1:]}.")
+        hidden = [name for name in HERMES_RULES_FIRST if os.path.lexists(Path(target, name))] if agent == "hermes" else []
+        if hidden:
+            finding("assistant-rules-hidden", f"Hermes reads {hidden[0]} in {target} instead of AGENTS.md.",
+                    f"Move the text of {hidden[0]} into AGENTS.md.")
+    missing = [name for name, item in entry["files"].items() if item["kind"] == "skill" and not Path(name).is_file()]
+    if missing:
+        finding("assistant-skill-missing", f"{len(missing)} skill files are missing, for example {missing[0]}.",
+                f"Run: {again} --with-skills")
+    raw = _read(place.config)
+    data: dict[str, Any] = {}
+    enabled = False
+    try:
+        if raw is not None:
+            if agent == "openclaw":
+                data = load_json(raw)
+                enabled = openclaw_loads_plugin(data, str(plugin_folder(host, place)))
+                current = (data.get("mcp") or {}).get("servers") or {}
+                for name in report["mcp"]:
+                    if name not in current:
+                        finding("assistant-mcp-missing", f"{place.config} has no MCP server {name}.",
+                                f"Run: {again} --with-mcp {name}")
+            else:
+                enabled = yaml_enabled(_config_text(raw))
+    except NotEditable as exc:
+        finding("assistant-config-unreadable", f"{place.config} cannot be checked: {exc}.", "Check it in the tool itself.")
+    if entry["guard"]:
+        report["guard"] = {"state": "active", **entry["guard"]}
+        _inspect_guard(host, place, entry, enabled, finding)
+        if any("guard" in item["code"] or "plugin" in item["code"] for item in warnings
+               if item["code"] != "guard-runtime-outdated"):
+            report["guard"]["state"] = "broken"
+    return report
+
+
+def _inspect_guard(host: Host, place: Place, entry: dict[str, Any], enabled: bool, finding: Callable[..., None]) -> None:
+    agent, name = place.agent, NAMES[place.agent]
+    repair = f"Run: {_install_command(agent, '--with-guard')}"
+    if not enabled:
+        finding("assistant-guard-not-enabled", f"{place.config} does not switch the plugin {PLUGIN} on, so {name} runs "
+                "tool calls without the guard.",
+                f"Run: hermes plugins enable {PLUGIN}" if agent == "hermes" else repair)
+    if agent == "hermes" and host.env.get("HERMES_SAFE_MODE"):
+        finding("assistant-guard-safe-mode", "HERMES_SAFE_MODE is set, so Hermes loads no plugin and no guard.",
+                "Unset it for normal work.")
+    for path, item in entry["files"].items():
+        if item["kind"] != "plugin":
+            continue
+        try:
+            current = _read(Path(path))
+        except AssistantError:
+            current = b""
+        if current is None:
+            finding("assistant-plugin-missing", f"The plugin file {path} is missing, so {name} runs without the guard.", repair)
+        elif _sha(current) != item["after"]:
+            finding("assistant-plugin-altered", f"The plugin file {path} changed after AgentSmith wrote it.", repair)
+    broken = guard_install._command_findings(entry["guard"])
+    notes, _ = guard_install.runtime_findings(Path(entry["guard"]["script"]))
+    for code, message, _ in broken + notes:
+        finding(code, message, repair)

@@ -45,6 +45,8 @@ SCENARIO_FOLDERS = "scripts/test-eval-scenarios.py"
 CHECKS = "scripts/test-checks.py"
 DATA_SCENARIOS = "scripts/test-data-scenarios.py"
 PACKS = "scripts/test-packs.py"
+ASSISTANTS = "scripts/test-assistants.py"
+ASSISTANT = "assistant_targets.py"
 
 
 @dataclass(frozen=True)
@@ -624,6 +626,57 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("pack-note-ignored-in-comparison", "evaluate.py", '"skill": arm.get("skill"), "pack": arm.get("pack")}',
            '"skill": arm.get("skill"), "pack": None}',
            ((EVALUATE, ("HeadToHeadComparisonTests.test_one_pack_arm_folder_holds_one_pack",)),)),
+    Mutant("assistant-second-path-unchecked", 'guard.py', 'ASSISTANT_PATH_KEYS = ("path", "file_path", "filePath")',
+           'ASSISTANT_PATH_KEYS = ("path",)',
+           ((GUARD, (VECTORS,)),)),
+    Mutant("assistant-workdir-ignored", 'guard.py', '    if workdir and workdir.strip():\n',
+           '    if False:\n',
+           ((GUARD, (VECTORS,)),)),
+    Mutant("assistant-nested-command-ignored", 'guard.py', '            found += _nested_commands(item, depth + 1)',
+           '            pass',
+           ((GUARD, (VECTORS,)),)),
+    Mutant("assistant-typed-input-ignored", 'guard.py', 'for key in ("data", "text", "literal") if',
+           'for key in () if',
+           ((GUARD, (VECTORS,)),)),
+    Mutant("assistant-plugin-folder-open", 'guard_core.py', 'pair == ("plugins", ASSISTANT_PLUGIN)',
+           'pair == ("plugins", "")',
+           ((GUARD, (VECTORS,)),)),
+    Mutant("assistant-plugin-disable-allowed", 'guard_core.py', '_removes_guard(argv) or _disables_assistant_plugin(argv)',
+           '_removes_guard(argv)',
+           ((GUARD, (VECTORS,)),)),
+    Mutant("hermes-plugin-exception-allows", ASSISTANT, '        return _block(f"AgentSmith guard: the check could not run (',
+           '        return None and _block(f"AgentSmith guard: the check could not run (',
+           ((ASSISTANTS, ("PluginTests.test_hermes_blocks_when_the_check_cannot_run",)),)),
+    Mutant("hermes-plugin-other-exit-allows", ASSISTANT, '        if result.returncode == 0:',
+           '        if result.returncode != 2:',
+           ((ASSISTANTS, ("PluginTests.test_hermes_blocks_when_the_check_cannot_run",)),)),
+    Mutant("openclaw-plugin-other-exit-allows", ASSISTANT, 'finish(code === 0 ?',
+           'finish(code !== 2 ?',
+           ((ASSISTANTS, ("PluginTests.test_openclaw_blocks_allows_and_fails_closed",)),)),
+    Mutant("openclaw-plugin-timeout-allows", ASSISTANT, 'resolve(failed("the check took too long"))',
+           'resolve(undefined)',
+           ((ASSISTANTS, ("PluginTests.test_openclaw_blocks_allows_and_fails_closed",)),)),
+    Mutant("assistant-config-race-overwrites", ASSISTANT, '        if _read(change.path) != change.before:\n            raise AssistantError(f"{change.path} changed while AgentSmith was working; nothing',
+           '        if False:\n            raise AssistantError(f"{change.path} changed while AgentSmith was working; nothing',
+           ((ASSISTANTS, ("SafetyTests.test_a_file_that_changes_during_the_run_is_not_overwritten",)),)),
+    Mutant("assistant-edit-between-writes-overwritten", ASSISTANT, '            if _read(change.path) != change.before:',
+           '            if False:',
+           ((ASSISTANTS, ("SafetyTests.test_a_file_that_changes_between_two_writes_is_not_overwritten",)),)),
+    Mutant("assistant-skill-finding-ignored", ASSISTANT, 'any(finding["gating"] for finding in report["findings"])',
+           'False',
+           ((ASSISTANTS, ("SafetyTests.test_a_skill_with_a_gating_finding_stops_the_install",)),)),
+    Mutant("assistant-persona-written", ASSISTANT, 'PERSONA_FILES = frozenset({"soul.md", "user.md", "identity.md"})',
+           'PERSONA_FILES = frozenset()',
+           ((ASSISTANTS, ("SafetyTests.test_a_persona_file_is_never_written",)),)),
+    Mutant("assistant-record-trusted", ASSISTANT, '        if not known or "..',
+           '        if False or "..',
+           ((ASSISTANTS, ("SafetyTests.test_a_record_that_points_elsewhere_removes_nothing_there",)),)),
+    Mutant("assistant-foreign-server-replaced", ASSISTANT, 'if name in current and current[name] != configuration and',
+           'if False and',
+           ((ASSISTANTS, ("OpenClawTests.test_a_foreign_server_and_a_switched_off_plugin_system_are_never_overridden",)),)),
+    Mutant("assistant-hermes-drops-rules", 'agentsmith.py', 'if not re.fullmatch(r"<!--.*-->", line.strip())]',
+           'if True]',
+           ((ASSISTANTS, ("HermesTests.test_no_rule_text_trips_the_filter_that_makes_hermes_drop_the_file",)),)),
 )
 
 
