@@ -246,13 +246,13 @@ class EvaluateTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
-    def cli(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+    def cli(self, *arguments: str, timeout: int = 60) -> subprocess.CompletedProcess[str]:
         # UTF-8 on both ends: on Windows the child would write cp1252, and a path or scenario with
         # a non-ASCII character then could not be read back.
         return subprocess.run(
             [sys.executable, str(CORE), "evaluate", *arguments], cwd=ROOT,
             env={**self.env, "PYTHONIOENCODING": "utf-8"}, text=True, encoding="utf-8",
-            capture_output=True, check=False, timeout=60,
+            capture_output=True, check=False, timeout=timeout,
         )
 
     def test_python_scenarios_name_the_runner_interpreter(self) -> None:
@@ -364,6 +364,7 @@ class EvaluateTests(unittest.TestCase):
         result = self.cli(
             "--agent", "native", "--trials", "1", "--live",
             "--claude-max-usd", "4", "--codex-max-tokens", "5000", "--output", str(output),
+            timeout=240,  # 18 trials, each with an install: a slow Windows runner needs over 60 seconds
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         records = sorted(output.glob("*.json"))

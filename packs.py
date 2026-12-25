@@ -42,6 +42,9 @@ MANIFEST = "agentsmith-pack.toml"
 PACKS_DIRECTORY = ".agentsmith/packs"
 LOCK = ".agentsmith/packs.lock.json"
 STATE_KEY = "pack_files"
+# Skill folders a pack install created, so removal can take them out again once they are empty.
+FOLDERS_KEY = "pack_folders"
+SKILL_FOLDERS = (".agents", ".agents/skills", ".claude", ".claude/skills")
 SHARED_FILES = (".mcp.json", ".codex/config.toml", ".harness/verify.conf")
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 CONNECTOR_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -583,6 +586,18 @@ def validate_file_records(records: Any) -> dict[str, Any]:
     return records
 
 
+def validate_folder_records(records: Any) -> list[str]:
+    if not isinstance(records, list) or not all(record in SKILL_FOLDERS for record in records) \
+            or len(records) != len(set(records)):
+        raise PackError("pack folder records must list skill folders once each")
+    return records
+
+
+def _folders(host: Host, root: Path) -> list[str]:
+    records = host.load_state(root).get(FOLDERS_KEY)
+    return [record for record in records if record in SKILL_FOLDERS] if isinstance(records, list) else []
+
+
 def file_hashes(files: dict[str, tuple[bytes, bool]]) -> dict[str, str]:
     return {path: ("x" if executable else "-") + sha256(data) for path, (data, executable) in sorted(files.items())}
 
@@ -738,7 +753,8 @@ def check_target(pack: Pack, target: Path, agents: list[str], plan: Plan, invent
     if pack.connectors and "codex" in agents:
         foreign = toml_servers(strip_blocks(_read_text(target / ".codex" / "config.toml"), [pack.name]),
                                ".codex/config.toml")
-        for name in pack.connectors:
+        for name, entry in pack.connectors.items():
+            codex_server(name, entry)
             if name in foreign:
                 raise PackError(f"MCP server {name!r} already exists in .codex/config.toml; "
                                 f"pack {pack.name} would replace it")
@@ -974,19 +990,57 @@ def _toml_string(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+def codex_server(name: str, entry: dict[str, Any]) -> dict[str, Any]:
+    """The connector in Codex's own fields. Codex expands no ${NAME}: a server names the variables it
+    needs in env_vars, bearer_token_env_var and env_http_headers. Refuses what has no such field."""
+    def refuse(what: str) -> PackError:
+        return PackError(f"connector {name} {what}; install the pack with --agent claude only, or change the connector")
+
+    if entry.get("type") == "sse":
+        raise refuse("uses the sse transport, which Codex does not support")
+    for text in (entry.get("command", ""), entry.get("url", ""), *entry.get("args", [])):
+        if "${" in text:
+            raise refuse(f"has a variable reference in its command, args or url ({text}), which Codex does not expand")
+    server: dict[str, Any] = {key: entry[key] for key in ("command", "url", "args") if key in entry}
+    plain: dict[str, str] = {}
+    for key, value in entry.get("env", {}).items():
+        if value == f"${{{key}}}":
+            server.setdefault("env_vars", []).append(key)
+        elif "${" in value:
+            raise refuse(f"sets {key} from {value}; Codex can pass on a variable only whole and under its own name")
+        else:
+            plain[key] = value
+    if plain:
+        server["env"] = plain
+    for key, value in entry.get("headers", {}).items():
+        bearer = re.fullmatch(r"Bearer \$\{([A-Za-z_][A-Za-z0-9_]*)\}", value) if key.casefold() == "authorization" else None
+        whole = re.fullmatch(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", value)
+        if bearer:
+            server["bearer_token_env_var"] = bearer.group(1)
+        elif whole:
+            server.setdefault("env_http_headers", {})[key] = whole.group(1)
+        elif "${" in value:
+            raise refuse(f"sets the header {key} from {value}; Codex takes a variable only as the whole value "
+                         "or as an Authorization bearer token")
+        else:
+            server.setdefault("http_headers", {})[key] = value
+    return server
+
+
 def toml_block(pack: Pack) -> str:
     lines = [f"# BEGIN AGENTSMITH PACK {pack.name}"]
     for name, entry in sorted(pack.connectors.items()):
+        server = codex_server(name, entry)
         lines.append(f"[mcp_servers.{name}]")
-        for key in ("command", "type", "url"):
-            if key in entry:
-                lines.append(f"{key} = {_toml_string(entry[key])}")
-        if "args" in entry:
-            lines.append("args = [" + ", ".join(_toml_string(a) for a in entry["args"]) + "]")
-        for table in ("env", "headers"):
-            if entry.get(table):
+        for key, value in server.items():
+            if isinstance(value, str):
+                lines.append(f"{key} = {_toml_string(value)}")
+            elif isinstance(value, list):
+                lines.append(f"{key} = [" + ", ".join(_toml_string(item) for item in value) + "]")
+        for table, values in server.items():
+            if isinstance(values, dict):
                 lines.append(f"[mcp_servers.{name}.{table}]")
-                lines.extend(f"{_toml_string(k)} = {_toml_string(v)}" for k, v in entry[table].items())
+                lines.extend(f"{_toml_string(k)} = {_toml_string(v)}" for k, v in values.items())
     lines.append(f"# END AGENTSMITH PACK {pack.name}")
     return "\n".join(lines) + "\n"
 
@@ -1191,6 +1245,7 @@ def _apply(host: Host, plan: Plan, target: Path, agents: list[str], installation
     new_records: list[dict[str, Any]] = []
     skill_directories: list[Path] = []
     unsupported = [agent for agent in agents if agent not in {"claude", "codex"}]
+    missing_folders = [folder for folder in SKILL_FOLDERS if not os.path.lexists(target.joinpath(*folder.split("/")))]
     for pack in plan.packs:
         prior = plan.prior.get(pack.name)
         copy = copy_path(target, pack.name)
@@ -1244,6 +1299,9 @@ def _apply(host: Host, plan: Plan, target: Path, agents: list[str], installation
             host.say(f"  {describe_connector(name, entry)}")
     if records != recorded:
         host.record_state(target, STATE_KEY, records)
+    made = [folder for folder in missing_folders if target.joinpath(*folder.split("/")).is_dir()]
+    if made:
+        host.record_state(target, FOLDERS_KEY, sorted({*_folders(host, target), *made}))
     return new_records, skill_directories
 
 
@@ -1347,6 +1405,16 @@ def remove(host: Host, target: Path, agents: list[str], leaving: list[dict[str, 
     packs_root = copy_path(target, "x").parent
     if packs_root.is_dir() and not packs_root.is_symlink() and not any(packs_root.iterdir()):
         packs_root.rmdir()
+    folders = _folders(host, target)
+    kept_folders = []
+    for folder in sorted(folders, key=lambda name: name.count("/"), reverse=True):  # deepest first
+        path = target.joinpath(*folder.split("/"))
+        if path.is_dir() and not path.is_symlink() and not any(path.iterdir()):
+            host.remove_tree(path)
+        elif os.path.lexists(path):
+            kept_folders.append(folder)
+    if sorted(kept_folders) != sorted(folders):
+        host.record_state(target, FOLDERS_KEY, sorted(kept_folders) or None)
     connectors = {name for record in leaving for name in mcp_json_names(record)}
     still = {name for record in remaining for name in mcp_json_names(record)}
     mcp = target / ".mcp.json"
