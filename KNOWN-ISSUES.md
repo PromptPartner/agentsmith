@@ -22,12 +22,13 @@ been authorized, so the entries are kept here.
   in as plain text, and an uninstall refuses a damaged block, names the file, and removes nothing
   (`scripts/test-first-verified-loop-contracts.py`).
 
-- [ ] 2026-12-25 — Found in the real Hermes 1.1.1 run: Hermes replaces a whole `AGENTS.md` with a
+- [x] 2026-12-25 — Found in the real Hermes 1.1.1 run: Hermes replaces a whole `AGENTS.md` with a
   "blocked" note when an HTML comment in it holds the word "system", "secret", "hidden", "ignore" or
-  "override". The first comment of `core/` says "system-evolution mindset", so Hermes reads none of the
-  rules in a project that was installed for coding agents. The block written by
-  `install --agent hermes` leaves the source comments out, and doctor reports
-  `assistant-rules-blocked`. Fix direction: reword that comment in `core/`.
+  "override". A comment in `core/60-evolving-the-harness.md` held "system", so Hermes read none of the
+  rules in a project that was installed for coding agents. Fixed: the comment is reworded, and a test
+  installs every profile in both tiers and looks for such a comment (`scripts/test-assistants.py`,
+  `test_no_project_install_trips_that_filter`). A project keeps the old comment until its next
+  install.
 
 - [ ] 2026-12-25 — Found while writing guard vectors for the assistants: `secret-exposure` blocks a read
   of a file in `~/.ssh/`, but not a search over the folder itself (`grep -r x ~/.ssh`, `rg x ~/.aws`, or

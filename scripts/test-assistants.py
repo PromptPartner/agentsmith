@@ -390,6 +390,19 @@ class HermesTests(Fixture):
                 self.assertIsNone(assistant_targets.HERMES_DROPS.search(text))
         self.assertNotIn("assistant-rules-blocked", self.codes("hermes"))
 
+    def test_no_project_install_trips_that_filter(self):
+        """Hermes also reads the AGENTS.md that an install for coding agents wrote."""
+        for profile in [item["name"] for item in agentsmith.profile_catalog()]:
+            for tier in ("lean", "guided"):
+                with self.subTest(profile=profile, tier=tier):
+                    folder = self.base / f"{profile}-{tier}"
+                    folder.mkdir()
+                    self.ok("install", "--agent", "codex", "--assemble-only", "--profile", profile, "--tier", tier,
+                            "--target", str(folder))
+                    text = (folder / "AGENTS.md").read_text(encoding="utf-8")
+                    self.assertIn(agentsmith.BEGIN, text)
+                    self.assertIsNone(assistant_targets.HERMES_DROPS.search(text))
+
     def test_doctor_names_a_rules_file_that_hermes_drops(self):
         rules = self.project / "AGENTS.md"
         rules.write_text("<!-- notes on the system -->\n", encoding="utf-8")
