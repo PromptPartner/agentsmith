@@ -177,6 +177,8 @@ python3 agentsmith.py
 
 On Windows, use `py -3 agentsmith.py`. The shell and PowerShell launchers are compatibility wrappers around the same Python program. End users should prefer the standalone release.
 
+The standalone release needs no Python for its own commands. Four parts run Python files, so they need a Python 3 on `PATH` (3.11 or newer): the guard (`--with-guard`), pack checks that use `{python}`, the default Claude status line, and the assistants' guard. Live evaluations (`agentsmith evaluate --live`) and starting, resuming or integrating a work graph need the source route.
+
 ### Updates and rollback
 
 Standalone users update the central CLI by downloading and checking the next release build as in Option 1,

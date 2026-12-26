@@ -108,16 +108,23 @@ not_proven = 3                   # optional: this exit code means "nothing wrong
 **Requirements.** If AgentSmith or Python is older than `[requires]` says, the install stops before it
 writes anything. If a program is missing, the install warns and goes on, because the rest of the pack
 works without it. `agentsmith doctor` reports both. LibreOffice (`soffice`) counts as present when
-`check xlsx` can find it, also when it is not on `PATH`.
+`check xlsx` can find it, also when it is not on `PATH`. `requires.python` is compared with the Python
+that `{python}` stands for (see below).
 
 Set `requires.agentsmith` to `"0.10.0"` or later when the pack uses `[requires]`, `{python}` or
 `not_proven`. AgentSmith 0.9 does not know them. It refuses `[requires]` and `not_proven` as unknown
 keys, but it would install a pack with only `{python}`, and that phase would then fail in every run.
 
-**Python.** `{python}` in a verify command is the Python that runs AgentSmith. Verify fills in its
-path when the phase starts and quotes it for the shell, also on Windows, where there is often no
-`python3`. Write it as a word of its own, without quotes. `verify.conf`, the printed output and the
-receipt keep the placeholder. `python3` still works where the machine has it.
+**Python.** `{python}` in a verify command is a Python on this machine. When AgentSmith runs from
+source or from the copy in a project, it is the Python that runs AgentSmith. The standalone build
+cannot run Python files itself, so there it is the first of `python3` and `python` on `PATH` that
+starts. If there is none, the install and `agentsmith doctor` say so, and the phase fails before it
+starts: verify ends with exit 2 and never counts the phase as passed or as not proven.
+
+Verify fills in the path when the phase starts and quotes it for the shell, also on Windows, where
+there is often no `python3`. Write `{python}` as a word of its own, without quotes. `verify.conf`,
+the printed output and the receipt keep the placeholder. `python3` still works where the machine has
+it.
 
 **Not proven.** Some checks end without a fault and without a proof, for example when the program
 that recalculates a workbook cannot start. Such a phase can declare the exit code it uses for that,

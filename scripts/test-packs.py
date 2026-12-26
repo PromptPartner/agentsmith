@@ -12,6 +12,7 @@ _fixture_git.isolate()
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1026,6 +1027,152 @@ class PythonPlaceholderTests(PhaseTestCase):
         code, output = self.verify("--only", "mine")
         self.assertEqual(code, 0, output)
         self.assertNotIn(sys.executable, output)
+
+
+@unittest.skipIf(os.name == "nt", "the stand-in for the program uses shell scripts and links; the standalone builds run it on Windows")
+class StandaloneTests(PhaseTestCase):
+    """The standalone program is its own sys.executable, so {python} has to be a Python from PATH there."""
+
+    START = ("import runpy, sys\n"
+             "sys.frozen, sys._MEIPASS = True, {bundle!r}\n"
+             "sys.executable = {program!r}\n"
+             "sys.argv = ['agentsmith', *sys.argv[1:]]\n"
+             "sys.path.insert(0, {root!r})\n"
+             "runpy.run_path({core!r}, run_name='__main__')\n")
+    CHECK = ("[[verify]]\nlabel = \"which\"\ncommand = '{python} .agentsmith/packs/phases/checks/which.py'\n"
+             "not_proven = 3\n")
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.program = self.root / "agentsmith-program"  # never a Python: starting it is the fault
+        self.bundle = self.root / "bundle"
+        self.starter = self.root / "standalone.py"
+        self.starter.write_text(self.START.format(bundle=str(self.bundle), program=str(self.program), root=str(ROOT),
+                                                  core=str(CORE)), encoding="utf-8")
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.extra: dict[str, str] = {}
+
+    def python_on_path(self, name: str = "python3", version: str | None = None) -> Path:
+        """A program called `name`: this Python, or one that reports `version`, or with "" one that cannot start."""
+        body = f'exec "{sys.executable}" "$@"' if version is None else f"echo {version}" if version else "exit 1"
+        path = self.bin / name
+        path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+        path.chmod(0o755)
+        return path
+
+    def run_core(self, *arguments: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+        # Links to Git and a shell, not their folders: those hold a python3 on most machines.
+        tools = self.root / "tools"
+        if not tools.is_dir():
+            tools.mkdir()
+            for name in ("git", "sh"):
+                (tools / name).symlink_to(shutil.which(name))
+        env = {**self.env, "PATH": os.pathsep.join([str(self.bin), str(tools)]), **self.extra}
+        return subprocess.run([sys.executable, str(self.starter), *arguments], text=True, capture_output=True,
+                              check=False, env=env, cwd=cwd or self.root)
+
+    def which_pack(self, head: str = "", folder: str = "phase-src") -> Path:
+        source = self.phase_pack(self.CHECK, head=head, folder=folder)
+        (source / "checks" / "which.py").write_text(
+            "import os\nprint('check ran with ' + os.environ.get('LD_LIBRARY_PATH', 'no library path'))\n",
+            encoding="utf-8", newline="")
+        return source
+
+    def test_a_check_runs_on_the_python_from_path(self) -> None:
+        for name in ("python3", "python"):
+            with self.subTest(name=name):
+                python = self.python_on_path(name)
+                self.assert_ok(self.install("--pack", str(self.which_pack(folder=f"src-{name}"))))
+                code, output = self.verify("--pack", "phases")
+                self.assertEqual(code, 0, output)
+                self.assertIn("check ran", output)
+                python.unlink()
+
+    def test_a_python_that_cannot_start_is_passed_over(self) -> None:
+        self.python_on_path("python3", "")  # what Windows has for python3 until somebody installs it
+        self.python_on_path("python")
+        self.assert_ok(self.install("--pack", str(self.which_pack())))
+        code, output = self.verify("--pack", "phases")
+        self.assertEqual(code, 0, output)
+        self.assertIn("check ran", output)
+
+    def test_without_python_the_phase_fails_before_it_starts(self) -> None:
+        result = self.install("--pack", str(self.which_pack()))
+        self.assert_ok(result)
+        said = result.stdout + result.stderr
+        self.assertIn("pack phases needs Python 3, and none was found on PATH", said)
+        for extra in ((), ("--record", str(self.root / "receipt"), "--tree-class", "disposable-fixture")):
+            code, output = self.verify("--pack", "phases", *extra)
+            self.assertEqual(code, 2, output)
+            self.assertIn("Install Python", output)
+            for word in ("check ran", "passed", "[not proven]", "recording failed"):
+                self.assertNotIn(word, output)
+        receipt = json.loads((self.root / "receipt" / "receipt.json").read_text(encoding="utf-8"))
+        self.assertEqual((receipt["status"], receipt["phases"][0]["status"]), ("error", "error"))
+
+    def test_the_required_version_is_that_of_the_python_from_path(self) -> None:
+        source = self.which_pack('[requires]\npython = "3.11"\n')
+        self.python_on_path("python3", "3.9.6")
+        self.assert_refused_without_writes("--pack", str(source), message="needs Python 3.11 or later; this is Python 3.9.6")
+        self.python_on_path("python3", "3.12.1")
+        self.assert_ok(self.install("--pack", str(source)))
+
+    def test_doctor_checks_the_python_from_path(self) -> None:
+        self.python_on_path()
+        self.assert_ok(self.install("--pack", str(self.which_pack('[requires]\npython = "3.11"\n'))))
+
+        def warnings() -> dict[str, str]:
+            report = json.loads(self.run_core("doctor", "--agent", "claude", "--target", str(self.target), "--json").stdout)
+            return {item["code"]: item["message"] for item in report["claude"]["warnings"]}
+
+        self.assertFalse({"pack-version-too-low", "pack-python-missing"} & set(warnings()))
+        self.python_on_path("python3", "3.9.6")
+        self.assertIn("this is Python 3.9.6", warnings()["pack-version-too-low"])
+        (self.bin / "python3").unlink()
+        found = warnings()
+        self.assertIn("needs Python 3.11 or later, and none was found on PATH", found["pack-python-missing"])
+        self.assertNotIn("pack-version-too-low", found)
+
+    def test_a_pack_without_python_says_nothing_about_it(self) -> None:
+        result = self.install("--pack", str(self.phase_pack(self.phase("own", 0, python="true"))))
+        self.assert_ok(result)
+        self.assertNotIn("needs Python", result.stdout + result.stderr)
+
+    def test_a_check_does_not_get_the_libraries_of_the_program(self) -> None:
+        self.python_on_path()
+        self.assert_ok(self.install("--pack", str(self.which_pack())))
+        for kept in ("", "/opt/own/lib"):
+            with self.subTest(kept=kept):
+                # How the program starts on Linux: its own folder first, the person's value put aside.
+                self.extra = {"LD_LIBRARY_PATH": os.pathsep.join(filter(None, [str(self.bundle), kept]))}
+                if kept:
+                    self.extra["LD_LIBRARY_PATH_ORIG"] = kept
+                code, output = self.verify("--pack", "phases")
+                self.assertEqual(code, 0, output)
+                self.assertIn(f"check ran with {kept or 'no library path'}", output)
+
+    def test_the_status_line_uses_it_too(self) -> None:
+        settings = self.home / ".claude" / "settings.json"
+        result = self.install()
+        self.assert_ok(result)
+        self.assertFalse(settings.exists())
+        self.assertIn("status line", result.stdout + result.stderr)
+        python = self.python_on_path()
+        self.assert_ok(self.install())
+        command = json.loads(settings.read_text(encoding="utf-8"))["statusLine"]["command"]
+        self.assertTrue(command.startswith(shlex.quote(str(python)) + " "), command)
+
+    def test_what_needs_a_checkout_says_so(self) -> None:
+        self.python_on_path()
+        for command in (("evaluate", "--live", "--agent", "claude"), ("evaluate", "--live", "--experiment", "none.toml"),
+                        ("update", "apply", "--plan", "none.json"),
+                        *(("graph", name, "--graph", "none.json") for name in ("start", "resume", "integrate"))):
+            with self.subTest(command=command):
+                result = self.run_core(*command)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("standalone build", result.stderr)
+                self.assertRegex(result.stderr, "from a checkout|the project's own copy")
 
 
 class LockTests(PackTestCase):

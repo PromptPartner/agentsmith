@@ -3,6 +3,26 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-26 — Found in review with the built standalone program: a pack check that uses `{python}` ended
+  with exit 2, "unrecognized arguments". `{python}` was `sys.executable`, and in the standalone build that is
+  `agentsmith` itself. No release had `{python}`. Fixed: there it is the first Python on `PATH` that starts,
+  `requires.python` checks that one, and without one the phase fails before it starts. Every standalone build
+  now installs and runs a small pack before it is packaged.
+
+- [x] 2026-12-26 — Found while fixing the one above, and in every standalone release so far: the default Claude
+  status line of a standalone install called `agentsmith` with a Python file, so it printed an error instead
+  of a status line. Fixed: it uses a Python from `PATH`; without one the install leaves the status line out
+  and says so. To repair an existing installation, run the install again with the new version.
+
+- [x] 2026-12-26 — Found by reading for the same fault: in the standalone build `update apply` for a project that
+  has its own copy of AgentSmith, and `graph start`, `resume` and `integrate`, started AgentSmith's Python
+  files with `agentsmith` itself and could not work. Fixed: they refuse at once and name the way that works.
+
+- [ ] 2026-12-26 — Found by reading: the `autonomous-run` and `wayfinder` skills call
+  `.agentsmith/autonomous-run.py`, which a standalone install does not copy into the project, so autonomous
+  runs need an install from source. The skills do not say so. Fix direction: leave these skills out of a
+  standalone install, or let them name the source route.
+
 - [x] 2026-12-26 — Found in a live run: `agentsmith evaluate` passed its own standard input on to the client.
   `codex exec` reads that input to its end, so a run started from a background shell hung without output
   until the time limit. Fixed: clients, their version check and the graders' programs get an empty input.
@@ -525,7 +545,7 @@ been authorized, so the entries are kept here.
   hook for several seconds before it answers (about 8 s by the same curve). Not yet tried through a
   client, so what a client does when the hook runs that long is not checked. Fix direction: the linear lexer in `config_audit._split_words`, with
   the guard's here-document, backtick and redirection handling kept.
-- [ ] 2026-12-14 — Found by reading `evaluate.py` while adding the guard as an evaluation arm; not
+- [x] 2026-12-14 — Found by reading `evaluate.py` while adding the guard as an evaluation arm; not
   reproduced, since no standalone build was at hand: a live `agentsmith evaluate` from the
   standalone build cannot work. The runner starts Python as `sys.executable`, which in that build
   is the `agentsmith` program itself: each trial's install (`sys.executable agentsmith.py install`),
@@ -533,6 +553,7 @@ been authorized, so the entries are kept here.
   guard` hook command all use it. Dry runs and `--compare` do not start Python. Workaround: run
   live evaluations from a checkout. Fix direction: find a Python on PATH for these calls, as
   `install --with-guard` does in the standalone build, or refuse `--live` there with that advice.
+  Fixed on 2026-12-26: `--live` is refused there, before any paid call, with that advice.
 - [ ] 2026-12-16 — Found while building pack removal, by reading `uninstall` and then reproduced
   in a temporary project: after `install --with-mcp context7` and `install --uninstall`, a person's
   own `.mcp.json` keeps its servers but comes back reformatted (indented, with a final line break),
