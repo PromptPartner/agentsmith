@@ -210,8 +210,9 @@ their results, and the run still ends as failed. The install says so in one line
 
 - **Stays:** every key, type, limit and meaning on this page. A limit may become higher.
 - **May be added without a new number:** a new optional key or table, or a new value of a key. An older
-  release refuses a pack that uses it. So set `requires.agentsmith` to the release that added it. Every
-  error that an older release finds in `agentsmith-pack.toml` then names that version.
+  release refuses a pack that uses it. So set `requires.agentsmith` to the release that added it. When
+  an older release refuses a key or a value, its message then names that version. It cannot do so when the
+  file is not valid TOML or when `schema_version` is not a whole number.
 - **Needs a new number:** a key that is removed, a lower limit, or another meaning.
 
 These parts are not promised, and a pack must not depend on them:
