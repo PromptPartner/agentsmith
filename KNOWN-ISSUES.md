@@ -178,6 +178,10 @@ been authorized, so the entries are kept here.
   `search_files` and OpenClaw's search tools are judged as a read of the files below the folder since
   2026-12-26. Fix direction: treat a recursive read in a shell command, and in `Grep`, the same way.
 
+- [ ] 2026-12-26 — Found in review: an archive of a folder that holds secrets passes the guard
+  (`tar czf x.tgz ~/.hermes`), while `cp -R ~/.hermes x` is blocked. Fix direction: read the operands of
+  `tar`, `zip` and similar tools as folders that are copied.
+
 - [ ] 2026-12-25 — Known limits of the OpenClaw and Hermes support (experimental): both tools run every
   call when the guard plugin is not loaded, and doctor reads files, so it cannot see that; `update` and
   `status` do not cover the assistants; one OpenClaw workspace is managed at a time; only macOS was
