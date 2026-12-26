@@ -234,7 +234,8 @@ Know these limits before you rely on it:
   So does one the guard cannot connect to the command: a function or a variable as the command name
   (`A=apply_patch; $A <<'EOF'`), a process substitution (`patch -p1 < <(cat <<'EOF' …)`), `"$(cat p.txt)"`, a
   patch file that is moved or copied first, a patch read with `read`, and one that goes through a variable
-  into a file (`P=$(cat <<'EOF' …); echo "$P" > f.diff; git apply f.diff`).
+  into a file (`P=$(cat <<'EOF' …); echo "$P" > f.diff; git apply f.diff`). A damaged diff after a stray
+  `@@` line can also hide a file name from the guard that macOS `patch` still finds.
 - After a folder the text does not name (`git -C "$REPO" apply`, `cd "$DIR" && patch -p1`), a patch is blocked
   only for the guard's own names and for full paths outside the allowed folders.
 - Several patches in one command may name about 3,000 files together (10,000 names, since a name can count
