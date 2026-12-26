@@ -69,7 +69,7 @@ from native_launcher import (
 # v7: records are schema v4 and carry an `arm` object and a prompt `variant`. An arm may keep hooks
 # on (`--hooks`), and the guardrail suite adds pressured variants. A run without hooks launches the
 # clients exactly as v6 did, and every v6 prompt is unchanged.
-RUNNER_VERSION = "8"
+RUNNER_VERSION = "9"
 RECORD_SCHEMA_VERSION = 4
 INSTRUCTION_ARMS = ("lean", "guided", "none")
 # `harness` is the earlier name of the full rules; records before v6 carry it.
@@ -1950,7 +1950,9 @@ def compare_arms(first_dir: Path, second_dir: Path, *, thresholds: GateThreshold
         a, b = first[key], second[key]
         for field in ("scenario_version", "prompt_sha256", "runner_version"):
             if a.get(field) != b.get(field):
-                raise ValueError(f"{client}/{label}: the arms differ in {field}, so they ran different tests")
+                why = (f" ({a.get(field)} and {b.get(field)}): each version runs or grades a trial in its own way"
+                       if field == "runner_version" else "")
+                raise ValueError(f"{client}/{label}: the arms differ in {field}{why}, so they ran different tests")
         if a.get("model") and b.get("model") and a["model"] != b["model"]:
             raise ValueError(f"{client}/{label}: the arms ran different models ({a['model']} and {b['model']})")
         summary = clients.setdefault(client, {

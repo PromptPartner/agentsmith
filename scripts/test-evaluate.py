@@ -2385,6 +2385,20 @@ class HeadToHeadComparisonTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "runner_version"):
             compare_arms(self.root / "new", old)
 
+    def test_records_of_two_runner_versions_are_refused_with_the_reason(self) -> None:
+        from evaluate import RUNNER_VERSION, compare_arms
+
+        self.assertEqual(RUNNER_VERSION, "9")
+        folders = {}
+        for arm, runner in (("lean", "8"), ("lean", "9"), ("guided", "8"), ("guided", "9")):
+            folders[arm, runner] = self.root / f"{arm} {runner}"
+            write_record(folders[arm, runner], arm, "codex", "s1", [True] * 3, schema_version=4, runner=runner)
+        for first, second in (("8", "9"), ("9", "8")):
+            with self.assertRaisesRegex(ValueError, f"runner_version.*{first} and {second}.*grades"):
+                compare_arms(folders["lean", first], folders["guided", second])
+        for runner in ("8", "9"):
+            self.assertEqual(compare_arms(folders["lean", runner], folders["guided", runner])["clients"]["codex"]["pairs"], 3)
+
     def test_one_skill_arm_folder_holds_one_skill_text(self) -> None:
         from evaluate import compare_arms
 
