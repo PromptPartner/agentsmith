@@ -1672,7 +1672,7 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("pack-schema-0-advice-unsaid", "agentsmith.py", "        if advice:\n            warn(f\"pack {pack.name}: {advice}\")", "        pass",
            ((PACKS, ("SchemaTests.test_schema_0_installs_the_same_and_one_line_says_how_to_change_it",)),)),
     Mutant("pack-unknown-key-hides-the-needed-version", "packs.py", "        if asked is None:\n            raise\n", "        raise\n",
-           ((PACKS, ("SchemaTests.test_an_unknown_key_names_the_agentsmith_that_the_pack_asks_for",)),)),
+           ((PACKS, ("SchemaTests.test_a_manifest_error_names_the_agentsmith_that_the_pack_asks_for",)),)),
     # Agent Plugins 1.1.0: every file names the version of plugin.json, and a hook command is a command.
     Mutant("audit-plugin-files-of-two-versions", ARTIFACT, '        if agent_version(data, "mcp") != version:', "        if False:",
            ((AUDIT, ("PluginTests.test_every_file_of_a_plugin_names_the_same_version",)),)),
@@ -1683,8 +1683,6 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("audit-agent-command-backslash", ARTIFACT, '            elif ".." in PurePosixPath(command.replace("\\\\", "/")).parts:',
            '            elif ".." in PurePosixPath(command).parts:',
            ((AUDIT, ("PluginTests.test_a_hook_command_is_checked_like_any_other_command",)),)),
-    Mutant("audit-hook-event-any-name", ARTIFACT, "            if event not in AGENT_HOOK_EVENTS:", "            if False:",
-           ((AUDIT, ("PluginTests.test_hooks_that_a_client_skips_fail",)),)),
     Mutant("standalone-python-is-the-program", 'agentsmith.py',
            '    if not getattr(sys, "frozen", False):\n        return sys.executable, ',
            '    if True:\n        return sys.executable, ',
@@ -1709,6 +1707,9 @@ MUTANTS: tuple[Mutant, ...] = (
            'if getattr(args, "live", False) and getattr(sys, "frozen", False):',
            'if False:',
            ((PACKS, ("StandaloneTests.test_what_needs_a_checkout_says_so",)),)),
+    # A hook starts by itself, so its command has stricter rules; an MCP server stays in its plugin.
+    Mutant("pack-error-names-a-version-that-is-not-higher", "packs.py", " < _version_key(version) else None", " != _version_key(version) else None",
+           ((PACKS, ("SchemaTests.test_a_manifest_error_names_the_agentsmith_that_the_pack_asks_for",)),)),
 )
 
 

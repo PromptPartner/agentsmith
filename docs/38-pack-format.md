@@ -154,18 +154,26 @@ Every value is one line. Write a secret as `${NAME}`, never as its value.
 | `command` | text, required | one line, at most 2,000 characters |
 | `not_proven` | whole number | an exit code from 3 to 125 |
 
-The pack as a whole has at most 2,000 files and 20 MiB. It holds no links and no `.env` file. File
-names use forward slashes, do not differ only in case, and can be stored on Windows.
+The pack as a whole has at most 2,000 files and 20 MiB. It holds no links and no file with
+secret settings, such as `.env`, `.env.local` or `.envrc`; an `.env.example` is fine. File names use
+forward slashes, do not differ only in case, and can be stored on Windows.
 
 ## How a check runs
 
 A check runs in the project's root folder. The pack's files are in `.agentsmith/packs/NAME/`. Exit 0 is
 a pass, and every other code is a failure, except the one in `not_proven`.
 
-**`{python}`** is the Python that runs AgentSmith. Verify fills in its path when the phase starts and
+**`{python}`** is a Python on the person's machine. Verify fills in its path when the phase starts and
 quotes it for the shell, also on Windows, where there is often no `python3`. Write it as a word of its
 own, without quotes. `verify.conf`, the printed output and the receipt keep the placeholder. `python3`
-still works where the machine has it.
+still works where the machine has it. Which Python it is depends on how AgentSmith runs:
+
+- From source or from the copy in a project: the Python that runs AgentSmith.
+- From the standalone program, which has no Python to share: the first of `python3` and `python` on
+  `PATH` that starts. If there is none, the install warns and `agentsmith doctor` reports it. The phase
+  then does not start, and verify ends with exit 2. That is neither a pass nor "not proven".
+
+`requires.python` is compared with the same Python.
 
 **`not_proven`** is for a check that can end without a fault and without a proof, for example when the
 program that recalculates a workbook cannot start. `agentsmith verify` then prints `[not proven]`,
@@ -202,8 +210,8 @@ their results, and the run still ends as failed. The install says so in one line
 
 - **Stays:** every key, type, limit and meaning on this page. A limit may become higher.
 - **May be added without a new number:** a new optional key or table, or a new value of a key. An older
-  release refuses a pack that uses it. So set `requires.agentsmith` to the release that added it. When
-  an older release then finds a key it does not know, its message names that version.
+  release refuses a pack that uses it. So set `requires.agentsmith` to the release that added it. Every
+  error that an older release finds in `agentsmith-pack.toml` then names that version.
 - **Needs a new number:** a key that is removed, a lower limit, or another meaning.
 
 These parts are not promised, and a pack must not depend on them:
@@ -227,15 +235,23 @@ lock. You can remove an installed pack whatever its number is.
 **Schema 1** is read for at least two minor releases after the first release that reads a schema 2.
 
 **A higher number** than the release knows is refused before its keys are read. The message names the
-version in `requires.agentsmith`, or asks for an update when the pack has none.
+version in `requires.agentsmith` when it is higher than the running one, and asks for an update
+otherwise.
 
-**AgentSmith 0.9 and 0.10** refuse a schema 1 pack before they write anything:
+**AgentSmith 0.9 and 0.10** refuse a schema 1 pack before they write anything. Both print this line:
 
 ```text
 [error] Pack refused before any write: agentsmith-pack.toml schema_version must be the integer 0
 ```
 
-The fix is to update AgentSmith. Such an old release cannot name the version it needs, so write "needs
+AgentSmith 0.9 does not know `[requires]`. It prints this line instead for every pack with that table,
+whatever its number is:
+
+```text
+[error] Pack refused before any write: agentsmith-pack.toml has unknown key(s): requires (schema 0)
+```
+
+The fix is to update AgentSmith. Neither line names the version that the pack needs, so write "needs
 AgentSmith 0.11.0 or later" in your pack's README.
 
 ## Installing, removing and locking

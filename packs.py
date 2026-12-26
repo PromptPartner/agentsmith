@@ -136,10 +136,6 @@ class PackError(RuntimeError):
         super().__init__(shown(message, keep="\n"))
 
 
-class UnknownKeys(PackError):
-    """The manifest holds a key this release does not know: a typing error, or a key of a later release."""
-
-
 class Host(NamedTuple):
     """The installer's file helpers. Each one stays inside the install's roots."""
 
@@ -276,7 +272,7 @@ def _connector(name: str, value: Any) -> dict[str, Any]:
     keys = set(value)
     if "command" in keys:
         if keys - STDIO_KEYS:
-            raise UnknownKeys(f"connector {name} has unknown key(s): {key_names(keys - STDIO_KEYS)}")
+            raise PackError(f"connector {name} has unknown key(s): {key_names(keys - STDIO_KEYS)}")
         if not isinstance(value["command"], str) or not value["command"].strip():
             raise PackError(f"connector {name} command must be text")
         if "args" in value and (not isinstance(value["args"], list) or not all(isinstance(a, str) for a in value["args"])):
@@ -284,7 +280,7 @@ def _connector(name: str, value: Any) -> dict[str, Any]:
         check_launch(name, value["command"], value.get("args", []))
     elif "url" in keys:
         if keys - REMOTE_KEYS:
-            raise UnknownKeys(f"connector {name} has unknown key(s): {key_names(keys - REMOTE_KEYS)}")
+            raise PackError(f"connector {name} has unknown key(s): {key_names(keys - REMOTE_KEYS)}")
         if value.get("type", "http") not in {"http", "sse"} or not isinstance(value["url"], str):
             raise PackError(f"connector {name} needs a text url and type http or sse")
         if not value["url"].startswith("https://"):
@@ -408,18 +404,25 @@ def parse_manifest(files: dict[str, tuple[bytes, bool]], *, reserved_skills: Ite
     schema = check_schema(manifest)  # first: a newer schema may have keys that mean nothing here
     try:
         return _pack(manifest, files, schema, set(reserved_skills), set(reserved_connectors), origin)
-    except UnknownKeys as exc:
-        asked = asked_agentsmith(manifest)
+    except PackError as exc:
+        asked = newer_agentsmith(manifest)
         if asked is None:
             raise
         raise PackError(f"{exc}; the pack asks for AgentSmith {asked} or later") from exc
 
 
-def asked_agentsmith(manifest: dict[str, Any]) -> str | None:
-    """The version in [requires] agentsmith, read before the manifest is checked."""
+def newer_agentsmith(manifest: dict[str, Any]) -> str | None:
+    """The version in [requires] agentsmith if it is higher than this one, read before the manifest is
+    checked. An error may then come from something that only the newer release knows."""
     requires = manifest.get("requires")
     version = requires.get("agentsmith") if isinstance(requires, dict) else None
-    return version if isinstance(version, str) and SEMVER.fullmatch(version) else None
+    if not isinstance(version, str) or not SEMVER.fullmatch(version):
+        return None
+    import agentsmith  # here: agentsmith.py loads this module
+    try:
+        return version if _version_key(agentsmith.VERSION) < _version_key(version) else None
+    except ValueError:  # more digits than Python converts
+        return None
 
 
 def check_schema(manifest: dict[str, Any]) -> int:
@@ -431,7 +434,7 @@ def check_schema(manifest: dict[str, Any]) -> int:
     if number in SCHEMA_VERSIONS:
         return number
     known = number < 10**6  # str() refuses very long numbers
-    asked = asked_agentsmith(manifest)
+    asked = newer_agentsmith(manifest)
     raise PackError(
         f"{MANIFEST} uses {f'pack schema {number}' if known else 'a newer pack schema'}; this AgentSmith reads schema "
         f"{' and '.join(map(str, SCHEMA_VERSIONS))}. "
@@ -452,13 +455,13 @@ def _pack(manifest: dict[str, Any], files: dict[str, tuple[bytes, bool]], schema
           reserved_names: set[str], origin: str) -> Pack:
     unknown = set(manifest) - TOP_KEYS
     if unknown:
-        raise UnknownKeys(f"{MANIFEST} has unknown key(s): {key_names(unknown)}")
+        raise PackError(f"{MANIFEST} has unknown key(s): {key_names(unknown)}")
     meta = manifest.get("pack")
     if not isinstance(meta, dict):
         raise PackError(f"{MANIFEST} needs a [pack] table")
     unknown = set(meta) - PACK_KEYS
     if unknown:
-        raise UnknownKeys(f"[pack] has unknown key(s): {key_names(unknown)}")
+        raise PackError(f"[pack] has unknown key(s): {key_names(unknown)}")
     name = meta.get("name")
     if not isinstance(name, str) or len(name) > 64 or not NAME.fullmatch(name):
         raise PackError("[pack] name must be 1-64 lower-case letters, digits and single hyphens")
@@ -520,7 +523,7 @@ def _pack(manifest: dict[str, Any], files: dict[str, tuple[bytes, bool]], schema
         if not isinstance(item, dict) or not {"label", "command"} <= set(item):
             raise PackError("each [[verify]] needs a label and a command")
         if set(item) - VERIFY_KEYS:
-            raise UnknownKeys(f"[[verify]] has unknown key(s): {key_names(set(item) - VERIFY_KEYS)}")
+            raise PackError(f"[[verify]] has unknown key(s): {key_names(set(item) - VERIFY_KEYS)}")
         label, command = item["label"], item["command"]
         if not isinstance(label, str) or not LABEL.fullmatch(label):
             raise PackError(f"verify label {label!r} must be lower-case letters, digits, '-' and '_'")
@@ -549,7 +552,7 @@ def _requires(table: Any) -> dict[str, Any]:
     if not isinstance(table, dict):
         raise PackError("[requires] must be a table")
     if set(table) - REQUIRES_KEYS:
-        raise UnknownKeys(f"[requires] has unknown key(s): {key_names(set(table) - REQUIRES_KEYS)}")
+        raise PackError(f"[requires] has unknown key(s): {key_names(set(table) - REQUIRES_KEYS)}")
     for key, pattern, example in (("agentsmith", SEMVER, "0.9.0"), ("python", PYTHON_VERSION, "3.11")):
         if key in table and not (isinstance(table[key], str) and pattern.fullmatch(table[key])):
             raise PackError(f"[requires] {key} must be the lowest version that works, such as {example}")

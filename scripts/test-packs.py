@@ -1364,22 +1364,30 @@ class SchemaTests(PackTestCase):
         digits = self.numbered("schema_version = " + "9" * 6000 + "\n", folder="digits")
         self.assert_refused_without_writes("--pack", str(digits), message="is not valid UTF-8 TOML")
 
-    def test_an_unknown_key_names_the_agentsmith_that_the_pack_asks_for(self) -> None:
-        """A key that a later release adds gives a clear answer here."""
+    def test_a_manifest_error_names_the_agentsmith_that_the_pack_asks_for(self) -> None:
+        """What a later release adds, a key or a value of one, gives a clear answer here."""
         asks = '\n[requires]\nagentsmith = "7.8.9"\n'
         cases = {"top": (BASE_MANIFEST + asks + "\n[future]\nx = 1\n", "has unknown key(s): future"),
                  "pack": (BASE_MANIFEST.replace('license = "MIT"', 'future = "x"') + asks, "[pack] has unknown key(s): future"),
                  "requires": (BASE_MANIFEST + asks + "future = 1\n", "[requires] has unknown key(s): future"),
                  "verify": (BASE_MANIFEST + "future = 1\n" + asks, "[[verify]] has unknown key(s): future"),
                  "connector": (BASE_MANIFEST.replace('command = "npx"', 'command = "npx"\nfuture = 1') + asks,
-                               "connector ledger has unknown key(s): future")}
+                               "connector ledger has unknown key(s): future"),
+                 "value": (BASE_MANIFEST.replace('profile = "profile.md"', 'profile = "profile.md"\nskills = "all"') + asks,
+                           "[pack] skills must be a list of folders"),
+                 "transport": (BASE_MANIFEST.replace('command = "npx"\nargs = ["-y", "ledger-mcp@1.2.3"]',
+                                                     'url = "https://example.com/mcp"\ntype = "later"') + asks,
+                               "connector ledger needs a text url and type http or sse")}
         for name, (manifest, message) in cases.items():
             with self.subTest(name=name):
                 self.assert_refused_without_writes(
                     "--pack", str(self.make_pack(f"later-{name}", manifest)),
                     message=message + "; the pack asks for AgentSmith 7.8.9 or later")
-        plain = self.make_pack("typo", BASE_MANIFEST.replace("license", "licence"))
-        self.assert_refused_without_writes("--pack", str(plain), message="[pack] has unknown key(s): licence\n")
+        for index, asked in enumerate(("", '\n[requires]\nagentsmith = "0.8.0"\n')):  # an update would not help
+            plain = self.make_pack(f"typo-{index}", BASE_MANIFEST.replace("license", "licence") + asked)
+            self.assert_refused_without_writes("--pack", str(plain), message="[pack] has unknown key(s): licence\n")
+        newer = self.numbered("schema_version = 2\n", folder="met", more='\n[requires]\nagentsmith = "0.8.0"\n')
+        self.assert_refused_without_writes("--pack", str(newer), message="Update AgentSmith to a release that reads schema 2")
 
     def test_the_promised_keys_and_limits_are_not_taken_back(self) -> None:
         """docs/38-pack-format.md promises these for schema 1. Add a key here when it is added there;
