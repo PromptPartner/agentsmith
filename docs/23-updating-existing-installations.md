@@ -6,7 +6,30 @@ the existing installation, and keep planning separate from applying.
 
 ## Current release and legacy blockers
 
-The current stable release is `v0.10.0`.
+The current stable release is `v0.11.0`.
+
+`v0.11.0` makes the [pack format](38-pack-format.md) stable: a pack with `schema_version = 1` installs in every
+AgentSmith release that reads schema 1. An update installs no pack and changes no rule. What you may notice:
+- a pack with `schema_version = 0` still installs in `v0.11` and `v0.12`. `install --pack` with a folder and
+  `audit pack` tell its author to write `schema_version = 1`. An installed pack keeps working. `v0.10.0` and
+  earlier refuse a pack with schema 1;
+- **a plugin that passed `agentsmith audit plugin` before can fail now,** and so can a pack that contains it,
+  also in `install --pack`. The new reasons are `hook-command` (a hook that deletes the home folder, uses `sudo`,
+  sends a key file away, or decodes hidden code and runs it), and `mcp-config` or `path-escape` for an Agent
+  Plugins MCP server whose working folder (`cwd`) has a wrong form or lies outside the plugin. See
+  [the audit](34-artifact-audit.md);
+- `audit plugin` reads Agent Plugins 1.1.0 too, with its `hooks.json` (`plugin-hooks`);
+- `agentsmith doctor` no longer reports missing runtime files (`required-runtime-payload-missing`) in a project
+  that the standalone program installed.
+
+**The guard files are the same as in `v0.10.0`** (`guard.py`, `guard_core.py` and `guard_install.py`). If you
+installed the guard with `v0.10.0`, you do not need to install it again. If you come from `v0.9.2` or earlier,
+install it again as described below.
+
+**If you come from `v0.9.2` or earlier with the standalone program and use Claude Code,** also run
+`agentsmith install --global` once, without `--with-guard`. The default status line did not work in those
+installs, and this command repairs it. It needs Python 3 on your `PATH`, and it keeps an installed guard.
+`agentsmith install --global --with-guard` changes only the guard, so it does not repair the status line.
 
 `v0.10.0` adds `agentsmith check docx`, `agentsmith check pptx`, `agentsmith export plugin` and an experimental
 install for [OpenClaw and Hermes](37-personal-assistants.md). An update installs no pack and changes no rule;
@@ -252,7 +275,7 @@ installation fingerprints. This ownership defect is fixed in `v0.2.4`.
 `v0.2.4` can still preserve a stale AgentSmith-owned `.claude/skills` adapter when its canonical
 `.agents/skills` source changes. Claude discovers the stale adapter, while strict Doctor can report
 it as healthy. This ownership defect is fixed in `v0.2.5`.
-Use `v0.10.0` for the complete legacy global update chain: foreign skill contents are preserved and
+Use `v0.11.0` for the complete legacy global update chain: foreign skill contents are preserved and
 ignored, canonical customizations are retained and mirrored to Claude, and symlinks escaping an
 owned inventory root remain rejected.
 
@@ -286,7 +309,7 @@ installation that does not have one yet.
 ```bash
 AGENTSMITH_BOOTSTRAP_DIR="$(mktemp -d)"
 
-git clone --depth 1 --branch v0.10.0 \
+git clone --depth 1 --branch v0.11.0 \
   https://github.com/PromptPartner/agentsmith.git \
   "$AGENTSMITH_BOOTSTRAP_DIR"
 
@@ -294,7 +317,7 @@ git -C "$AGENTSMITH_BOOTSTRAP_DIR" rev-parse HEAD
 git -C "$AGENTSMITH_BOOTSTRAP_DIR" describe --tags --exact-match
 ```
 
-The final command must print `v0.10.0`. This proves the bootstrap is the immutable release tag rather
+The final command must print `v0.11.0`. This proves the bootstrap is the immutable release tag rather
 than an unreviewed branch checkout.
 
 ## Update one project installation
@@ -304,13 +327,13 @@ but does not modify the target.
 
 ```bash
 AGENTSMITH_TARGET="/absolute/path/to/project"
-AGENTSMITH_PLAN="/tmp/agentsmith-project-name-v0.10.0-plan.json"
+AGENTSMITH_PLAN="/tmp/agentsmith-project-name-v0.11.0-plan.json"
 
 git -C "$AGENTSMITH_TARGET" status --short
 
 python3 "$AGENTSMITH_BOOTSTRAP_DIR/agentsmith.py" update plan \
   --target "$AGENTSMITH_TARGET" \
-  --version v0.10.0 \
+  --version v0.11.0 \
   --save "$AGENTSMITH_PLAN"
 
 python3 -m json.tool "$AGENTSMITH_PLAN" | less
@@ -344,11 +367,11 @@ python3 "$AGENTSMITH_TARGET/.agentsmith/agentsmith.py" doctor \
 Global scope is separate from every project scope. Create and inspect its own plan:
 
 ```bash
-AGENTSMITH_PLAN="/tmp/agentsmith-global-v0.10.0-plan.json"
+AGENTSMITH_PLAN="/tmp/agentsmith-global-v0.11.0-plan.json"
 
 python3 "$AGENTSMITH_BOOTSTRAP_DIR/agentsmith.py" update plan \
   --global \
-  --version v0.10.0 \
+  --version v0.11.0 \
   --save "$AGENTSMITH_PLAN"
 
 python3 -m json.tool "$AGENTSMITH_PLAN" | less
