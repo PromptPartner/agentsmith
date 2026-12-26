@@ -119,7 +119,7 @@ reports `NOT READY` for the supplied partial-check fixture.
 Use `agentsmith verify --record <directory>` when the command evidence must survive the terminal
 session. The optional receipt starts in `running`, is replaced atomically after each phase, and
 finishes as `passed`, `failed`, `not-proven` or `error`. `not-proven` means that nothing failed, but a
-[pack's phase](34-artifact-audit.md#pack-manifest) could not prove its result; it is not a pass, and
+[pack's phase](38-pack-format.md#how-a-check-runs) could not prove its result; it is not a pass, and
 `verify` ends with exit 3. When a phase fails, `verify` ends with that phase's exit code, or with 1
 if the phase itself ended with 3. It records the config hash, Git/platform context,
 selected filter, phase timing and exit codes, plus SHA-256 hashes of deterministic UTF-8 stdout and

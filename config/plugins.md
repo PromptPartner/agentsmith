@@ -92,7 +92,8 @@ own languages** (a Python LSP, a Rust plugin, etc.). Marketplaces are registered
 actually select the bundle, so unused ones never touch your config.
 
 These Claude plugin bundles are not AgentSmith packs. An AgentSmith pack is a folder with
-`agentsmith-pack.toml`, installed with `agentsmith install --pack` (experimental).
+`agentsmith-pack.toml`, installed with `agentsmith install --pack` (experimental; the
+[pack format](../docs/38-pack-format.md) is stable).
 
 ## Command-output compression (rtk) — a binary, not a plugin
 

@@ -81,8 +81,8 @@ emulate hooks or MCP to make matrix cells green.
 ### Experimental commands
 
 `agentsmith --help` lists these commands and marks them experimental. They work and are tested,
-but their options, report fields and file formats may still change between releases. The pack
-format is schema 0.
+but their options, report fields and file formats may still change between releases. The
+[pack format](38-pack-format.md) is stable since schema 1.
 
 | Command | Purpose |
 |---|---|
@@ -90,7 +90,7 @@ format is schema 0.
 | `agentsmith check reconcile\|schema\|totals\|keys\|traced-record [--json]` | Run one data check on CSV, TSV, JSON or JSON Lines files, for a verify phase: row counts and sums between two files, structure and column types, a control total, key uniqueness and references, or one record followed through named files. Exit 0 passed, 1 failed, 2 could not run ([data checks](35-data-checks.md)). |
 | `agentsmith check xlsx <file>... [--json] [--allow CODE] [--soffice PATH]` | Experimental. Check a workbook for error values, formulas with no stored result, text amounts inside a total, references to missing sheets, broken names and links to other workbooks. When it has formulas, LibreOffice recalculates a copy and the values are compared. Exit 0 passed, 1 failed, 2 could not run, 3 incomplete (the formulas could not be verified, for example without LibreOffice) ([data checks](35-data-checks.md#finished-office-files)). |
 | `agentsmith check docx\|pptx <file>... [--json] [--allow CODE]` | Experimental. Check a finished document or presentation for tracked changes, comments, broken cross-references, placeholder text, TODO markers and links to files that do not travel with it, including headers, footers, footnotes and speaker notes. Exit 0 passed, 1 failed, 2 could not run, 3 incomplete (a part the file names is not in it) ([data checks](35-data-checks.md#finished-office-files)). |
-| `agentsmith install --profile P --pack PATH\|NAME`, `--without-pack NAME`, `agentsmith pack lock [--check]` | Audit an AgentSmith pack and install its skills, profile (`--profile pack:NAME`), MCP connectors and verify phases into one project, remove one again, or pin the installed packs by content digest ([packs](34-artifact-audit.md#packs)). |
+| `agentsmith install --profile P --pack PATH\|NAME`, `--without-pack NAME`, `agentsmith pack lock [--check]` | Audit an AgentSmith pack and install its skills, profile (`--profile pack:NAME`), MCP connectors and verify phases into one project, remove one again, or pin the installed packs by content digest ([packs](38-pack-format.md)). |
 
 ### For programs and CI
 

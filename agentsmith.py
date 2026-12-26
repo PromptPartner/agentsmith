@@ -37,7 +37,7 @@ import urllib.error
 import urllib.request
 
 
-VERSION = "0.10.0"
+VERSION = "0.11.0"
 OFFICIAL_REMOTE = "https://github.com/PromptPartner/agentsmith.git"
 ROOT = Path(__file__).resolve().parent
 # core/, profiles/ and skills/ sit at the top of a checkout or a standalone build. A project's runtime
@@ -5388,6 +5388,9 @@ def prepare_packs(args: argparse.Namespace, target: Path, agents: list[str], pro
     except (packs.PackError, OSError) as exc:
         raise CliError(f"Pack refused before any write: {exc}") from exc
     for pack in plan.packs:
+        advice = packs.schema_advice(pack.schema) if pack.origin == "path" else None  # not for a copy: its author changes it
+        if advice:
+            warn(f"pack {pack.name}: {advice}")
         for message in missing_pack_python(pack) + missing_pack_commands(pack):
             warn(message)
     return plan
@@ -6718,7 +6721,14 @@ def inspect_runtime(agent: dict[str, Any], target: Path) -> dict[str, Any]:
         installation = {}
     required_payloads = []
     if installation.get("scope") == "project" and not installation.get("assemble_only"):
-        required_payloads = list(all_runtime_files())
+        if central:  # the program is the runtime; only an active guard has files of its own in the project
+            capabilities = installation.get("capabilities")
+            if isinstance(capabilities, dict) and capabilities.get("guard"):
+                recorded = installation.get("runtime_files")
+                paths = {item.get("path") for item in recorded if isinstance(item, dict)} if isinstance(recorded, list) else set()
+                required_payloads = [relative for relative in GUARD_RUNTIME_FILES if relative in paths]
+        else:
+            required_payloads = list(all_runtime_files())
         if "software-dev" in installation.get("profiles", []):
             required_payloads.extend(AUTONOMOUS_PAYLOADS)
     missing_payloads = [relative for relative in required_payloads

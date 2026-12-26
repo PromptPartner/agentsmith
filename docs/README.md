@@ -45,7 +45,9 @@ Product templates, demos, and the [spec format](specs/README.md) remain public. 
 
 - [Configuration audit](27-config-audit.md) — selected local checks, completeness and explicit CI gates.
 
-- [Artifact audit](34-artifact-audit.md) — experimental: check a skill, plugin, MCP configuration or pack before you install it; install and lock packs.
+- [Artifact audit](34-artifact-audit.md) — experimental: check a skill, plugin, MCP configuration or pack before you install it.
+
+- [Pack format](38-pack-format.md) — the promise for `agentsmith-pack.toml` schema 1: every key and limit, a complete example, and how packs are installed, removed and locked.
 
 - [Plugin export](36-plugin-export.md) — experimental: write a pack as an Agent Plugins folder, and what such a plugin cannot carry.
 

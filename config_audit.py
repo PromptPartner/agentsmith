@@ -120,6 +120,44 @@ def _split_words(command: str) -> list[str | None]:
     return tokens
 
 
+def _program(word: str) -> str:
+    """The name of a program without its folder, for POSIX and Windows paths."""
+    return re.split(r'[\\/]', word)[-1].casefold()
+
+
+# -Command and its short forms, and -CommandWithArgs; not -ConfigurationName, which starts with -co too.
+POWERSHELL_COMMAND = re.compile(r'[-/](?:c|co|com|comm|comma|comman|command|commandwithargs|cwa)', re.I)
+# cmd and PowerShell run everything after these options as one command line; sh -c runs one word.
+_LINE_OPTIONS = {
+    **dict.fromkeys(('cmd', 'cmd.exe'), (re.compile(r'/[ck]', re.I), r'([&|\n]+)')),
+    **dict.fromkeys(('powershell', 'powershell.exe', 'pwsh', 'pwsh.exe'),
+                    (POWERSHELL_COMMAND, r'([;&|\n]+)')),
+}
+# The start of a Windows path, up to the first program file in it or to the end of the text.
+_WINDOWS_PATH = re.compile(r'(?:[a-z]:/|//|\.{1,2}/|%[^%]+%|\$\{?env:)[^"&|;]*?(?:\.(?:exe|cmd|bat)(?=\s|$)|$)', re.I)
+
+
+def _windows_lines(words: list[str], separators: str) -> list[str]:
+    """The command lines that these words can form, written so that _split_words reads them back.
+
+    A first word with spaces is a command line, and it is always read as one. When it starts with a
+    path that has spaces (C:/Program Files/nodejs/npx.cmd), it is read with that path as the program
+    too. The second reading only adds to the first, so a path never hides the text around it.
+    """
+    def quoted(word: str) -> str:
+        parts = re.split(separators, word)  # the odd parts are separators and stay unquoted
+        return ''.join(part if index % 2 else part and shlex.quote(part) for index, part in enumerate(parts))
+
+    first, rest = words[0].replace('\\', '/'), [quoted(word) for word in words[1:]]
+    if ' ' not in first:
+        return [' '.join([quoted(words[0]), *rest])]
+    lines = [' '.join([first, *rest])]
+    path = _WINDOWS_PATH.match(first)
+    if path and ' ' in path.group():
+        lines.append(' '.join([shlex.quote(path.group()) + first[path.end():], *rest]))
+    return lines
+
+
 def _shell_commands(command: str, depth: int = 0) -> list[list[str]]:
     """Identify simple command positions; quoted diagnostic text stays an argument.
 
@@ -146,8 +184,16 @@ def _shell_commands(command: str, depth: int = 0) -> list[list[str]]:
         tokens = tokens[start:]
         if not tokens:
             continue
-        executable = Path(tokens[0]).name.casefold()
-        if executable in {'sh', 'bash', 'zsh', 'dash', 'ksh', 'powershell', 'pwsh', 'cmd', 'cmd.exe'}:
+        executable = _program(tokens[0])
+        if executable in _LINE_OPTIONS:
+            option, separators = _LINE_OPTIONS[executable]
+            at = next((i for i, word in enumerate(tokens[1:-1], 1) if option.fullmatch(word)), None)
+            if at is None:
+                commands.append(tokens)
+            else:
+                for line in _windows_lines(tokens[at + 1:], separators):
+                    commands.extend(_shell_commands(line, depth + 1))
+        elif executable in {'sh', 'bash', 'zsh', 'dash', 'ksh'}:
             for i, flag in enumerate(tokens[1:], 1):
                 if (flag.casefold() in {'-command', '/c'} or re.fullmatch(r'-[a-z]*c[a-z]*', flag)) and i + 1 < len(tokens):
                     commands.extend(_shell_commands(tokens[i + 1], depth + 1))
@@ -162,7 +208,7 @@ def _shell_commands(command: str, depth: int = 0) -> list[list[str]]:
 def _download_execute(command: str) -> bool:
     downloaded = False
     for tokens in _shell_commands(command):
-        executable = Path(tokens[0]).name.casefold()
+        executable = _program(tokens[0])
         if executable in {'curl', 'wget', 'invoke-webrequest', 'iwr'}:
             downloaded = True
         elif downloaded and (executable in {'bash', 'sh', 'zsh', 'dash', 'ksh', 'iex', 'invoke-expression'} or re.fullmatch(r'python[0-9.]*', executable)):
@@ -172,8 +218,7 @@ def _download_execute(command: str) -> bool:
 
 def _unpinned(command: str, depth: int = 0) -> bool:
     for tokens in _shell_commands(command, depth):
-        launcher = Path(tokens[0]).name
-        if launcher not in {'npx', 'npx.cmd', 'uvx'}:
+        if _program(tokens[0]) not in {'npx', 'npx.cmd', 'uvx', 'uvx.exe'}:
             continue
         tail = tokens[1:]
         packages = []

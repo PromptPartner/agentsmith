@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Run a pack check with the built standalone program: python scripts/smoke-standalone-pack.py dist/agentsmith
 
-It installs a small pack whose check uses {python}, verifies it, breaks the data and verifies it again.
+It installs a small pack whose check uses {python}, asks doctor about it, verifies it, breaks the
+data and verifies it again.
 Everything is written to a temporary folder, which is also the home folder of the program.
 """
 from __future__ import annotations
@@ -13,7 +14,7 @@ import sys
 import tempfile
 
 MANIFEST = """\
-schema_version = 0
+schema_version = 1
 
 [pack]
 name = "smoke"
@@ -66,6 +67,7 @@ def main() -> int:
         verify = ("verify", "--pack", "smoke")
         if not (step("install", 0, "pack smoke 0.1.0 installed", "install", "--agent", "claude", "--profile", "software-dev",
                      "--pack", str(pack))
+                and step("doctor", 0, "runtime      current", "doctor", "--agent", "claude", lacks="required-runtime-payload-missing")
                 and step("verify good data", 0, "total 6 on ", *verify)):
             return 1
         (project / "amounts.txt").write_text("1\n2\n4\n", encoding="utf-8")
