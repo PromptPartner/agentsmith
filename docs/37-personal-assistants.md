@@ -93,13 +93,15 @@ The guard has limits that you should know:
 - It is a tripwire. A command that it cannot see through passes. Use the assistant's own sandbox and
   approvals as the boundary.
 - **A folder search in a shell command passes.** `grep -r KEY ~/.ssh` prints the text of your keys, and the
-  guard does not stop it.
+  guard does not stop it. An archive passes too: `tar czf copy.tgz ~/.hermes` packs the whole folder with
+  its tokens.
 - **MCP file tools are not checked by path.** An MCP server that reads or writes files can read your keys or
   change `config.yaml`. Limit its folders in the server's own settings, or deny its tools in the
   [guard policy](../hooks/README.md#tool-call-guard).
 - After a `cd` to a folder that the command does not name, the guard does not know where a path leads. It
   then blocks only names that belong to these tools or to the guard: `cd "$DIR" && rm -rf .hermes` and
-  `cd "$DIR" && echo x > openclaw.json` are blocked, `cd "$DIR" && echo x > config.yaml` passes.
+  `cd "$DIR" && echo x > openclaw.json` are blocked, and so is `cd "$DIR" && rm .hermes/config.yaml`.
+  `cd "$DIR" && echo x > config.yaml` and `cd "$DIR/sub" && rm openclaw.json` pass.
 - **Both tools run every call when the plugin is not loaded.** That happens when the plugin is switched
   off, and in Hermes also in safe mode. `agentsmith doctor --agent assistant --strict` finds a plugin
   that is switched off or changed. It reads files and cannot see whether a running assistant loaded it.

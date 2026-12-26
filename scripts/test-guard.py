@@ -723,12 +723,27 @@ class EverydayCommandTests(GuardFixture):
         for command in ('cd "$X" && rm -rf .hermes', 'cd "$X" && mv .openclaw old', 'cd "$X" && find .hermes -delete',
                         'rm -rf "$X/.hermes"', 'cd "$X" && echo x > openclaw.json', 'cd "$X" && rm openclaw.json',
                         'cd "$X" && cp a.json openclaw.json', 'cd "$X" && rm -rf agentsmith-guard',
-                        'cd "$X" && mv agentsmith-guard old', 'cd "$X" && find agentsmith-guard -delete'):
+                        'cd "$X" && mv agentsmith-guard old', 'cd "$X" && find agentsmith-guard -delete',
+                        'cd "$X" && rm .hermes/config.yaml', 'cd "$X" && echo x > .hermes/config.yaml',
+                        'cd "$X" && rm -rf .hermes/plugins', 'cd "$X" && mv .hermes/plugins/ old',
+                        'cd "$X" && find .hermes/plugins -delete', 'cd "$X" && echo x > .hermes/.env',
+                        'cd "$X" && echo work > .hermes/active_profile', 'cd "$X" && cp a.yaml .hermes/config.yaml',
+                        'cd "$X" && rm .openclaw/openclaw.json',
+                        'cd "$X" && echo x > .openclaw/openclaw.json', 'cd "$X" && tee .openclaw/.env < a',
+                        'rm "$X/.hermes/config.yaml"', 'echo x > "$X/.openclaw/openclaw.json"', 'rm -rf "$X/.hermes/plugins"',
+                        'cd "$X"/sub && rm .hermes/config.yaml'):
             with self.subTest(command=command):
                 self.assertEqual(judge(command, True).rule_id, "guard-integrity")
                 self.assertEqual(judge(command, False).action, "allow")  # a coding client keeps its own rule
         for command in ('cd "$X" && echo x > config.yaml', 'cd "$X" && cat config.yaml', 'cd "$X" && ls .hermes',
                         'cd "$X" && cat openclaw.json', 'cd "$X" && cp a.md .hermes/', 'cd "$X" && mkdir -p .openclaw',
+                        'cd "$X" && mkdir -p .hermes/plugins', 'cd "$X" && cp -r my-plugin .hermes/plugins/',
+                        'cd "$X" && rm -rf .hermes/plugins/weather', 'cd "$X" && rm hermes/config.yaml',
+                        'cd "$X" && echo x > app/config.yaml', 'cd "$X" && echo x > app/.env', 'cd "$X" && rm -rf plugins',
+                        'cd "$X" && ls .hermes/plugins', 'cd "$X" && echo x > .openclaw/workspace/notes.md',
+                        'cd "$X" && rm .openclaw/workspace/skills/a/SKILL.md', 'cd "$X" && rm .hermes/skills/a/config.yaml',
+                        'cd "$X" && git rm --cached .openclaw', 'cd "$X" && git add docs/openclaw.json',
+                        'cd "$X" && cat docs/openclaw.json', 'cd "$X" && rm docs/openclaw.json', 'rm "$X/config.yaml"',
                         'cd "$X" && rm -rf hermes', 'cd "$X" && ls agentsmith-guard', 'cd "$X" && cat agentsmith-guard/README.md', 'cd "$X" && echo x > .hermes/notes.md', 'cd "$X" && find . -delete'):
             with self.subTest(allowed=command):
                 decision = judge(command, True)
