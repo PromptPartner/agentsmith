@@ -137,7 +137,7 @@ need `agentsmith = "0.11.0"`: the schema number already says that.
 
 | Key | Type | Rule |
 |---|---|---|
-| `command` | text | the program. No `sudo`, no code in the command line (`python3 -c`, `bash -c`) |
+| `command` | text | the program. No `sudo`, no code in the command line (`python3 -c`, `node -e`, `bash -c`, `cmd /c`) |
 | `args` | list of text | with `command`. A package that a launcher such as `npx` or `uvx` runs has an exact version: `name@1.2.3` or `name==1.2.3` |
 | `env` | table of text | with `command` |
 | `url` | text | starts with `https://` |
@@ -273,8 +273,9 @@ The install also refuses, before any write:
 - a connector that runs a package launcher (`npx`, `pnpm dlx`, `pnpx`, `bunx`, `yarn dlx`,
   `npm exec`, `uvx`, `uv tool run`, `pipx run`) without an exact version such as `name@1.2.3`
   or `name==1.2.3`;
-- a connector that runs code written in its own command line, such as `python3 -c`, `node -e`
-  or `bash -c`. Put the code in a file in the pack and run that file;
+- a connector that runs code written in its own command line, such as `python3 -c`, `node -e`,
+  `bash -c` or `cmd /c`. This includes `cmd /c npx name@1.2.3`: use `npx` itself as the `command`. Put
+  other code in a file in the pack and run that file;
 - a line break or control character in a verify command, connector value, description or
   license, because those values end up in line-based files.
 
