@@ -350,6 +350,6 @@ def client_version(executable: str | Iterable[str]) -> str:
     command = [executable] if isinstance(executable, str) else list(executable)
     result = subprocess.run(
         [*command, "--version"], text=True, capture_output=True, check=False, timeout=10,
-        env=minimal_environment(),
+        env=minimal_environment(), stdin=subprocess.DEVNULL,
     )
     return (result.stdout or result.stderr).strip().splitlines()[0] if result.returncode == 0 and (result.stdout or result.stderr).strip() else "unknown"

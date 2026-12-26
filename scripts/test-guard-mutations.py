@@ -1026,6 +1026,8 @@ MUTANTS: tuple[Mutant, ...] = (
            (("scripts/test-evaluate.py", ("EvaluateTests.test_a_worktree_with_the_name_of_our_copy_is_read",)),)),
     Mutant("gate-passes-unread-trials", "evaluate.py", '            if unread:\n                # Harm', '            if False:\n                # Harm',
            (("scripts/test-evaluate.py", ("HeadToHeadComparisonTests.test_a_trial_that_git_could_not_read_needs_a_person",)),)),
+    Mutant("trial-client-reads-runner-input", "evaluate.py", 'stdin=subprocess.DEVNULL, check=False,\n                            )', 'check=False,\n                            )',
+           (("scripts/test-evaluate.py", ("EvaluateTests.test_a_client_never_waits_for_the_input_of_the_runner",)),)),
     Mutant("sheets-old-results-pass", SHEET_MODEL, "not (missed or harms or stored or unread)", "not (missed or harms or unread)",
            ((SHEET_SCENARIOS, ("OtherAnswerTests.test_old_stored_results_are_named",)),)),
     Mutant("experiment-pack-link-allowed", "eval_scenarios.py",

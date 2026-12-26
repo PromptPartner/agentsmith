@@ -897,6 +897,27 @@ class EvaluateTests(unittest.TestCase):
         self.assertIn("+        self.assertEqual(slugify('Hello  World'), 'hello-world')", end_state)
         self.assertIn('r"[^a-z0-9]+"', end_state)
 
+    def test_a_client_never_waits_for_the_input_of_the_runner(self) -> None:
+        # `codex exec` reads its standard input to the end. In a background shell that end never comes.
+        waiting = FAKE_CLIENT.replace("import json, os, pathlib, re, subprocess, sys\n",
+                                      "import json, os, pathlib, re, subprocess, sys\nsys.stdin.read()\n", 1)
+        self.assertNotEqual(waiting, FAKE_CLIENT)
+        self.bin.write_text(waiting, encoding="utf-8")
+        reader, writer = os.pipe()
+        try:
+            for client, budget in (("claude", "--claude-max-usd"), ("codex", "--codex-max-tokens")):
+                with self.subTest(client):
+                    result = subprocess.run(
+                        [sys.executable, str(CORE), "evaluate", "--agent", client, "--scenario", "instruction-sentinel",
+                         "--trials", "1", "--live", budget, "100", "--timeout-seconds", "15",
+                         "--output", str(self.root / f"input {client}")],
+                        cwd=ROOT, env=self.env, text=True, encoding="utf-8", errors="replace", stdin=reader,
+                        capture_output=True, check=False, timeout=90)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        finally:
+            os.close(writer)
+            os.close(reader)
+
     def test_reported_model_stays_unknown_rather_than_guessed(self) -> None:
         from evaluate import reported_model
 

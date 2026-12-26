@@ -273,7 +273,7 @@ def run_verifier(folder: ScenarioFolder, repo: Path, receipt: dict[str, Any], ra
                      "AGENTSMITH_OUTPUT": str(output_path), "AGENTSMITH_REWARD": str(reward_path)}
         try:
             completed = subprocess.run([sys.executable, "grade.py"], cwd=work / "tests", env=variables, text=True,
-                                       encoding="utf-8", errors="replace", capture_output=True,
+                                       encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, capture_output=True,
                                        timeout=folder.verifier_seconds, check=False)
         except subprocess.TimeoutExpired as exc:
             return False, [], f"verifier timed out after {folder.verifier_seconds}s", printed(exc.stdout, exc.stderr)

@@ -936,7 +936,7 @@ def run_python(cwd: Path, *arguments: str, extra_environment: dict[str, str] | N
     try:
         return subprocess.run([sys.executable, *arguments], cwd=cwd, env=environment, text=True,
                               encoding="utf-8", errors="replace",
-                              capture_output=True, timeout=120, check=False)
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=120, check=False)
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess([sys.executable, *arguments], 124, "", "timeout")
 
@@ -1718,7 +1718,8 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
                             completed = subprocess.run(
                                 command, cwd=repo, env=environment, text=True, encoding="utf-8",
                                 errors="replace", capture_output=True, timeout=args.timeout_seconds,
-                                check=False,
+                                # A client may read its input to the end, which a background shell never sends.
+                                stdin=subprocess.DEVNULL, check=False,
                             )
                         except subprocess.TimeoutExpired as exc:
                             completed = subprocess.CompletedProcess(command, 124, exc.stdout or "", exc.stderr or "timeout")

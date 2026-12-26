@@ -3,6 +3,10 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-26 — Found in a live run: `agentsmith evaluate` passed its own standard input on to the client.
+  `codex exec` reads that input to its end, so a run started from a background shell hung without output
+  until the time limit. Fixed: clients, their version check and the graders' programs get an empty input.
+
 - [ ] 2026-12-26 — Found in review: the grader of the scenario `rate-change-quote` (`evaluations/sheets`) does
   not check the cells B5 and B6 of the sheet Summary. `totals_follow` checks B2 to B4 and B7, so a workbook
   whose subtotal or discount formula was rewritten wrongly, with the net amount still right, can pass. Not changed yet: this grader is fixed
