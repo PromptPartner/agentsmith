@@ -221,6 +221,10 @@ The guard reads the file names in a patch: in the Codex `apply_patch` tool, and 
 `apply_patch`, `patch`, `git apply` and `git am`. It respects `-p`, `-d` and `--directory`, and finds the
 patch in an argument, a here-document, a pipe, or a file or variable that the same command writes.
 
+A `find` that deletes, moves or edits files (`-delete`, `-exec rm`, `-exec mv`, `-exec sed -i`) is blocked when
+its folder, names, paths, type and depth can reach a protected file: `find .claude -delete`,
+`find . -name settings.json -delete`. `find .claude -name '*.bak' -delete` passes.
+
 Know these limits before you rely on it:
 
 - A path the text does not spell out passes: a name read from input (`ls | xargs rm`), an array, a
@@ -234,7 +238,9 @@ Know these limits before you rely on it:
     guard reads `&` as a POSIX shell does, where such a `cd` has no effect on the next command;
   - brace lists: `rm .claude/settings.{json,local.json}`;
   - a wildcard in the folder of a `cd`: `cd .cla* && rm settings.json`;
-  - `find .` without a name after a `cd`: `cd .claude && find . -delete`;
+  - a broad `find` from a folder above the protected ones, which names none of them:
+    `find . -type f -mtime +30 -delete`, `find . -name '*.json' -delete`; a `find` with `-regex`; and one that
+    hands its files to a script or a pipe (`-exec sh -c 'rm "$1"' _ {} \;`, `find .claude | xargs rm`);
   - a loop over `*.json` after a `cd` that writes with `>`: `for f in *.json; do echo > $f; done`
     (with `rm "$f"` it is blocked);
   - a `cd` in a function body, for the commands after the call: `f() { cd .claude; }; f; rm settings.json`;

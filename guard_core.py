@@ -450,7 +450,7 @@ _EXCLUDE_GLOBS = {"--exclude", "--exclude-dir"}
 _SELECT_GLOBS = {"--include", "-g", "--glob", "--iglob"}
 _INTERESTING = ({"git", "git-filter-repo", "eval", "env", "printenv", "set", "export", "declare", "typeset", "tee",
                  "perl", "ruby", "python", "python3", "node", "deno", "bun", "php"} | _SHELLS | _READERS | _WRITERS
-                | _AGENTSMITH | {"apply_patch", "applypatch"})
+                | _AGENTSMITH | {"apply_patch", "applypatch", "find"})
 _GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
 _DEFAULT_BRANCHES = {"main", "master", "trunk", "develop", "production"}
 _GIT_TRIGGERS = {"--hard", "clean", "--force", "-f", "--force-with-lease", "--mirror", "--delete", "filter-branch",
@@ -510,6 +510,9 @@ def parse_shell(command: str, depth: int = 0, escapes: bool = True, hash_comment
     for inner in text.split("`")[1::2]:
         if inner.strip():
             commands.extend(child(parse_shell(inner, depth + 1, escapes, outer=tuple(bodies)), None, -1, len(commands)))
+    plain: list[str] = []  # \( \) and \; as find takes them; shlex would read them as operators
+    if escapes and "find" in text:
+        text = _PLAIN_WORD.sub(lambda match: plain.append(match.group()) or f"\x00plain{len(plain) - 1}\x00", text)
     lexer = shlex.shlex(text, posix=True, punctuation_chars=_PUNCTUATION)
     if not escapes:
         lexer.escape = ""
@@ -520,7 +523,14 @@ def parse_shell(command: str, depth: int = 0, escapes: bool = True, hash_comment
         tokens = list(lexer)
     except ValueError as exc:
         raise ShellParseError(str(exc)) from exc
+    if plain:  # inside a longer quoted word the text stays as written
+        tokens = [token if _PLAIN_MARK.fullmatch(token) else
+                  _PLAIN_MARK.sub(lambda match: plain[int(match.group(1))], token) for token in tokens]
     groups = _group(tokens)
+    if plain:
+        for group in groups:
+            group.words[:] = [_PLAIN_MARK.sub(lambda match: plain[int(match.group(1))].strip("\\'\""), word)
+                              if _PLAIN_MARK.fullmatch(word) else word for word in group.words]
     owners = {index: position for position, group in enumerate(groups) for index in group.bodies}
     # A body no command here owns stands in a quoted word ("$(bash <<EOF ...)"): any shell may read it.
     # Following leaves it out: there it is mostly a message that quotes a command.
@@ -614,6 +624,8 @@ def _closing(text: str, start: int) -> int:
 
 _WORD_START = " \t\r\n;&|()<>"
 _BODY_MARK = "\x00heredoc"  # stands for here-document body N in the text _cut_heredocs returns
+_PLAIN_WORD = re.compile(r"""(?<=\s)(?:\\[();]|'[();]'|"[();]")(?=\s|\Z)""")
+_PLAIN_MARK = re.compile(r"\x00plain(\d+)\x00")
 _CONTINUED = re.compile(r"\\\r?\n")
 _CMD_COMMENT = re.compile(r"(?i)(?:rem|::)(?=\s|$)")
 
@@ -924,7 +936,8 @@ def _expand(words: list[str], writes: tuple[str, ...], reads: tuple[str, ...], d
     if name in _WRAPPERS:
         for index in range(1, len(argv)):
             if _exe(argv[index]) in _INTERESTING or _interpreter_program(argv[index:]):
-                inner = _expand(argv[index:], writes, reads, depth, escapes)
+                end = argv.index(";", index) if name == "find" and ";" in argv[index:] else len(argv)
+                inner = _expand(argv[index:end], writes, reads, depth, escapes)
                 # find -exec rm changes what find found: its own roots count for outside-write; xargs
                 # hands its command paths from input the check cannot see.
                 return [Simple(tuple(argv), (), ()), *inner] if name in ("find", "xargs") else inner
@@ -1133,6 +1146,11 @@ def _integrity_shell(policy: dict[str, Any], simple: Simple, cwd: str | None) ->
             targets.extend(candidate for arg in argv[1:] for candidate in _value_candidates(arg))
         if name == "ln":
             targets.extend(_link_targets(argv[1:]))
+        if name == "find" and _find_plan(argv).acts:
+            for root in _find_roots(argv[1:]):
+                label = _find_label(argv, root, _parts(root), None, None, policy)
+                if label:
+                    return [(INTEGRITY, "deny", f"its find changes {label}")]
     for target in targets:
         label = _protected_label(target, cwd, policy)
         if label:
@@ -1144,6 +1162,130 @@ def _integrity_shell(policy: dict[str, Any], simple: Simple, cwd: str | None) ->
         if label:
             return [(INTEGRITY, "deny", f"its program text names {label}")]
     return []
+
+
+# What a find that deletes or changes files can reach in the folders that guard-integrity protects.
+_HOOK_FILES = {".claude": ("settings.json", "settings.local.json"), ".codex": tuple(sorted(_CODEX_HOOK_FILES)),
+               ".freehand": ("config.json",),
+               ".agentsmith": ("guard-policy.json", "guard-events.jsonl", "guard.py", "guard_core.py")}
+_FIND_NAMES = {"-name", "-iname"}
+_FIND_PATHS = {"-path", "-ipath", "-wholename", "-iwholename"}
+_FIND_REGEX = {"-regex", "-iregex"}
+
+
+class _FindPlan(NamedTuple):
+    """A find expression: its alternatives (what -o separates) as (tests, it acts, it prunes), with a
+    test as (option, value, negated). acts: something in it deletes or changes a file."""
+    alternatives: tuple[tuple[tuple[tuple[str, str, bool], ...], str, bool], ...]
+    acts: bool
+    depths: tuple[int, int]
+
+
+def _find_roots(args: Iterable[str]) -> list[str]:
+    """The folders a find starts in."""
+    roots: list[str] = []
+    for arg in args:
+        if not roots and re.fullmatch(r"-[HLPEXdsx]+|-O[0-9]", arg):
+            continue
+        if arg.startswith(("-", "(", "!")):
+            break
+        roots.append(arg)
+    return roots or ["."]
+
+
+@functools.lru_cache(maxsize=1024)
+def _find_plan(argv: tuple[str, ...]) -> _FindPlan:
+    alternatives: list[tuple[list[tuple[str, str, bool]], list[str], list[bool]]] = [([], [], [])]
+    least, most, grouped, negated, index = 0, 10_000, False, False, 1
+    while index < len(argv):
+        arg, value = argv[index], argv[index + 1] if index + 1 < len(argv) else ""
+        index += 1
+        tests, acts, prunes = alternatives[-1]
+        if arg in ("!", "-not"):
+            negated = not negated
+            continue
+        if arg == "(":
+            grouped = True
+            if negated:  # a group that is ruled out: what it names is not followed
+                while index < len(argv) and argv[index - 1] != ")":
+                    index += 1
+        elif arg in ("-o", "-or", ","):
+            alternatives.append(([], [], []))
+        elif arg == "-delete":
+            acts.append("delete")
+        elif arg == "-prune":
+            prunes.append(True)
+        elif arg in ("-exec", "-execdir", "-ok", "-okdir"):
+            name, start = _exe(value), index
+            while index < len(argv) and argv[index] not in (";", "+"):
+                index += 1
+            if name in _REMOVERS or name in ("mv", "truncate") or (name in ("sed", "perl", "ruby") and any(
+                    re.match(r"-[A-Za-z]*i", word) or word.startswith("--in-place") for word in argv[start:index])):
+                acts.append("exec")
+        elif arg in ("-mindepth", "-maxdepth") and re.fullmatch(r"[0-9]{1,4}", value):
+            least, most = (int(value), most) if arg == "-mindepth" else (least, int(value))
+        elif arg == "-empty" or arg == "-type" or arg in _FIND_NAMES | _FIND_PATHS | _FIND_REGEX:
+            tests.append((arg, value, negated))
+            index += arg != "-empty"
+        negated = False
+    acting = [act for _, acts, _ in alternatives for act in acts]
+    # In parentheses an action after them belongs to each alternative.
+    return _FindPlan(tuple((tuple(tests), "exec" if "exec" in (acting if grouped else acts) else
+                            "delete" if (acting if grouped else acts) else "",
+                            bool(prunes) and "delete" not in acting)  # -delete switches -prune off
+                           for tests, acts, prunes in alternatives), bool(acting), (least, most))
+
+
+def _find_matches(tests: tuple[tuple[str, str, bool], ...], path: str, folder: bool) -> bool:
+    """Whether these find tests can hold for a path. A test on the time or size can; -empty and -regex
+    are taken not to, so a find with one of them passes."""
+    name = path.rsplit("/", 1)[-1]
+    for option, value, negated in tests:
+        if option in _FIND_NAMES:
+            holds = fnmatch.fnmatchcase(name, value.casefold() if option == "-iname" else value)
+        elif option in _FIND_PATHS:
+            holds = fnmatch.fnmatchcase(path.casefold(), value.casefold())
+        else:
+            holds = option == "-type" and ("d" if folder else "f") in value
+        if holds == negated:
+            return False
+    return True
+
+
+def _find_label(argv: tuple[str, ...], root: str, place: list[str], cwd: str | None, home: str | None,
+                policy: dict[str, Any]) -> str | None:
+    """The protected file or folder that a find started in root (the folder place) changes, or None.
+    From a folder above the protected ones it must name one: `find . -name settings.json -delete`. A
+    broad `find . -mtime +30 -delete` passes."""
+    if not place:
+        return None
+    holders = [_parts(folder) for folder in (cwd, home) if folder]
+    known = [([*holder, hook], file) for holder in holders for hook, files in _HOOK_FILES.items()
+             if hook != ".freehand" or holder == holders[-1] for file in ("", *files)]
+    if place[-1] in _HOOK_FOLDERS:
+        known.extend((place, file) for file in ("", *_HOOK_FILES[place[-1]]))
+    elif _agentsmith_protected(place):
+        known.append((place, "guard"))
+    known.extend((parts[:-1], parts[-1]) for parts in map(_parts, policy["protected_paths"]) if parts)
+    plan = _find_plan(argv)
+    for holder, file in known:
+        full = [*holder, file] if file else holder
+        if full[:len(place)] != place or not plan.depths[0] <= len(full) - len(place) <= plan.depths[1]:
+            continue
+        # The path as find prints it: the root as written, then the rest.
+        steps = [root.rstrip("/") or "/"]
+        for part in full[len(place):]:
+            steps.append(f"{steps[-1]}/{part}")
+        if any(prunes and _find_matches(tests, step, True) for tests, _, prunes in plan.alternatives
+               for step in steps[1:-1]):
+            continue
+        for tests, act, _ in plan.alternatives:
+            named = len(place) >= len(holder) or any(not negated and (
+                (option in _FIND_NAMES and value[:1] not in ("*", "?", "["))
+                or (option in _FIND_PATHS and holder[-1] in value.casefold())) for option, value, negated in tests)
+            if named and (act == "exec" or (act and file)) and _find_matches(tests, steps[-1], not file):
+                return _protected_label("/".join(full), None, policy) or "the guard's own files"
+    return None
 
 
 def _link_targets(args: tuple[str, ...]) -> list[str]:
@@ -1326,12 +1468,7 @@ def _changed_paths(argv: tuple[str, ...]) -> list[str]:
         deletes = "-delete" in args or any(
             option in ("-exec", "-execdir", "-ok", "-okdir") and index + 1 < len(args)
             and _exe(args[index + 1]) in _WRITERS for index, option in enumerate(args))
-        roots = []
-        for arg in args:
-            if arg.startswith(("-", "(", "!")) or arg in ("(", "!"):
-                break
-            roots.append(arg)
-        return (roots or ["."]) if deletes else []
+        return _find_roots(args) if deletes else []
     in_place = name in ("sed", "perl") and any(
         re.match(r"-[A-Za-z]*i", arg) or arg.startswith("--in-place") for arg in args)
     if name not in _CHANGE_ALL and name not in _CHANGE_DESTINATION and not in_place:
@@ -1882,6 +2019,14 @@ class _Follower:
                 if argv[index] == "-C":
                     place = self.elsewhere(argv[index + 1], place)
                 index += 2 if argv[index] in _GIT_VALUE_OPTIONS else 1
+        if argv and _exe(argv[0]) == "find" and _find_plan(argv).acts:
+            home = os.path.expanduser("~")
+            for root in _find_roots(argv[1:]):
+                for path, _ in self.paths(root, place):
+                    self.spend(20)
+                    label = _find_label(argv, root, _parts(path), self.cwd, home, self.policy)
+                    if label:
+                        return f"its find changes {label}"
         for target, removes, glob in _file_changes(argv):
             label = self.changed_label(target, place, removes, glob)
             if label:
@@ -2015,6 +2160,8 @@ def _file_changes(argv: tuple[str, ...]) -> list[tuple[str, bool, bool]]:
             return []  # changes the index, not the file
         operands = [arg for arg in args if not arg.startswith("-") and (sub in ("rm", "mv") or "." in arg)]
         return [(arg, sub in ("rm", "mv"), sub == "rm") for arg in operands]
+    if name == "find" and "(" in args:
+        return []  # _find_label reads the groups
     if name == "find":
         return [(os.path.join(root, args[index + 1]), True, True) for root in _changed_paths(argv)
                 for index, arg in enumerate(args[:-1]) if arg in ("-name", "-iname")]

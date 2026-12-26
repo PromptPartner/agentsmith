@@ -735,6 +735,9 @@ class PatchCommandTests(GuardFixture):
             with self.subTest(names=names):
                 self.assertEqual(self.rule(f"git apply <<'EOF'\nsimilarity index 100%\n{names}\nEOF"), "guard-integrity")
 
+    def test_a_find_in_a_text_too_long_to_follow_is_denied(self):
+        self.assertEqual(self.rule("echo " + "x" * 100_001 + "\nfind .claude -type f -delete"), "guard-integrity")
+
     def test_the_two_patch_readers_are_one(self):
         patch = "*** Begin Patch\n*** Update File: a.md\n *** Update File: b.md\n*** Add File: ~/c\n+x\n *** Delete File: d"
         self.assertEqual(list(guard_core.patch_paths(patch)), ["a.md", "./~/c", "d"])
