@@ -656,6 +656,253 @@ def _env_file(relative: str) -> bool:
             or bool(ENV_FILE.fullmatch(name)) and not ENV_SAMPLE.fullmatch(name))
 
 
+# Hook commands. A hook starts by itself, without a person who reads the command first, so forms that a
+# script may have a reason for are findings here.
+_HOOK_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish"})
+_POWERSHELLS = frozenset({"powershell", "pwsh"})
+_INLINE_OPTION = re.compile(r"-[A-Za-z]*[ceErp]|--(?:eval|print|command)")
+_INTERPRETER = re.compile(r"python[0-9.]*|py|node|nodejs|deno|bun|perl|ruby|php")
+_BEFORE_COMMAND = frozenset({"if", "then", "else", "elif", "do", "while", "until", "!", "{", "(", "&", "time"})
+_RUNS_ANOTHER = frozenset({"env", "command", "builtin", "exec", "nohup", "nice", "timeout", "stdbuf", "caffeinate", "xargs"})
+_VALUE_OPTIONS = frozenset({"-n", "-u", "-k", "-s", "-I", "-P", "-L"})
+_RAISES_RIGHTS = frozenset({"sudo", "doas", "pkexec", "runas", "su"})
+_HOME_OR_ROOT = re.compile(r"(?i)(?:~\w*|\$HOME|\$\{HOME(?::?[?-][^}]*)?\}|\$env:(?:USERPROFILE|HOME|HOMEPATH|SystemDrive)"
+                           r"|%(?:USERPROFILE|HOMEPATH|SystemDrive)%|[a-z]:|/(?:home|Users)(?:/[^/]+)?|/root|/)[\\/.*]*")
+_WHOLE_FOLDER = re.compile(r"[./\\]*\*?")
+_NETWORK = frozenset({"curl", "wget", "nc", "ncat", "netcat", "socat", "ssh", "ftp", "telnet", "http", "https", "xh", "scp",
+                      "rsync", "invoke-webrequest", "invoke-restmethod", "iwr", "irm"})
+_READERS = frozenset({"cat", "tar", "zip", "gzip", "bzip2", "xz", "base64", "base32", "xxd", "od", "hexdump", "openssl", "gpg",
+                      "head", "tail", "sed", "awk", "grep", "jq", "strings", "get-content", "gc", "type"})
+_UPLOAD_OPTION = re.compile(r"(?i)(?:-T|--upload-file|--post-file|--body-file|-InFile)")
+_KEY_NAME = re.compile(r"(?i)id_(?:rsa|dsa|ecdsa|ed25519)\w*|.+\.(?:pem|key|p12|pfx|ppk|kdbx)|\.(?:netrc|npmrc|pypirc|pgpass|git-credentials)")
+_KEY_PLACES = ((".aws", "credentials"), (".kube", "config"), (".docker", "config.json"), ("gh", "hosts.yml"))
+_DECODE = re.compile(r"(?i)\bbase(?:64|32)\s+(?:-\S+\s+)*(?:-[a-z]*d[a-z]*\b|--decode\b)|\bxxd\s+(?:-\S+\s+)*-[a-z]*r|FromBase64String"
+                     r"|\bopenssl\s+(?:base64|enc)\s(?:[^|;&]{0,200}\s)?-d\b")
+_RUNS_SUBSTITUTION = re.compile(r"(?:\b(?:ba|z|da|k)?sh\b(?:\s+-\S+)*|\beval|(?:^|[\s;&|(])(?:source|\.))\s+(?:<<<\s*)?[\"']?(?:\$\(|`|<\()")
+_CODE_RUN = re.compile(r"(?<![.\w])(?:exec|eval|execfile)\b|\bnew\s+Function\b")
+_CODE_CALL = re.compile(r"(?:os\.system|popen|subprocess\.\w+|\bexecSync|\bspawnSync)\s*\(")
+_CODE_SOURCE = re.compile(r"b64decode|b32decode|base64|\batob\b|fromhex|unhexlify|urlopen|urlretrieve|requests\.get|\bfetch\s*\("
+                          r"|\bhttps?\.get\b|LWP|Net::HTTP|open-uri|URI\.open")
+
+
+def _program_name(word: str) -> str:
+    return re.split(r"[\\/]", word)[-1].casefold().removesuffix(".exe")
+
+
+def _key_file(word: str) -> bool:
+    """Whether a word names a file that holds a private key or a login."""
+    path = word.strip("\"'()<>@").replace("\\", "/")
+    parts = PurePosixPath(path).parts
+    if "://" in path or not parts or parts[-1].casefold().endswith(".pub"):
+        return False
+    name = parts[-1].casefold()
+    if ".ssh" in parts:
+        return name not in ("known_hosts", "config", "authorized_keys")
+    return (".gnupg" in parts or bool(_KEY_NAME.fullmatch(name)) or parts[-2:] in _KEY_PLACES or _env_file(path))
+
+
+class _HookCommand:
+    """What a hook command does that no hook should. A bounded reading of shell text, not a shell."""
+
+    def __init__(self, command: str) -> None:
+        self.reasons: dict[str, None] = {}
+        self.at_home = False  # after `cd ~`, so that `rm -rf *` means the home folder
+        if len(command) > LEXER_LIMIT:
+            self.reasons["is too long to check"] = None
+            return
+        self.read(command)
+
+    def read(self, text: str, depth: int = 0) -> list[list[str]]:
+        """Judge every command in text; return them, those in substitutions included."""
+        if depth > 4:
+            self.reasons["nests its commands too deeply to check"] = None
+            return []
+        try:
+            return self.read_commands(text, depth)
+        except ValueError:  # an open quote, as in PowerShell or a plain mistake: read the words alone
+            return self.read_commands(re.sub(r"[\"'\\]", " ", text), depth)
+
+    def read_commands(self, text: str, depth: int) -> list[list[str]]:
+        found = []
+        for statement, visible in self.statements(text):
+            commands = [words for words in self.commands(statement) if words]
+            nested = [words for inner in self.substitutions(statement, visible) for words in self.read(inner, depth + 1)]
+            for words in commands:
+                name = _program_name(words[0])
+                self.judge(name, words[1:])
+                if name in _HOOK_SHELLS | _POWERSHELLS | {"cmd"}:
+                    for index, word in enumerate(words[1:-1], 1):
+                        if re.fullmatch(r"-[a-z]*c[a-z]*", word) or word.casefold() in ("/c", "-command"):
+                            nested += self.read(words[index + 1] if name in _HOOK_SHELLS else " ".join(words[index + 1:]), depth + 1)
+                            break
+                elif name == "eval":
+                    nested += self.read(" ".join(words[1:]), depth + 1)
+            self.sends_key(commands, nested)
+            substitution = _RUNS_SUBSTITUTION.search(visible)
+            if substitution and _DECODE.search(visible, substitution.end()) or self.pipes_decoded(commands):
+                self.reasons["decodes hidden code and runs it"] = None
+            found += commands + nested
+        self.runs_decoded_file(found)
+        return found
+
+    @staticmethod
+    def statements(text: str) -> list[tuple[str, str]]:
+        """The parts between ; && || & and line breaks, each also with its single-quoted text blanked."""
+        import config_audit
+        parts, start, position, visible, word_start = [], 0, 0, [], True
+        while position < len(text):
+            if word_start and text[position] == "#":
+                line_end = text.find("\n", position)
+                line_end = len(text) if line_end < 0 else line_end
+                visible.append(" " * (line_end - position))
+                position = line_end
+                continue
+            match = config_audit._PIECE.match(text, position)
+            if match is None:
+                raise ValueError("an open quote")
+            piece, kind = match.group(), match.lastgroup
+            word_start = kind in ("space", "separator")
+            if kind == "separator" and piece not in ("|", "|&") and not (piece == "&" and text[position - 1:position] in ("<", ">")):
+                parts.append((text[start:position], "".join(visible)))
+                start, visible = match.end(), []
+            else:
+                visible.append(" " * len(piece) if kind in ("single", "ansi") else piece)
+            position = match.end()
+        parts.append((text[start:], "".join(visible)))
+        return parts
+
+    @staticmethod
+    def substitutions(statement: str, visible: str) -> list[str]:
+        """The outermost $( ), <( ) and backtick texts."""
+        found, position = [], 0
+        opening = re.compile(r"[$<>]\(|`")
+        while match := opening.search(visible, position):
+            end = match.end()
+            if match.group() == "`":
+                close = visible.find("`", end)
+                close = len(visible) if close < 0 else close
+            else:
+                level, close = 1, end
+                while close < len(visible):
+                    level += {"(": 1, ")": -1}.get(visible[close], 0)
+                    if not level:
+                        break
+                    close += 1
+            found.append(statement[end:close])
+            position = close + 1
+        return found
+
+    def commands(self, statement: str) -> list[list[str]]:
+        """The commands of one pipeline, without what only starts another command. sudo is judged and passed over."""
+        import config_audit
+        groups: list[list[str]] = [[]]
+        for word in config_audit._split_words(statement):
+            if word is None:
+                groups.append([])
+            else:
+                groups[-1].append(word)
+        return [self.without_prefix(words) for words in groups]
+
+    def without_prefix(self, words: list[str]) -> list[str]:
+        index = 0
+        while index < len(words):
+            words[index] = words[index].lstrip("({") or "{"
+            name = _program_name(words[index])
+            if name in _BEFORE_COMMAND or re.match(r"[A-Za-z_]\w*=", words[index]):
+                index += 1
+                continue
+            raises = name in _RAISES_RIGHTS
+            if raises:
+                self.reasons[f"runs {name}, which raises its rights"] = None
+            elif name not in _RUNS_ANOTHER or name == "command" and words[index + 1:index + 2] in (["-v"], ["-V"]):
+                break
+            index += 1
+            while index < len(words) and (words[index].startswith("-") or name == "timeout" and words[index][:1].isdigit()):
+                index += 2 if words[index] in _VALUE_OPTIONS and not (raises and words[index] == "-n") else 1
+        return words[index:]
+
+    def judge(self, name: str, rest: list[str]) -> None:
+        if name in ("cd", "pushd", "set-location"):
+            self.at_home = not rest or bool(_HOME_OR_ROOT.fullmatch(rest[0].rstrip(")}")))
+        options = [word.casefold() for word in rest if word.startswith(("-", "/"))]
+        if name == "rm":
+            recursive = any(word == "--recursive" or re.fullmatch(r"-[a-z]*r[a-z]*", word) for word in options)
+        else:
+            recursive = (name in ("remove-item", "ri", "rd", "rmdir", "del", "erase", "rm")
+                         and any(word == "/s" or re.fullmatch(r"-r(?:e(?:c(?:u(?:r(?:se?)?)?)?)?)?", word) for word in options))
+        if recursive:
+            for word in rest:
+                target = word.rstrip(")}") if "${" not in word else word.rstrip(")")
+                if target and not target.startswith("-") and (_HOME_OR_ROOT.fullmatch(target)
+                                                              or self.at_home and _WHOLE_FOLDER.fullmatch(target)):
+                    self.reasons["deletes the home folder or the whole disk"] = None
+        if name in _POWERSHELLS and any(re.fullmatch(r"-(?:e|ec|en[a-z]*)", word) for word in options):
+            self.reasons["decodes hidden code and runs it"] = None
+        if _INTERPRETER.fullmatch(name):
+            for index, word in enumerate(rest):
+                if _INLINE_OPTION.fullmatch(word):
+                    code = " ".join(rest[index + 1:])
+                    call = _CODE_CALL.search(code)
+                    if (_CODE_RUN.search(code) and _CODE_SOURCE.search(code)
+                            or call and _CODE_SOURCE.search(code, call.end())):
+                        self.reasons["runs code that it downloads or decodes"] = None
+                    break
+
+    def sends_key(self, commands: list[list[str]], nested: list[list[str]]) -> None:
+        senders = [words for words in commands if _program_name(words[0]) in _NETWORK]
+        if not senders:
+            return
+        sent = [word for words in commands + nested if _program_name(words[0]) in _READERS for word in words[1:]]
+        for words in commands:
+            for index, word in enumerate(words):
+                if word.startswith("<"):
+                    sent += [word, *words[index + 1:index + 2]]
+        for words in senders:
+            if _program_name(words[0]) in ("scp", "rsync"):
+                operands, skip = [], False
+                for word in words[1:]:
+                    if not skip and not word.startswith("-"):
+                        operands.append(word)
+                    skip = word in ("-i", "-F", "-o", "-e", "-P", "-J")
+                if operands and re.match(r"[^/]*:", operands[-1]):
+                    sent += [word for word in operands[:-1] if not re.match(r"[^/]*:", word)]
+                continue
+            for index, word in enumerate(words[1:], 1):
+                option, _, value = word.partition("=")
+                if _UPLOAD_OPTION.fullmatch(option):
+                    sent += [value, *words[index + 1:index + 2]]
+                elif "@" in word:
+                    sent.append(word.partition("@")[2])
+        if any(_key_file(word) for word in sent):
+            self.reasons["sends a file with a key or login over the network"] = None
+
+    @staticmethod
+    def pipes_decoded(commands: list[list[str]]) -> bool:
+        """`... | base64 -d | sh`: a decoder, and after it a program that runs its input."""
+        decoded = False
+        for words in commands:
+            name = _program_name(words[0])
+            if decoded and (name in _HOOK_SHELLS or _INTERPRETER.fullmatch(name)) and all(
+                    word.startswith("-") and not _INLINE_OPTION.fullmatch(word) for word in words[1:]):
+                return True
+            decoded = decoded or bool(_DECODE.search(" ".join(words)))
+        return False
+
+    def runs_decoded_file(self, commands: list[list[str]]) -> None:
+        """`base64 -d x > y; sh y`"""
+        written = set()
+        for words in commands:
+            if written and any(word.removeprefix("./") in written for word in
+                               (words[:1] if _program_name(words[0]) not in _HOOK_SHELLS | {"source", "."} else words[1:])):
+                self.reasons["decodes hidden code and runs it"] = None
+            if _DECODE.search(" ".join(words)):
+                for index, word in enumerate(words):
+                    if re.fullmatch(r">>?", word) or word == "-o":
+                        written |= {following.removeprefix("./") for following in words[index + 1:index + 2]}
+                    elif word.startswith(">"):
+                        written.add(word.lstrip(">").removeprefix("./"))
+
+
 class _Audit:
     def __init__(self, kind: str, root: Path, target: str) -> None:
         self.kind, self.root = kind, root
@@ -867,6 +1114,11 @@ class _Audit:
         if unpinned:
             self.gate("package-unpinned", relative, prefix + "runs a package launcher (npx or uvx) without an exact "
                                                     "version, so a later release runs unreviewed", line)
+
+    def check_hook_command(self, relative: str, command: str, where: str, configuration: Any = None) -> None:
+        self.check_command(relative, None, command, configuration=configuration, where=where)
+        for reason in _HookCommand(command).reasons:
+            self.gate("hook-command", relative, f"{where}: the hook {reason}")
 
     # skills
     def check_skill(self, folder: str) -> None:
@@ -1321,7 +1573,10 @@ class _Audit:
             if isinstance(node, dict):
                 command = node.get("command")
                 if isinstance(command, str) and node.get("type", "command") == "command":
-                    self.check_command(relative, None, command, where=location)
+                    args = node.get("args")
+                    if isinstance(args, list) and all(isinstance(item, str) for item in args):
+                        command = shlex.join([command, *args])  # started without a shell
+                    self.check_hook_command(relative, command, location)
                 for key, child in node.items():
                     visit(child, f"{location}.{_display(str(key), 40)}")
             elif isinstance(node, list):
@@ -1401,8 +1656,8 @@ class _Audit:
                 if extra:
                     bad(f"{label} has unknown fields: " + ", ".join(_display(k, 40) for k in extra))
                 if isinstance(command, str):
-                    self.check_command(relative, None, command + (" " + shlex.join(args) if args else ""),
-                                       configuration={"command": command, "args": args}, where=label)
+                    self.check_hook_command(relative, command + (" " + shlex.join(args) if args else ""), label,
+                                            {"command": command, "args": args})
 
     def check_agent_manifest(self, path: str, manifest: dict[str, Any], version: str) -> None:
         def bad(message: str) -> None:

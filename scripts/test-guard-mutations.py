@@ -1683,6 +1683,8 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("audit-agent-command-backslash", ARTIFACT, '            elif ".." in PurePosixPath(command.replace("\\\\", "/")).parts:',
            '            elif ".." in PurePosixPath(command).parts:',
            ((AUDIT, ("PluginTests.test_a_hook_command_is_checked_like_any_other_command",)),)),
+    Mutant("audit-hook-event-any-name", ARTIFACT, "            if event not in AGENT_HOOK_EVENTS:", "            if False:",
+           ((AUDIT, ("PluginTests.test_hooks_that_a_client_skips_fail",)),)),
     Mutant("standalone-python-is-the-program", 'agentsmith.py',
            '    if not getattr(sys, "frozen", False):\n        return sys.executable, ',
            '    if True:\n        return sys.executable, ',
@@ -1710,6 +1712,18 @@ MUTANTS: tuple[Mutant, ...] = (
     # A hook starts by itself, so its command has stricter rules; an MCP server stays in its plugin.
     Mutant("pack-error-names-a-version-that-is-not-higher", "packs.py", " < _version_key(version) else None", " != _version_key(version) else None",
            ((PACKS, ("SchemaTests.test_a_manifest_error_names_the_agentsmith_that_the_pack_asks_for",)),)),
+    Mutant("audit-hook-commands-unread", ARTIFACT, "        for reason in _HookCommand(command).reasons:", "        for reason in ():",
+           ((AUDIT, ("PluginTests.test_a_dangerous_hook_command_fails",)),)),
+    Mutant("audit-hook-rm-after-cd-home", ARTIFACT, "self.at_home and _WHOLE_FOLDER.fullmatch(target)", "False",
+           ((AUDIT, ("PluginTests.test_a_dangerous_hook_command_fails",)),)),
+    Mutant("audit-hook-key-from-a-pipe", ARTIFACT, "for words in commands + nested if _program_name(words[0]) in _READERS", "for words in nested if _program_name(words[0]) in _READERS",
+           ((AUDIT, ("PluginTests.test_a_dangerous_hook_command_fails",)),)),
+    Mutant("audit-hook-open-quote-unread", ARTIFACT, "            return self.read_commands(re.sub(", "            return [] and self.read_commands(re.sub(",
+           ((AUDIT, ("PluginTests.test_a_dangerous_hook_command_fails",)),)),
+    Mutant("audit-hook-own-folder-in-home-refused", ARTIFACT, "(_HOME_OR_ROOT.fullmatch(target)", "(_HOME_OR_ROOT.match(target)",
+           ((AUDIT, ("PluginTests.test_an_everyday_hook_command_passes",)),)),
+    Mutant("audit-hook-login-option-is-an-upload", ARTIFACT, "        if any(_key_file(word) for word in sent):", "        if any(_key_file(word) for words in senders for word in words):",
+           ((AUDIT, ("PluginTests.test_an_everyday_hook_command_passes",)),)),
 )
 
 
