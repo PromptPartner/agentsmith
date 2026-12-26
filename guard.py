@@ -51,7 +51,6 @@ CLAUDE_SHELL_TOOLS = ("Bash", "PowerShell")
 # Codex reports shell and unified exec (exec_command) as "Bash" (developers.openai.com/codex/hooks,
 # read 2026-12-10); the other names are older or internal spellings, checked as shell to be safe.
 CODEX_SHELL_TOOLS = ("Bash", "shell", "local_shell", "exec_command", "unified_exec", "shell_command")
-PATCH_PATH = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)[ \t\r]*$", re.MULTILINE)
 
 
 class GuardFailure(Exception):
@@ -124,11 +123,34 @@ def parse_claude(payload: Any) -> list[dict[str, Any]]:
         return [{"kind": "read", "path": _text(tool_input, "file_path"), "cwd": cwd}]
     if tool == "NotebookRead":
         return [{"kind": "read", "path": _text(tool_input, "notebook_path"), "cwd": cwd}]
-    if tool == "Grep" and isinstance(tool_input.get("path"), str):
-        return [{"kind": "read", "path": tool_input["path"], "cwd": cwd}]
+    if tool == "Grep":
+        folder, glob = tool_input.get("path"), tool_input.get("glob")
+        folder = folder if isinstance(folder, str) else ""
+        # A glob names the files it reads: "*.ts {.env,a.md}"; one that starts with ! leaves them out.
+        names = [name for part in (glob.split() if isinstance(glob, str) else []) if not part.startswith("!")
+                 for name in re.split(r"[,{}]+", part) if name and not name.startswith("!")]
+        paths = [folder, *(os.path.join(folder, name) for name in names)]
+        return [{"kind": "read", "path": path, "cwd": cwd} for path in paths if path] or [{"kind": "other", "cwd": cwd}]
+    if tool in ("Artifact", "Projects"):  # they upload local files; Artifact read_asset saves into out_dir
+        several = tool_input.get("file_paths")
+        paths = [tool_input.get("file_path"), tool_input.get("local_path"),
+                 *(several if isinstance(several, list) else [])]
+        events = [{"kind": "read", "path": path, "cwd": cwd} for path in paths if isinstance(path, str)]
+        if isinstance(tool_input.get("out_dir"), str) and tool_input["out_dir"]:
+            events.append({"kind": "write", "path": tool_input["out_dir"], "cwd": cwd})
+        return events or [{"kind": "other", "cwd": cwd}]
     if tool.startswith("mcp__"):
         return [_mcp_event(tool, payload.get("mcp_server"), cwd)]
     return _unknown_tool(tool_input, cwd)
+
+
+def _patch_paths(patch: str) -> list[str]:
+    """Every file a patch names. A patch that names none, or has a "***" line this check does not know,
+    is refused: Codex may read a file name there that this check would miss."""
+    import guard_core  # run() puts its folder on the import path
+    paths = guard_core.patch_paths(patch)
+    _need(paths)
+    return list(paths)
 
 
 def parse_codex(payload: Any) -> list[dict[str, Any]]:
@@ -144,9 +166,7 @@ def parse_codex(payload: Any) -> list[dict[str, Any]]:
         _need(isinstance(command, str))
         return [{"kind": "shell", "command": command, "cwd": cwd}]
     if tool == "apply_patch":
-        paths = PATCH_PATH.findall(_text(tool_input, "command"))
-        _need(paths)  # a patch that names no file is not one this adapter understands
-        return [{"kind": "write", "path": path, "cwd": cwd} for path in paths]
+        return [{"kind": "write", "path": path, "cwd": cwd} for path in _patch_paths(_text(tool_input, "command"))]
     if tool.startswith("mcp__"):
         return [_mcp_event(tool, None, cwd)]
     return _unknown_tool(tool_input, cwd)

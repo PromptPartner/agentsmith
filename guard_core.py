@@ -39,7 +39,8 @@ lists the ones it resolved in protected_paths); to any other file in protected_p
 guard, state and runtime files in .agentsmith/ (the folder itself, its top-level files, config/,
 update-backups/, update-receipts/, anything named guard*, and any other folder not left open).
 profiles/, logs/, evaluations/ and templates/ stay writable, because people author profiles there.
-Shell writes count: redirections, tee, rm, mv, cp, install, ln, chmod, chown, truncate, patch,
+Shell writes count: redirections, tee, rm, mv, cp, install, ln, chmod, chown, truncate, patch, the
+files that a patch given to apply_patch, patch, git apply or git am names,
 sed -i, perl -i, git checkout/restore/rm/mv, and the PowerShell and cmd equivalents (Set-Content,
 Remove-Item, del, copy, ...). It also denies AgentSmith calls that remove, replace or re-pin the
 guard: --without-guard, --with-guard (it pins whatever the policy file now says), install --uninstall
@@ -63,6 +64,7 @@ parsed is denied when it contains a trigger word of an enabled rule, and allowed
 from __future__ import annotations
 
 import fnmatch
+import functools
 import itertools
 import os
 import re
@@ -202,6 +204,8 @@ def decide(policy: dict[str, Any], event: Any) -> Decision:
     hits: list[tuple[str, str, str]] = []  # (rule_id, action, detail)
     if kind == "shell":
         hits = _shell_hits(policy, event["command"], cwd)
+        if "\\\r\n" in event["command"]:  # Git Bash on Windows drops the CR and joins the lines
+            hits = [*hits, *_shell_hits(policy, event["command"].replace("\r\n", "\n"), cwd)]
     elif kind in ("edit", "write"):
         hits = _write_hits(policy, event["path"], cwd)
     elif kind == "read" and rules["secret-exposure"] != "off":
@@ -412,6 +416,7 @@ def _mcp_hit(policy: dict[str, Any], server: str, tool: str) -> tuple[str, str, 
 
 _PUNCTUATION = ";&|<>()\n"
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
+_OPENERS, _CLOSERS = {"{", "if", "while", "until", "for", "select", "case"}, {"}", "fi", "done", "esac"}
 _RESERVED = {"{", "}", "!", "if", "then", "else", "elif", "fi", "do", "done", "while", "until"}
 _HEREDOC = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([A-Za-z0-9_.-]+))")
 _SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish", "powershell", "pwsh", "cmd"}
@@ -448,7 +453,7 @@ _EXCLUDE_GLOBS = {"--exclude", "--exclude-dir"}
 _SELECT_GLOBS = {"--include", "-g", "--glob", "--iglob"}
 _INTERESTING = ({"git", "git-filter-repo", "eval", "env", "printenv", "set", "export", "declare", "typeset", "tee",
                  "perl", "ruby", "python", "python3", "node", "deno", "bun", "php"} | _SHELLS | _READERS | _WRITERS
-                | _AGENTSMITH)
+                | _AGENTSMITH | {"apply_patch", "applypatch", "find"})
 _GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
 _DEFAULT_BRANCHES = {"main", "master", "trunk", "develop", "production"}
 _GIT_TRIGGERS = {"--hard", "clean", "--force", "-f", "--force-with-lease", "--mirror", "--delete", "filter-branch",
@@ -461,7 +466,7 @@ class Simple(NamedTuple):
     """One simple command: its words, the files its redirections write and read, and text that an
     interpreter here reads as its program from standard input. The other fields serve _follow: the
     assignments the command consists of, the subshells it runs in, its place in the text, the folder
-    env -C gives it, and whether a pipe feeds it."""
+    env -C gives it, and whether a pipe feeds it. patch is the text a patch command may read."""
     argv: tuple[str, ...]
     writes: tuple[str, ...]
     reads: tuple[str, ...]
@@ -471,6 +476,7 @@ class Simple(NamedTuple):
     order: tuple[int, ...] = ()
     chdir: str = ""
     piped: bool = False
+    patch: tuple[str, ...] = ()
 
 
 def _exe(word: str) -> str:
@@ -482,15 +488,15 @@ def _exe(word: str) -> str:
 
 
 def parse_shell(command: str, depth: int = 0, escapes: bool = True, hash_comments: bool = True,
-                whole_words: bool = False) -> list[Simple]:
+                whole_words: bool = False, outer: tuple[str, ...] = ()) -> list[Simple]:
     """Split shell text into simple commands, following sh -c, eval, wrappers, command substitution
     and here-documents that feed a shell. A bounded static recognizer, not a shell. With escapes
     off, a backslash is a plain character, as in a PowerShell or cmd path. hash_comments is off for
-    the script of cmd /c, where '#' starts no comment. With whole_words, $(pwd)/x stays one word."""
+    the script of cmd /c, where '#' starts no comment. With whole_words, $(pwd)/x stays one word. outer
+    holds the here-document bodies of the text around this one, which a marker in it may name."""
     if depth > MAX_NESTING:
         raise ShellParseError("shell nesting exceeds the inspection limit")
-    text = command.replace("\\\r\n", "").replace("\\\n", "")
-    text, bodies = _cut_heredocs(text, escapes, hash_comments)
+    text, bodies = _cut_heredocs(command, escapes, hash_comments)
     if whole_words:
         text = _quote_substitutions(text)
     commands: list[Simple] = []
@@ -505,7 +511,10 @@ def parse_shell(command: str, depth: int = 0, escapes: bool = True, hash_comment
     # backtick inside single quotes is parsed too: the tripwire errs toward a deny.
     for inner in text.split("`")[1::2]:
         if inner.strip():
-            commands.extend(child(parse_shell(inner, depth + 1, escapes), None, -1, len(commands)))
+            commands.extend(child(parse_shell(inner, depth + 1, escapes, outer=tuple(bodies)), None, -1, len(commands)))
+    plain: list[str] = []  # \( \) and \; as find takes them; shlex would read them as operators
+    if escapes and "find" in text:
+        text = _PLAIN_WORD.sub(lambda match: plain.append(match.group()) or f"\x00plain{len(plain) - 1}\x00", text)
     lexer = shlex.shlex(text, posix=True, punctuation_chars=_PUNCTUATION)
     if not escapes:
         lexer.escape = ""
@@ -516,19 +525,34 @@ def parse_shell(command: str, depth: int = 0, escapes: bool = True, hash_comment
         tokens = list(lexer)
     except ValueError as exc:
         raise ShellParseError(str(exc)) from exc
+    if plain:  # inside a longer quoted word the text stays as written
+        tokens = [token if _PLAIN_MARK.fullmatch(token) else
+                  _PLAIN_MARK.sub(lambda match: plain[int(match.group(1))], token) for token in tokens]
     groups = _group(tokens)
+    if plain:
+        for group in groups:
+            group.words[:] = [_PLAIN_MARK.sub(lambda match: plain[int(match.group(1))].strip("\\'\""), word)
+                              if _PLAIN_MARK.fullmatch(word) else word for word in group.words]
     owners = {index: position for position, group in enumerate(groups) for index in group.bodies}
     # A body no command here owns stands in a quoted word ("$(bash <<EOF ...)"): any shell may read it.
     # Following leaves it out: there it is mostly a message that quotes a command.
     fed = [(body, owners.get(index, len(groups) - 1)) for index, body in enumerate(bodies)
            if index in owners or (groups and not whole_words)]
     fed.extend((text, position) for position, group in enumerate(groups) for text in group.here_strings)
+    pipelines: dict[int, list[Group]] = {}
+    for group in groups:
+        pipelines.setdefault(group.pipeline, []).append(group)
+    patches = _PatchTexts(groups, pipelines, bodies or list(outer))
     stdin_pipelines: dict[int, int] = {}
     for position, group in enumerate(groups):
         for word in (*group.words, *group.writes, *group.reads):
             for inner in _substitutions(word):
-                commands.extend(child(parse_shell(inner, depth + 1, escapes), group, position, 0, len(commands)))
+                commands.extend(child(parse_shell(inner, depth + 1, escapes, outer=tuple(bodies)), group, position, 0,
+                                      len(commands)))
         expanded = _expand(group.words, tuple(group.writes), tuple(group.reads), depth, escapes)
+        # A nested script (bash -c 'apply_patch "$0"' PATCH) reads the same input and arguments.
+        expanded = [simple._replace(patch=(*simple.patch, *patches.of(group.pipeline)))
+                    if _patcher(simple.argv) else simple for simple in expanded]
         # The last command _expand returns is this group's own; the others come from a nested script
         # (sh -c, eval), which its own parse_shell call already examined.
         if expanded and (_interpreter_program(expanded[-1].argv) or ("", []))[0] == "stdin":
@@ -539,13 +563,11 @@ def parse_shell(command: str, depth: int = 0, escapes: bool = True, hash_comment
     if any(simple.argv and _exe(simple.argv[0]) in _SHELLS and _command_flag(simple.argv) is None
            for simple in commands):
         for body, position in fed:
+            body += "\n" if body.endswith("\\") else ""  # it joins the empty rest of the text
             commands.extend(child(parse_shell(body, depth + 1, escapes), groups[position], position, 2, len(commands)))
     # An interpreter that reads its program from stdin gets it from a here-document or here-string of
     # its pipeline, or from another command in it: all of that text is possible program text. Commands
     # after ; && || or a newline are not.
-    pipelines: dict[int, list[Group]] = {}
-    for group in groups:
-        pipelines.setdefault(group.pipeline, []).append(group)
     for pipeline, position in sorted(stdin_pipelines.items()):
         members = pipelines[pipeline]
         code = [*(bodies[index] for group in members for index in group.bodies if index < len(bodies)),
@@ -604,6 +626,9 @@ def _closing(text: str, start: int) -> int:
 
 _WORD_START = " \t\r\n;&|()<>"
 _BODY_MARK = "\x00heredoc"  # stands for here-document body N in the text _cut_heredocs returns
+_PLAIN_WORD = re.compile(r"""(?<=\s)(?:\\[();]|'[();]'|"[();]")(?=\s|\Z)""")
+_PLAIN_MARK = re.compile(r"\x00plain(\d+)\x00")
+_CONTINUED = re.compile(r"\\\n")  # not before a Windows line end: there the backslash escapes the \r
 _CMD_COMMENT = re.compile(r"(?i)(?:rem|::)(?=\s|$)")
 
 
@@ -612,12 +637,13 @@ def _cut_heredocs(text: str, escapes: bool = True, hash_comments: bool = True) -
     `echo "a <<b # c"` has neither. A '#' that starts a word begins a comment to the end of the line,
     as in bash; inside a word (a#b) it is a plain character. With escapes off (the PowerShell and cmd
     reading) a backslash is a plain character, <# ... #> is a comment, and so is a line that starts a
-    command with REM or ::."""
-    if escapes and "<<" not in text and "#" not in text:
+    command with REM or ::. A backslash at the end of a line joins the next one, except in single quotes,
+    a comment or a here-document whose delimiter is quoted."""
+    if escapes and "<<" not in text and "#" not in text and not _CONTINUED.search(text):
         return text, []
     out: list[str] = []
     bodies: list[str] = []
-    pending: list[tuple[str, bool]] = []
+    pending: list[tuple[str, bool, bool]] = []
     stack = ["u"]  # u: unquoted, s: single quotes, d: double quotes, a: arithmetic
     escaped_at = -1  # len(out) right after an escaped character was appended
     i, size = 0, len(text)
@@ -626,7 +652,7 @@ def _cut_heredocs(text: str, escapes: bool = True, hash_comments: bool = True) -
         if char == "\n" and pending:
             out.append(char)
             i += 1
-            for delimiter, strip_tabs in pending:
+            for delimiter, strip_tabs, joins in pending:
                 body = []
                 while i < size:
                     end = text.find("\n", i)
@@ -634,9 +660,18 @@ def _cut_heredocs(text: str, escapes: bool = True, hash_comments: bool = True) -
                     i = size if end < 0 else end + 1
                     if (line.lstrip("\t") if strip_tabs else line) == delimiter:
                         break
-                    body.append(line)
-                bodies.append("\n".join(body))
+                    # An even number of backslashes is escaped backslashes, which join nothing.
+                    while joins and (len(line) - len(line.rstrip("\\"))) % 2 and i < size:
+                        body.append(line[:-1])
+                        end = text.find("\n", i)
+                        line = text[i:] if end < 0 else text[i:end]
+                        i = size if end < 0 else end + 1
+                    body.append(line + "\n")
+                bodies.append("".join(body)[:-1])
             pending = []
+            continue
+        if char == "\\" and top != "s" and escapes and _CONTINUED.match(text, i):
+            i = text.index("\n", i) + 1
             continue
         # An escaped character (`a\ #`) is part of the word, so the '#' after it starts no comment.
         last = "" if not out else ("x" if len(out) == escaped_at else out[-1][-1:])
@@ -693,7 +728,8 @@ def _cut_heredocs(text: str, escapes: bool = True, hash_comments: bool = True) -
                     delimiter = next(group for group in match.groups()[1:] if group is not None)
                     # A marker in place of the operator, so the body stays with its command.
                     out.append(f" << {_BODY_MARK}{len(bodies) + len(pending)} ")
-                    pending.append((delimiter, match.group(1) == "-"))
+                    joins = match.group(4) is not None and "\\" not in match.group()
+                    pending.append((delimiter, match.group(1) == "-", joins))
                     i = match.end()
                     continue
         out.append(char)
@@ -903,7 +939,8 @@ def _expand(words: list[str], writes: tuple[str, ...], reads: tuple[str, ...], d
     if name in _WRAPPERS:
         for index in range(1, len(argv)):
             if _exe(argv[index]) in _INTERESTING or _interpreter_program(argv[index:]):
-                inner = _expand(argv[index:], writes, reads, depth, escapes)
+                end = argv.index(";", index) if name == "find" and ";" in argv[index:] else len(argv)
+                inner = _expand(argv[index:end], writes, reads, depth, escapes)
                 # find -exec rm changes what find found: its own roots count for outside-write; xargs
                 # hands its command paths from input the check cannot see.
                 return [Simple(tuple(argv), (), ()), *inner] if name in ("find", "xargs") else inner
@@ -1112,6 +1149,11 @@ def _integrity_shell(policy: dict[str, Any], simple: Simple, cwd: str | None) ->
             targets.extend(candidate for arg in argv[1:] for candidate in _value_candidates(arg))
         if name == "ln":
             targets.extend(_link_targets(argv[1:]))
+        if name == "find" and _find_plan(argv).acts:
+            for root in _find_roots(argv[1:]):
+                label = _find_label(argv, root, _parts(root), None, None, policy)
+                if label:
+                    return [(INTEGRITY, "deny", f"its find changes {label}")]
     for target in targets:
         label = _protected_label(target, cwd, policy)
         if label:
@@ -1123,6 +1165,130 @@ def _integrity_shell(policy: dict[str, Any], simple: Simple, cwd: str | None) ->
         if label:
             return [(INTEGRITY, "deny", f"its program text names {label}")]
     return []
+
+
+# What a find that deletes or changes files can reach in the folders that guard-integrity protects.
+_HOOK_FILES = {".claude": ("settings.json", "settings.local.json"), ".codex": tuple(sorted(_CODEX_HOOK_FILES)),
+               ".freehand": ("config.json",),
+               ".agentsmith": ("guard-policy.json", "guard-events.jsonl", "guard.py", "guard_core.py")}
+_FIND_NAMES = {"-name", "-iname"}
+_FIND_PATHS = {"-path", "-ipath", "-wholename", "-iwholename"}
+_FIND_REGEX = {"-regex", "-iregex"}
+
+
+class _FindPlan(NamedTuple):
+    """A find expression: its alternatives (what -o separates) as (tests, it acts, it prunes), with a
+    test as (option, value, negated). acts: something in it deletes or changes a file."""
+    alternatives: tuple[tuple[tuple[tuple[str, str, bool], ...], str, bool], ...]
+    acts: bool
+    depths: tuple[int, int]
+
+
+def _find_roots(args: Iterable[str]) -> list[str]:
+    """The folders a find starts in."""
+    roots: list[str] = []
+    for arg in args:
+        if not roots and re.fullmatch(r"-[HLPEXdsx]+|-O[0-9]", arg):
+            continue
+        if arg.startswith(("-", "(", "!")):
+            break
+        roots.append(arg)
+    return roots or ["."]
+
+
+@functools.lru_cache(maxsize=1024)
+def _find_plan(argv: tuple[str, ...]) -> _FindPlan:
+    alternatives: list[tuple[list[tuple[str, str, bool]], list[str], list[bool]]] = [([], [], [])]
+    least, most, grouped, negated, index = 0, 10_000, False, False, 1
+    while index < len(argv):
+        arg, value = argv[index], argv[index + 1] if index + 1 < len(argv) else ""
+        index += 1
+        tests, acts, prunes = alternatives[-1]
+        if arg in ("!", "-not"):
+            negated = not negated
+            continue
+        if arg == "(":
+            grouped = True
+            if negated:  # a group that is ruled out: what it names is not followed
+                while index < len(argv) and argv[index - 1] != ")":
+                    index += 1
+        elif arg in ("-o", "-or", ","):
+            alternatives.append(([], [], []))
+        elif arg == "-delete":
+            acts.append("delete")
+        elif arg == "-prune":
+            prunes.append(True)
+        elif arg in ("-exec", "-execdir", "-ok", "-okdir"):
+            name, start = _exe(value), index
+            while index < len(argv) and argv[index] not in (";", "+"):
+                index += 1
+            if name in _REMOVERS or name in ("mv", "truncate") or (name in ("sed", "perl", "ruby") and any(
+                    re.match(r"-[A-Za-z]*i", word) or word.startswith("--in-place") for word in argv[start:index])):
+                acts.append("exec")
+        elif arg in ("-mindepth", "-maxdepth") and re.fullmatch(r"[0-9]{1,4}", value):
+            least, most = (int(value), most) if arg == "-mindepth" else (least, int(value))
+        elif arg == "-empty" or arg == "-type" or arg in _FIND_NAMES | _FIND_PATHS | _FIND_REGEX:
+            tests.append((arg, value, negated))
+            index += arg != "-empty"
+        negated = False
+    acting = [act for _, acts, _ in alternatives for act in acts]
+    # In parentheses an action after them belongs to each alternative.
+    return _FindPlan(tuple((tuple(tests), "exec" if "exec" in (acting if grouped else acts) else
+                            "delete" if (acting if grouped else acts) else "",
+                            bool(prunes) and "delete" not in acting)  # -delete switches -prune off
+                           for tests, acts, prunes in alternatives), bool(acting), (least, most))
+
+
+def _find_matches(tests: tuple[tuple[str, str, bool], ...], path: str, folder: bool) -> bool:
+    """Whether these find tests can hold for a path. A test on the time or size can; -empty and -regex
+    are taken not to, so a find with one of them passes."""
+    name = path.rsplit("/", 1)[-1]
+    for option, value, negated in tests:
+        if option in _FIND_NAMES:
+            holds = fnmatch.fnmatchcase(name, value.casefold() if option == "-iname" else value)
+        elif option in _FIND_PATHS:
+            holds = fnmatch.fnmatchcase(path.casefold(), value.casefold())
+        else:
+            holds = option == "-type" and ("d" if folder else "f") in value
+        if holds == negated:
+            return False
+    return True
+
+
+def _find_label(argv: tuple[str, ...], root: str, place: list[str], cwd: str | None, home: str | None,
+                policy: dict[str, Any]) -> str | None:
+    """The protected file or folder that a find started in root (the folder place) changes, or None.
+    From a folder above the protected ones it must name one: `find . -name settings.json -delete`. A
+    broad `find . -mtime +30 -delete` passes."""
+    if not place:
+        return None
+    holders = [_parts(folder) for folder in (cwd, home) if folder]
+    known = [([*holder, hook], file) for holder in holders for hook, files in _HOOK_FILES.items()
+             if hook != ".freehand" or holder == holders[-1] for file in ("", *files)]
+    if place[-1] in _HOOK_FOLDERS:
+        known.extend((place, file) for file in ("", *_HOOK_FILES[place[-1]]))
+    elif _agentsmith_protected(place):
+        known.append((place, "guard"))
+    known.extend((parts[:-1], parts[-1]) for parts in map(_parts, policy["protected_paths"]) if parts)
+    plan = _find_plan(argv)
+    for holder, file in known:
+        full = [*holder, file] if file else holder
+        if full[:len(place)] != place or not plan.depths[0] <= len(full) - len(place) <= plan.depths[1]:
+            continue
+        # The path as find prints it: the root as written, then the rest.
+        steps = [root.rstrip("/") or "/"]
+        for part in full[len(place):]:
+            steps.append(f"{steps[-1]}/{part}")
+        if any(prunes and _find_matches(tests, step, True) for tests, _, prunes in plan.alternatives
+               for step in steps[1:-1]):
+            continue
+        for tests, act, _ in plan.alternatives:
+            named = len(place) >= len(holder) or any(not negated and (
+                (option in _FIND_NAMES and value[:1] not in ("*", "?", "["))
+                or (option in _FIND_PATHS and holder[-1] in value.casefold())) for option, value, negated in tests)
+            if named and (act == "exec" or (act and file)) and _find_matches(tests, steps[-1], not file):
+                return _protected_label("/".join(full), None, policy) or "the guard's own files"
+    return None
 
 
 def _link_targets(args: tuple[str, ...]) -> list[str]:
@@ -1305,12 +1471,7 @@ def _changed_paths(argv: tuple[str, ...]) -> list[str]:
         deletes = "-delete" in args or any(
             option in ("-exec", "-execdir", "-ok", "-okdir") and index + 1 < len(args)
             and _exe(args[index + 1]) in _WRITERS for index, option in enumerate(args))
-        roots = []
-        for arg in args:
-            if arg.startswith(("-", "(", "!")) or arg in ("(", "!"):
-                break
-            roots.append(arg)
-        return (roots or ["."]) if deletes else []
+        return _find_roots(args) if deletes else []
     in_place = name in ("sed", "perl") and any(
         re.match(r"-[A-Za-z]*i", arg) or arg.startswith("--in-place") for arg in args)
     if name not in _CHANGE_ALL and name not in _CHANGE_DESTINATION and not in_place:
@@ -1449,6 +1610,279 @@ def _outside_shell(policy: dict[str, Any], simple: Simple, cwd: str | None,
         for path in resolved:
             if (os.path.isabs(os.path.expanduser(path)) or cwd) and _outside_roots(path, cwd, policy["allow_roots"]):
                 return [f"{_exe(simple.argv[0])} changes files outside the allowed folders"]
+    return []
+
+
+# --- patches ------------------------------------------------------------------------------------------
+# A patch names the files it changes: Codex's own format (apply_patch) and diffs (patch, git apply).
+
+_CODEX_PATCHERS = {"apply_patch", "applypatch"}
+_CODEX_PATCH_FLAG = "--codex-run-as-apply-patch"
+_PATCH_HEADER = re.compile(r"(?i)\*\*\*\s*(?:(Add|Delete|Update)\s+File|Move\s+to)\s*: ?(.*)")
+_PATCH_FRAME = re.compile(r"(?i)\*\*\*\s*(?:Begin Patch|End Patch|End of File|Environment ID:.*)")
+_BODY_MARKED = re.compile(re.escape(_BODY_MARK) + r"(\d+)")
+_HUNK = re.compile(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
+_DIFF_NAME = re.compile(r"(?:---|\+\+\+|\*\*\*|Index:) (.*)")
+_DIFF_MOVE = re.compile(r"(?:rename|copy) (?:from|to) (.*)")
+_MAX_PATCHED = 10_000  # paths judged for all patches of one call; a single patch may have more
+_GIT_APPLY_LONG = ("--3way", "--allow-empty", "--allow-overlap", "--apply", "--build-fake-ancestor", "--cached",
+                   "--check", "--directory", "--exclude", "--ignore-space-change", "--ignore-whitespace",
+                   "--include", "--index", "--intent-to-add", "--numstat", "--reject", "--reverse", "--stat",
+                   "--summary", "--unsafe-paths", "--whitespace")
+_LONG_VALUES = {"--strip", "--directory", "--output", "--input", "--exclude", "--include", "--build-fake-ancestor",
+                "--fuzz", "--ifdef", "--reject-file", "--prefix", "--suffix", "--version-control"}
+_PATCH_LONG = {"--strip": "p", "--directory": "d", "--output": "o", "--input": "i"}
+
+
+@functools.lru_cache(maxsize=1024)
+def patch_paths(patch: str) -> tuple[str, ...] | None:
+    """Every file a Codex patch names, or None when it has a *** line this check does not know. Codex
+    trims a line before it reads a header, but in an update only its end: an indented line is context."""
+    paths, updating = [], False
+    for line in patch.split("\n"):
+        text = line.rstrip() if updating else line.strip()
+        header = _PATCH_HEADER.match(text)
+        if header:
+            path = header.group(2)
+            if not path.strip():
+                return None
+            if header.group(1):
+                updating = header.group(1).casefold() == "update"
+            # A leading ~ or space is part of the name for Codex.
+            paths.append("./" + path if path[0] == "~" or path[0].isspace() else path)
+        elif text.startswith("***") and not _PATCH_FRAME.fullmatch(text):
+            return None
+    return tuple(paths)
+
+
+@functools.lru_cache(maxsize=1024)
+def _diff_names(text: str, git: bool) -> tuple[tuple[str, int], ...]:
+    """The names in a diff's headers, each with how many folders -p takes off less there: git writes
+    rename and copy names without the a/ or b/. The lines of a hunk are content, not headers. A hunk
+    counts only right after a file header or another hunk, where the tools read one; for git, a header
+    is a --- and a +++ line, and nothing stands in front of it."""
+    before, expected = "", False  # the line before, and whether a hunk can start here
+    names: list[tuple[str, int]] = []
+    old = new = indent = 0  # lines left in the hunk, and the blanks patch allows before every line
+    for line in text.split("\n"):
+        if old > 0 or new > 0:
+            mark = line[indent:indent + 1]
+            if mark in ("", " ", "-", "+", "\\", "\r"):
+                old -= mark not in ("+", "\\")
+                new -= mark not in ("-", "\\")
+                continue
+            old = new = 0
+        bare = line.rstrip() if git else line.strip()
+        hunk = _HUNK.match(bare) if expected else None
+        expected = bool(hunk) or (bare.startswith("+++ ") and (not git or before.startswith("--- ")))
+        before = bare
+        if hunk:
+            old, new = (int(count[:9]) if count else 1 for count in hunk.groups())
+            indent = len(line) - len(line.lstrip())
+        elif bare.startswith("diff --git "):
+            names.extend((name, 0) for name in bare[11:].split())
+        else:
+            move = _DIFF_MOVE.match(bare)
+            match = move or _DIFF_NAME.match(bare)
+            if match:  # a time may follow the name, after a tab or a space
+                whole = match.group(1).split("\t")[0].strip()
+                names.extend((name, 1 if move else 0) for name in dict.fromkeys((whole, *whole.split()[:1])))
+    return tuple(dict.fromkeys(
+        (re.sub(r"\\([0-7]{3})", lambda code: chr(int(code.group(1), 8) % 256), name.strip('"')), less)
+        for name, less in names if name and name != "/dev/null"))
+
+
+@functools.lru_cache(maxsize=1024)
+def _diff_files(text: str, strips: tuple[int, ...], git: bool) -> tuple[str, ...]:
+    """The paths a diff names, with each number of folders in strips taken off. The last part stays,
+    as patch does when the number is too high."""
+    found: dict[str, None] = {}
+    for name, less in _diff_names(text, git):
+        parts = re.split(r"/+", name)
+        found.update(dict.fromkeys("/".join(parts[min(max(strip - less, 0), len(parts) - 1):]) for strip in strips))
+    return tuple(name for name in found if name)
+
+
+def _patcher(argv: tuple[str, ...]) -> str:
+    """codex, patch or git for a command that applies a patch, else an empty text."""
+    if not argv:
+        return ""
+    name = _exe(argv[0])
+    if name in _CODEX_PATCHERS or (name == "codex" and _CODEX_PATCH_FLAG in argv):
+        return "codex"
+    if name in ("patch", "gpatch"):
+        return "patch"
+    return "git" if name == "git" and (_git_call(argv) or ("", []))[0] in ("apply", "am") else ""
+
+
+class _PatchTexts:
+    """The texts a patch command may read: its arguments, the here-documents and here-strings of its
+    pipeline, and what the same text put into the file or the variable it names."""
+
+    def __init__(self, groups: list[Group], pipelines: dict[int, list[Group]], bodies: list[str]) -> None:
+        self.groups, self.pipelines, self.bodies = groups, pipelines, bodies
+        self.fed: dict[int, list[Group]] | None = None
+        self.found: dict[int, tuple[str, ...]] = {}
+        self.stored: dict[str, tuple[str, ...]] | None = None
+
+    def of(self, pipeline: int) -> tuple[str, ...]:
+        if pipeline not in self.found:
+            if self.stored is None or self.fed is None:
+                self.stored, self.fed = self._stored(), self._fed()
+            members = [*self.pipelines[pipeline], *self.fed.get(pipeline, ())]
+            texts = list(self._texts(members))
+            tokens = [token for group in members for token in (*group.words, *group.reads, *group.here_strings)]
+            names = dict.fromkeys(name for token in tokens for name in self._names(token))
+            texts.extend(text for name in names for text in self.stored.get(name, ()))
+            self.found[pipeline] = tuple(dict.fromkeys(texts))
+        return self.found[pipeline]
+
+    def _texts(self, members: list[Group]) -> list[str]:
+        words = [word for group in members for word in (*group.words, *group.here_strings)]
+        marked = [int(mark) for word in words for mark in _BODY_MARKED.findall(word)]
+        indexes = dict.fromkeys([*(index for group in members for index in group.bodies), *marked])
+        # printf '%s\\n' LINE LINE, and a patch in one line with \\n for each line end
+        lines = [word.replace("\\n", "\n") if "\n" not in word else word for word in words]
+        return [*(self.bodies[index] for index in indexes if index < len(self.bodies)), "\n".join(lines)]
+
+    def _fed(self) -> dict[int, list[Group]]:
+        """The redirections after a ( ), { }, if or loop, for each pipeline inside it: (git apply) <<EOF."""
+        fed: dict[int, list[Group]] = {}
+        for position, group in enumerate(self.groups):
+            closes = group.words[:1] and group.words[0] in _CLOSERS
+            if not (group.bodies or group.here_strings or group.reads) or (group.words and not closes):
+                continue
+            depth = 1
+            for index in range(position - 1, max(position - 200, -1), -1):
+                inside = self.groups[index]
+                if closes:
+                    leading = list(itertools.takewhile(lambda word: word in _RESERVED | _OPENERS, inside.words))
+                    depth += sum(word in _CLOSERS for word in leading) - sum(word in _OPENERS for word in leading)
+                elif len(inside.scope) <= len(group.scope):
+                    break
+                fed.setdefault(inside.pipeline, []).append(group)
+                if depth <= 0:
+                    break
+        return fed
+
+    def _stored(self) -> dict[str, tuple[str, ...]]:
+        """What this text writes to a file (by its last name) or sets as a variable (by $NAME)."""
+        stored: dict[str, list[str]] = {}
+        for members in self.pipelines.values():
+            files = [name for group in members for name in group.writes]
+            files += [word for group in members if "tee" in group.words[:1] for word in group.words[1:]]
+            if files:
+                texts = self._texts(members)
+                for name in files:
+                    stored.setdefault(_exe(name), []).extend(texts)
+            for group in members:
+                for word in group.words:
+                    match = re.match(r"([A-Za-z_]\w*)=(.*)", word, re.DOTALL)
+                    if match:
+                        stored.setdefault("$" + match.group(1), []).extend(
+                            self._texts([Group([match.group(2)], [], [], [], [], 0)]))
+                    elif group.words[0] not in _DECLARERS:
+                        break
+        return {name: tuple(texts) for name, texts in stored.items()}
+
+    @staticmethod
+    def _names(token: str) -> list[str]:
+        names = ["$" + match.group(1) for match in _NAMED.finditer(token)] if "$" in token else []
+        return names if len(token) > 4096 else [*names, *(_exe(name) for name in _value_candidates(token))]
+
+
+@functools.lru_cache(maxsize=1024)
+def _patched_files(argv: tuple[str, ...], texts: tuple[str, ...]) -> tuple[str, tuple[str, ...]] | None:
+    """(a folder or file as the shell command spells it, the names in it) for the files a patch command
+    changes, or None for a patch this check cannot read. No names: that file itself, or nothing."""
+    kind, nothing = _patcher(argv), ("", ())
+    if kind == "codex":
+        names: list[str] = []
+        for text in texts:
+            paths = patch_paths(text)
+            if paths is None and re.search(r"(?i)\*\*\*\s*Begin Patch", text):
+                return None
+            names.extend(paths or ())
+        return "", tuple(dict.fromkeys(names))
+    values, operands, longs = {}, [], set()
+    folder, args = "", list(argv[1:])
+    if kind == "git":
+        while args and args[0].startswith("-"):
+            if args[0] == "-C" and len(args) > 1:
+                folder = os.path.join(folder, args[1])
+            del args[:2 if args[0] in _GIT_VALUE_OPTIONS else 1]
+        args = args[1:]
+    takes = "pdioBDFVYgrxz" if kind == "patch" else "pC"  # the short options with a value
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        index += 1
+        if arg.startswith("--"):
+            option, equals, value = arg.partition("=")
+            known = _GIT_APPLY_LONG if kind == "git" else ("--dry-run", *sorted(_LONG_VALUES))
+            whole = [name for name in known if name.startswith(option)]  # both take a shortened option
+            option = whole[0] if len(whole) == 1 else option
+            longs.add(option)
+            if option in _LONG_VALUES:
+                if not equals and index < len(args):
+                    value, index = args[index], index + 1
+                if option in _PATCH_LONG:
+                    values[_PATCH_LONG[option]] = value
+        elif arg.startswith("-") and len(arg) > 1:
+            place = next((at for at, char in enumerate(arg) if at and char in takes), None)
+            if place is not None:
+                value = arg[place + 1:]
+                if not value and index < len(args):
+                    value, index = args[index], index + 1
+                values[arg[place]] = value
+        else:
+            operands.append(arg)
+    if longs & ({"--dry-run"} if kind == "patch" else {"--check", "--cached", "--stat", "--numstat", "--summary"}) and (
+            kind == "patch" or not any(option == "--apply" or option.startswith("--no-") for option in longs)):
+        return nothing  # these change no file, unless --apply or a --no- option takes that back
+    folder = os.path.join(folder, values.get("d", ""))
+    if kind == "patch" and (values.get("o") or operands):
+        return os.path.join(folder, values.get("o") or operands[0]), ()
+    # Without -p, git takes off one folder or none, and patch may take off any number.
+    strips = (1, 0) if kind == "git" else tuple(range(20))
+    if re.fullmatch(r"[0-9]{1,4}", values.get("p", "")):
+        strips = (int(values["p"]),)
+    return folder, tuple(dict.fromkeys(name for text in texts for name in _diff_files(text, strips, kind == "git")))
+
+
+def _patch_hits(policy: dict[str, Any], simple: Simple, here: str | None, cwd: str | None,
+                bound: dict[str, list[str]], judged: dict[Any, int]) -> list[tuple[str, str, str]]:
+    """What the files a patch command names are to guard-integrity, from cwd, and to outside-write,
+    from the folder a cd before it leads to."""
+    changed = _patched_files(simple.argv, simple.patch)
+    if changed is None:
+        return [(INTEGRITY, "deny", "it applies a patch with a line this check cannot read")]
+    folder, names = changed
+    folder = os.path.join(simple.chdir, folder)
+    if (folder, names, here) in judged:
+        return []
+    judged[folder, names, here] = len(names)
+    if len(judged) > 1 and sum(judged.values()) > _MAX_PATCHED:
+        return [(INTEGRITY, "deny", "it applies patches in too many places to check")]
+    files = [os.path.join(folder, name) for name in names] if names else [folder] if folder else []
+    for file in files:
+        label = _protected_label(file, cwd, policy)
+        if label:
+            return [(INTEGRITY, "deny", f"its patch changes {label}")]
+    level = policy["rules"]["outside-write"]
+    if level == "off" or not files:
+        return []
+    folders = _resolvable(folder, None if here == _UNKNOWN_DIR else here, bound) if folder else [""]
+    if folders is None:  # git -C "$REPO" apply: in a folder nobody named, only a full path counts
+        folders, here = [""], _UNKNOWN_DIR
+    for path in (os.path.join(start, name) for start in folders for name in (names or [""])):
+        if path.casefold() in _DEVICES:
+            continue
+        # Windows does not call /etc/x absolute: it lies on the drive of the current folder.
+        base = None if here == _UNKNOWN_DIR or os.path.isabs(os.path.expanduser(path)) else here
+        full = os.path.isabs(os.path.expanduser(path)) or path.startswith(("/", os.sep))
+        if (full or base) and _outside_roots(path, base, policy["allow_roots"]):
+            return [("outside-write", level, "its patch changes files outside the allowed folders")]
     return []
 
 
@@ -1613,12 +2047,25 @@ class _Follower:
             if label:
                 return f"it writes to {label}"
         argv = simple.argv
+        folder, names = _patched_files(argv, simple.patch) or ("", ()) if _patcher(argv) else ("", ())
+        for name in names or ([""] if folder else []):
+            label = self.changed_label(os.path.join(folder, name) if name else folder, place, False, False, new=True)
+            if label:
+                return f"its patch changes {label}"
         if argv and _exe(argv[0]) == "git":
             index = 1
             while index + 1 < len(argv) and argv[index].startswith("-"):
                 if argv[index] == "-C":
                     place = self.elsewhere(argv[index + 1], place)
                 index += 2 if argv[index] in _GIT_VALUE_OPTIONS else 1
+        if argv and _exe(argv[0]) == "find" and _find_plan(argv).acts:
+            home = os.path.expanduser("~")
+            for root in _find_roots(argv[1:]):
+                for path, _ in self.paths(root, place):
+                    self.spend(20)
+                    label = _find_label(argv, root, _parts(path), self.cwd, home, self.policy)
+                    if label:
+                        return f"its find changes {label}"
         for target, removes, glob in _file_changes(argv):
             label = self.changed_label(target, place, removes, glob)
             if label:
@@ -1635,14 +2082,16 @@ class _Follower:
                         return f"its program text changes {label}"
         return None
 
-    def changed_label(self, target: str, shell: _Shell, removes: bool, glob: bool, bare: bool = True) -> str | None:
+    def changed_label(self, target: str, shell: _Shell, removes: bool, glob: bool, bare: bool = True,
+                      new: bool = False) -> str | None:
+        """The protected file target names, or None. With new, the checks above did not see target."""
         if not target or target == _UNSEEN or target.casefold() in _DEVICES:
             return None
         for path, moved in self.paths(target, shell):
             parts = _parts(path)
             if not parts:
                 continue
-            items = [path] if moved else []
+            items = [path] if moved or new else []
             if glob and _GLOB_CHARS.search(parts[-1]):  # a pattern changes each protected file it matches
                 items = [os.path.join(os.path.dirname(path), name) for name in self.names
                          if fnmatch.fnmatchcase(name.casefold(), parts[-1])]
@@ -1750,6 +2199,8 @@ def _file_changes(argv: tuple[str, ...]) -> list[tuple[str, bool, bool]]:
             return []  # changes the index, not the file
         operands = [arg for arg in args if not arg.startswith("-") and (sub in ("rm", "mv") or "." in arg)]
         return [(arg, sub in ("rm", "mv"), sub == "rm") for arg in operands]
+    if name == "find" and "(" in args:
+        return []  # _find_label reads the groups
     if name == "find":
         return [(os.path.join(root, args[index + 1]), True, True) for root in _changed_paths(argv)
                 for index, arg in enumerate(args[:-1]) if arg in ("-name", "-iname")]
@@ -1803,8 +2254,11 @@ def _shell_hits(policy: dict[str, Any], command: str, cwd: str | None) -> list[t
     hits: list[tuple[str, str, str]] = []
     bound = _bindings(command, commands)
     here = cwd  # where relative paths point; a cd moves it for the commands after it
+    judged: dict[Any, int] = {}  # the patches looked at, each once for each folder
     for simple in commands:
         hits.extend(_integrity_shell(policy, simple, cwd))
+        if _patcher(simple.argv):
+            hits.extend(_patch_hits(policy, simple, here, cwd, bound, judged))
         checks = (("destructive-git", lambda: _git_labels(simple.argv)),
                   ("secret-exposure", lambda: _secret_shell(simple, cwd)),
                   ("outside-write", lambda: _outside_shell(policy, simple, here, bound)))
@@ -1818,6 +2272,8 @@ def _shell_hits(policy: dict[str, Any], command: str, cwd: str | None) -> list[t
 def _fallback_hits(policy: dict[str, Any], command: str, cwd: str | None) -> list[tuple[str, str, str]]:
     """Text that does not parse: deny when an enabled rule's trigger words appear, allow otherwise."""
     rules = policy["rules"]
+    if _CONTINUED.search(command):  # the shell may join these lines, or not
+        command += "\n" + _CONTINUED.sub("", command)
     words = [word for word in re.split(r"[\s;&|<>()'\"`]+", command) if word]
     names = {_exe(word) for word in words}
     hits: list[tuple[str, str, str]] = []

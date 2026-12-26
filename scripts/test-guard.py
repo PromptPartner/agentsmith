@@ -8,6 +8,7 @@ act on.
 """
 import _fixture_git  # first: keeps every Git fixture out of an inherited repository
 _fixture_git.isolate()
+import contextlib
 import copy
 import hashlib
 import io
@@ -270,7 +271,9 @@ class FailClosedTests(GuardFixture):
                        {"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"}},
                        {"tool_name": "Write", "tool_input": {"content": "x"}}],
             "codex": [{"tool_name": 7, "tool_input": {}},
-                      {"tool_name": "apply_patch", "tool_input": {"command": "no patch headers"}}],
+                      {"tool_name": "apply_patch", "tool_input": {"command": "no patch headers"}},
+                      {"tool_name": "apply_patch", "tool_input": {"command": "*** Add File: a\n+x\n*** Rename File: b"}},
+                      {"tool_name": "apply_patch", "tool_input": {"command": "*** Add File: a\n+x\n*** Add File:  \n+x"}}],
             "freehand": [{"event": "post_bash", "command": "ls"}, {"event": "pre_bash"}],
         }
         for adapter, payloads in shapes.items():
@@ -706,22 +709,110 @@ class EverydayCommandTests(GuardFixture):
 
 
 
+class PatchCommandTests(GuardFixture):
+    """Patches run through the shell, where the outside-write rule is on."""
+
+    def rule(self, command, override=None):
+        event = {"kind": "shell", "command": self.fill(command), "cwd": str(self.root)}
+        return guard_core.decide(self.compiled(override), event).rule_id
+
+    def test_a_patch_on_a_file_outside_the_project_is_denied(self):
+        codex = "<<'EOF'\n*** Begin Patch\n*** Update File: %s\n@@\n-a\n+b\n*** End Patch\nEOF"
+        diff = "<<'EOF'\n--- a/%s\n+++ b/%s\n@@ -1 +1 @@\n-a\n+b\nEOF"
+        for command, rule in (("apply_patch " + codex % "../outside/x.txt", "outside-write"),
+                              ("cd .. && apply_patch " + codex % "x.txt", "outside-write"),
+                              ("cd src && apply_patch " + codex % "../x.txt", None),
+                              ("apply_patch " + codex % "src/$id.tsx", None),
+                              ("apply_patch " + codex % "~/x.txt", None),  # a folder named ~ for Codex
+                              ("patch -p1 " + diff % (("../outside/x",) * 2), "outside-write"),
+                              ("patch -p1 -d {outside_fwd} " + diff % (("x",) * 2), "outside-write"),
+                              ("git apply --directory=src " + diff % (("x",) * 2), None),
+                              ("(git apply) " + diff % (("../outside/x",) * 2), "outside-write"),
+                              # In a folder the text does not name, only the guard's own names count.
+                              ('git -C "$ANY" apply ' + diff % (("x",) * 2), None),
+                              ('git -C "$ANY" apply ' + diff % ((".claude/settings.json",) * 2), "guard-integrity"),
+                              ('git -C "$ANY" apply ' + diff % (("guard-policy.json",) * 2), "guard-integrity"),
+                              ('cd "$ANY" && git apply ' + diff % (("/etc/x",) * 2), None),
+                              ('cd "$ANY" && patch -p0 ' + diff.replace("a/", "").replace("b/", "") % (("/etc/x",) * 2),
+                               "outside-write")):
+            with self.subTest(command=command):
+                self.assertEqual(self.rule(command), rule)
+
+    def test_a_rename_without_other_names_counts(self):
+        for names in ("rename from .claude/settings.json\nrename to x", "copy from x\ncopy to .claude/settings.json"):
+            with self.subTest(names=names):
+                self.assertEqual(self.rule(f"git apply <<'EOF'\nsimilarity index 100%\n{names}\nEOF"), "guard-integrity")
+
+    def test_patches_on_too_many_files_are_denied_together_not_alone(self):
+        diff = "".join(f"--- a/f{n}\n+++ b/f{n}\n" for n in range(guard_core._MAX_PATCHED + 1))
+        text = f"cat > f.diff <<'EOF'\n{diff}EOF\ngit apply f.diff\n"
+        self.assertIsNone(self.rule(text))
+        self.assertEqual(self.rule(text + "cd src && git apply f.diff\n"), "guard-integrity")
+
+    def test_a_find_in_a_text_too_long_to_follow_is_denied(self):
+        self.assertEqual(self.rule("echo " + "x" * 100_001 + "\nfind .claude -type f -delete"), "guard-integrity")
+
+    def test_the_two_patch_readers_are_one(self):
+        patch = "*** Begin Patch\n*** Update File: a.md\n *** Update File: b.md\n*** Add File: ~/c\n+x\n *** Delete File: d"
+        self.assertEqual(list(guard_core.patch_paths(patch)), ["a.md", "./~/c", "d"])
+        event = {"hook_event_name": "PreToolUse", "tool_name": "apply_patch", "tool_input": {"command": patch}}
+        with mock.patch.object(guard_core, "patch_paths", return_value=("seen",)):
+            self.assertEqual([item["path"] for item in guard.parse_codex(event)], ["seen"])
+
+    def test_a_long_patch_costs_one_pass(self):
+        policy = self.compiled()
+        codex = "*** Begin Patch\n" + "".join(f"*** Update File: src/f{n}.py\n@@\n-a\n+b\n" for n in range(3000))
+        diff = "".join(f"--- a/src/f{n}.py\n+++ b/src/f{n}.py\n@@ -1 +1 @@\n-a\n+b\n" for n in range(3000))
+        for name, command in {"one": f"apply_patch <<'EOF'\n{codex}EOF", "a diff": f"git apply <<'EOF'\n{diff}EOF",
+                              "the same again": f"P='{codex}'\n" + 'apply_patch "$P"\n' * 3000,
+                              "a file again": f"cat > f.diff <<'EOF'\n{diff}EOF\n" + "git apply f.diff\n" * 3000,
+                              "many folders": f"cat > f.diff <<'EOF'\n{diff[:3000]}EOF\n" + "".join(
+                                  f"cd a{n}; git apply f.diff\n" for n in range(90)),
+                              "one pipeline": f"echo '{codex}' " + "| apply_patch" * 3000}.items():
+            with self.subTest(case=name):
+                started = time.monotonic()
+                decision = guard_core.decide(policy, {"kind": "shell", "command": command, "cwd": str(self.root)})
+                self.assertLess(time.monotonic() - started, 15)  # under 2 s on a laptop
+                self.assertEqual(decision.action, "allow", decision.reason)
+
+
+
 class WindowsPathTests(GuardFixture):
     """Windows puts a drive in front of /folder, also when this test runs on another system."""
 
-    def windows_hits(self, command):
+    @contextlib.contextmanager
+    def windows(self):
         paths = types.SimpleNamespace(**{name: getattr(ntpath, name) for name in (
             "isabs", "join", "normpath", "normcase", "dirname", "basename", "splitdrive")})
         paths.expanduser = lambda path: re.sub(r"^~", lambda _: "C:/Users/user", path)
         paths.realpath = ntpath.normpath
         system = types.SimpleNamespace(path=paths, sep="\\", name="nt", environ={})
-        policy = self.compiled()
         with mock.patch.object(guard_core, "os", system):
+            yield
+
+    def windows_hits(self, command):
+        policy = self.compiled()
+        with self.windows():
             return guard_core._followed_hits(policy, command, "D:\\work\\project")
+
+    def test_a_patch_on_a_full_path_without_a_drive_is_outside(self):
+        # ntpath does not call /etc/x absolute: Windows takes it from the root of the current drive.
+        policy = {**self.compiled(), "allow_roots": ["D:\\work\\project"]}
+        for name, here, outside in (("/etc/x", guard_core._UNKNOWN_DIR, True), ("/etc/x", "D:\\work\\project", True),
+                                    ("C:/etc/x", guard_core._UNKNOWN_DIR, True), ("src/x", guard_core._UNKNOWN_DIR, False),
+                                    ("/work/project/x", "D:\\work\\project", False),
+                                    ("src/x", "D:\\work\\project", False)):
+            with self.subTest(name=name, here=here), self.windows():
+                simple = guard_core.Simple(
+                    ("patch", "-p0"), (), (), patch=(f"--- {name}\n+++ {name}\n@@ -1 +1 @@\n-a\n+b\n",))
+                hits = guard_core._patch_hits(policy, simple, here, "D:\\work\\project", {}, {})
+                self.assertEqual([hit[0] for hit in hits], ["outside-write"] if outside else [])
 
     def test_a_guard_file_in_a_folder_the_text_does_not_name_is_denied(self):
         for command in ('cd "$ANY" && rm guard-policy.json', 'cd "$X" && rm -f settings.local.json',
-                        "cd .claude && echo x > settings.json"):
+                        "cd .claude && echo x > settings.json",
+                        "cd .codex && apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: config.toml\n*** End Patch\nEOF",
+                        "cd .claude && git apply <<'EOF'\n--- a/settings.json\n+++ b/settings.json\nEOF"):
             with self.subTest(command=command):
                 self.assertEqual([hit[0] for hit in self.windows_hits(command)], ["guard-integrity"])
 
