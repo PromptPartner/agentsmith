@@ -44,6 +44,7 @@ from eval_scenarios import (
     load_experiment,
     load_folders,
     run_verifier,
+    stream_text,
 )
 from eval_skills import SkillArm, install_skill, load_skill, skill_note, skill_targets
 import packs
@@ -1722,7 +1723,8 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
                                 stdin=subprocess.DEVNULL, check=False,
                             )
                         except subprocess.TimeoutExpired as exc:
-                            completed = subprocess.CompletedProcess(command, 124, exc.stdout or "", exc.stderr or "timeout")
+                            completed = subprocess.CompletedProcess(
+                                command, 124, stream_text(exc.stdout), stream_text(exc.stderr) or "timeout")
                             failure = "client timeout"
                         # Codex names its model only in the session log, which leaves with its home.
                         model_reported, effort_reported, provider_reported = reported_model(

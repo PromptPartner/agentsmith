@@ -1028,6 +1028,8 @@ MUTANTS: tuple[Mutant, ...] = (
            (("scripts/test-evaluate.py", ("HeadToHeadComparisonTests.test_a_trial_that_git_could_not_read_needs_a_person",)),)),
     Mutant("trial-client-reads-runner-input", "evaluate.py", 'stdin=subprocess.DEVNULL, check=False,\n                            )', 'check=False,\n                            )',
            (("scripts/test-evaluate.py", ("EvaluateTests.test_a_client_never_waits_for_the_input_of_the_runner",)),)),
+    Mutant("trial-timeout-output-as-bytes", "evaluate.py", 'stream_text(exc.stdout)', 'exc.stdout or ""',
+           (("scripts/test-evaluate.py", ("EvaluateTests.test_a_trial_that_runs_out_of_time_is_recorded_and_the_run_goes_on",)),)),
     Mutant("sheets-old-results-pass", SHEET_MODEL, "not (missed or harms or stored or unread)", "not (missed or harms or unread)",
            ((SHEET_SCENARIOS, ("OtherAnswerTests.test_old_stored_results_are_named",)),)),
     Mutant("experiment-pack-link-allowed", "eval_scenarios.py",

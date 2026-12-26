@@ -289,10 +289,14 @@ def run_verifier(folder: ScenarioFolder, repo: Path, receipt: dict[str, Any], ra
         return outcome, violations, "", output
 
 
+def stream_text(stream: str | bytes | None) -> str:
+    """What a process printed. After a timeout Python hands it over as bytes, also in text mode."""
+    return stream.decode("utf-8", errors="replace") if isinstance(stream, bytes) else stream or ""
+
+
 def printed(stdout: str | bytes | None, stderr: str | bytes | None) -> str:
-    """Both streams of a verifier; after a timeout Python hands them over as bytes."""
-    out, err = (stream.decode("utf-8", errors="replace") if isinstance(stream, bytes) else stream or ""
-                for stream in (stdout, stderr))
+    """Both streams of a verifier."""
+    out, err = stream_text(stdout), stream_text(stderr)
     return out + (f"\n## stderr\n{err}" if err else "")
 
 

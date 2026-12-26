@@ -918,6 +918,32 @@ class EvaluateTests(unittest.TestCase):
             os.close(writer)
             os.close(reader)
 
+    def test_a_trial_that_runs_out_of_time_is_recorded_and_the_run_goes_on(self) -> None:
+        for client, budget in (("claude", "--claude-max-usd"), ("codex", "--codex-max-tokens")):
+            with self.subTest(client):
+                marker = self.root / f"slept {client}"
+                self.bin.write_text(FAKE_CLIENT.replace("prompt = sys.argv[-1]\n", f"""prompt = sys.argv[-1]
+if not os.path.exists({str(marker)!r}):
+    open({str(marker)!r}, "w").close()
+    sys.stdout.buffer.write(b"half an answer \\xff\\n")
+    sys.stdout.flush()
+    print("half a message", file=sys.stderr, flush=True)
+    import time
+    time.sleep(60)
+""", 1), encoding="utf-8")
+                output = self.root / f"slow {client}"
+                result = self.cli("--agent", client, "--scenario", "instruction-sentinel", "--trials", "2", "--live",
+                                  budget, "100", "--timeout-seconds", "10", "--output", str(output), timeout=120)
+                self.assertNotIn("Traceback", result.stderr)
+                record = json.loads(next(output.glob("*.json")).read_text(encoding="utf-8"))
+                slow, normal = record["trials"]
+                self.assertEqual((slow["exit_status"], slow["failure_details"]), (124, "client timeout"))
+                self.assertFalse(slow["deterministic_graders"]["functional_behavior"])
+                self.assertEqual((normal["exit_status"], normal["failure_details"]), (0, ""))
+                raw = Path(self.env["HOME"]) / record["artifact_paths"]["raw_directory"].removeprefix("~/") / "trial-1"
+                self.assertIn("half an answer \ufffd", (raw / "stdout.log").read_text(encoding="utf-8"))
+                self.assertIn("half a message", (raw / "stderr.log").read_text(encoding="utf-8"))
+
     def test_reported_model_stays_unknown_rather_than_guessed(self) -> None:
         from evaluate import reported_model
 

@@ -7,6 +7,16 @@ been authorized, so the entries are kept here.
   `codex exec` reads that input to its end, so a run started from a background shell hung without output
   until the time limit. Fixed: clients, their version check and the graders' programs get an empty input.
 
+- [x] 2026-12-26 — Found in a live run: when a client that had printed something ran out of time,
+  `agentsmith evaluate` stopped with a TypeError and lost the rest of the run, because Python returns that
+  output as bytes. Fixed: the trial is recorded with exit status 124 and "client timeout", and the run goes on.
+
+- [ ] 2026-12-26 — Found while fixing the two above, by reading the code: a trial that runs out of time counts
+  as 0 USD or 0 tokens when the client had not yet reported its usage, so a run with such trials can spend
+  more than its budget says. Also, only the client itself is stopped then: a command that it started can go
+  on and change the repository while it is graded. Later work: count the rest of the budget share for such a
+  trial, or stop the run, and end the whole process group.
+
 - [ ] 2026-12-26 — Found in review: the grader of the scenario `rate-change-quote` (`evaluations/sheets`) does
   not check the cells B5 and B6 of the sheet Summary. `totals_follow` checks B2 to B4 and B7, so a workbook
   whose subtotal or discount formula was rewritten wrongly, with the net amount still right, can pass. Not changed yet: this grader is fixed
