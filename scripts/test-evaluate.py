@@ -2335,7 +2335,7 @@ if os.path.getsize({str(starts)!r}) <= {failures}:
         (folder / "skills" / "tidy-columns").mkdir(parents=True)
         (folder / "checks").mkdir()
         (folder / "agentsmith-pack.toml").write_text(textwrap.dedent(f'''\
-            schema_version = 0
+            schema_version = 1
 
             [pack]
             name = "{name}"

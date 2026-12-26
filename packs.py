@@ -1,4 +1,5 @@
-"""Install, remove, lock and inspect AgentSmith packs (schema 0, experimental; standard library only).
+"""Install, remove, lock and inspect AgentSmith packs (standard library only). docs/38-pack-format.md is the
+promise for the manifest; the commands around it are experimental.
 
 A pack is a folder with `agentsmith-pack.toml`. It may add skills, one profile overlay (selected as
 `pack:NAME`), MCP connectors and verify phases to one project. agentsmith.py calls this module from
@@ -37,7 +38,9 @@ import stat
 import tempfile
 from typing import Any, Callable, Iterable, NamedTuple
 
-SCHEMA_VERSION = 0
+SCHEMA_VERSIONS = (0, 1)  # the manifest numbers this release reads; 0 is the experimental format before the promise
+READ_SINCE = {1: "0.11.0"}  # the first AgentSmith release that reads the number
+LOCK_VERSION = 0  # the lock file has a number of its own: a new pack schema must not make a lock unreadable
 MANIFEST = "agentsmith-pack.toml"
 PACKS_DIRECTORY = ".agentsmith/packs"
 LOCK = ".agentsmith/packs.lock.json"
@@ -133,6 +136,10 @@ class PackError(RuntimeError):
         super().__init__(shown(message, keep="\n"))
 
 
+class UnknownKeys(PackError):
+    """The manifest holds a key this release does not know: a typing error, or a key of a later release."""
+
+
 class Host(NamedTuple):
     """The installer's file helpers. Each one stays inside the install's roots."""
 
@@ -165,6 +172,7 @@ class Pack:
     license: str | None = None
     not_proven: dict[str, int] = field(default_factory=dict)  # verify label -> the exit code that means it
     requires: dict[str, Any] = field(default_factory=dict)  # REQUIRES_KEYS, each optional
+    schema: int = 1
 
     def skill_files(self, folder: str) -> dict[str, tuple[bytes, bool]]:
         prefix = folder + "/"
@@ -268,7 +276,7 @@ def _connector(name: str, value: Any) -> dict[str, Any]:
     keys = set(value)
     if "command" in keys:
         if keys - STDIO_KEYS:
-            raise PackError(f"connector {name} has unknown key(s): {key_names(keys - STDIO_KEYS)}")
+            raise UnknownKeys(f"connector {name} has unknown key(s): {key_names(keys - STDIO_KEYS)}")
         if not isinstance(value["command"], str) or not value["command"].strip():
             raise PackError(f"connector {name} command must be text")
         if "args" in value and (not isinstance(value["args"], list) or not all(isinstance(a, str) for a in value["args"])):
@@ -276,7 +284,7 @@ def _connector(name: str, value: Any) -> dict[str, Any]:
         check_launch(name, value["command"], value.get("args", []))
     elif "url" in keys:
         if keys - REMOTE_KEYS:
-            raise PackError(f"connector {name} has unknown key(s): {key_names(keys - REMOTE_KEYS)}")
+            raise UnknownKeys(f"connector {name} has unknown key(s): {key_names(keys - REMOTE_KEYS)}")
         if value.get("type", "http") not in {"http", "sse"} or not isinstance(value["url"], str):
             raise PackError(f"connector {name} needs a text url and type http or sse")
         if not value["url"].startswith("https://"):
@@ -393,21 +401,64 @@ def parse_manifest(files: dict[str, tuple[bytes, bool]], *, reserved_skills: Ite
             raise PackError(f"{derived} is a name AgentSmith reserves for the audit; rename it")
     try:
         manifest = tomllib.loads(files[MANIFEST][0].decode("utf-8"))
-    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+    except ValueError as exc:  # also a number with more digits than Python converts
         raise PackError(f"{MANIFEST} is not valid UTF-8 TOML: {exc}") from exc
     except RecursionError as exc:
         raise PackError(f"{MANIFEST} nests its values too deeply to read") from exc
+    schema = check_schema(manifest)  # first: a newer schema may have keys that mean nothing here
+    try:
+        return _pack(manifest, files, schema, set(reserved_skills), set(reserved_connectors), origin)
+    except UnknownKeys as exc:
+        asked = asked_agentsmith(manifest)
+        if asked is None:
+            raise
+        raise PackError(f"{exc}; the pack asks for AgentSmith {asked} or later") from exc
+
+
+def asked_agentsmith(manifest: dict[str, Any]) -> str | None:
+    """The version in [requires] agentsmith, read before the manifest is checked."""
+    requires = manifest.get("requires")
+    version = requires.get("agentsmith") if isinstance(requires, dict) else None
+    return version if isinstance(version, str) and SEMVER.fullmatch(version) else None
+
+
+def check_schema(manifest: dict[str, Any]) -> int:
+    """The manifest's schema number, or a PackError that says what to do about it."""
+    number, newest = manifest.get("schema_version"), max(SCHEMA_VERSIONS)
+    if type(number) is not int or number < 0:
+        found = "has no schema_version" if number is None else "has a schema_version that is not a schema number"
+        raise PackError(f"{MANIFEST} {found}; write schema_version = {newest}")
+    if number in SCHEMA_VERSIONS:
+        return number
+    known = number < 10**6  # str() refuses very long numbers
+    asked = asked_agentsmith(manifest)
+    raise PackError(
+        f"{MANIFEST} uses {f'pack schema {number}' if known else 'a newer pack schema'}; this AgentSmith reads schema "
+        f"{' and '.join(map(str, SCHEMA_VERSIONS))}. "
+        + (f"The pack needs AgentSmith {asked} or later" if asked else
+           f"Update AgentSmith to a release that reads {f'schema {number}' if known else 'it'}"))
+
+
+def schema_advice(schema: int) -> str | None:
+    """One line on how to leave an old schema number, or None when there is nothing to change."""
+    newest = max(SCHEMA_VERSIONS)
+    if schema == newest:
+        return None
+    return (f"schema {schema} is the experimental format. To change it, write schema_version = {newest} in {MANIFEST}; "
+            f"all keys stay as they are. AgentSmith {READ_SINCE[newest]} or later reads schema {newest}")
+
+
+def _pack(manifest: dict[str, Any], files: dict[str, tuple[bytes, bool]], schema: int, reserved: set[str],
+          reserved_names: set[str], origin: str) -> Pack:
     unknown = set(manifest) - TOP_KEYS
     if unknown:
-        raise PackError(f"{MANIFEST} has unknown key(s): {key_names(unknown)} (schema 0)")
-    if type(manifest.get("schema_version")) is not int or manifest["schema_version"] != SCHEMA_VERSION:
-        raise PackError(f"{MANIFEST} schema_version must be the integer {SCHEMA_VERSION}")
+        raise UnknownKeys(f"{MANIFEST} has unknown key(s): {key_names(unknown)}")
     meta = manifest.get("pack")
     if not isinstance(meta, dict):
         raise PackError(f"{MANIFEST} needs a [pack] table")
     unknown = set(meta) - PACK_KEYS
     if unknown:
-        raise PackError(f"[pack] has unknown key(s): {key_names(unknown)}")
+        raise UnknownKeys(f"[pack] has unknown key(s): {key_names(unknown)}")
     name = meta.get("name")
     if not isinstance(name, str) or len(name) > 64 or not NAME.fullmatch(name):
         raise PackError("[pack] name must be 1-64 lower-case letters, digits and single hyphens")
@@ -428,7 +479,6 @@ def parse_manifest(files: dict[str, tuple[bytes, bool]], *, reserved_skills: Ite
     else:
         folders = sorted({path.rsplit("/", 1)[0] for path in files
                           if re.fullmatch(r"skills/[^/]+/SKILL\.md", path)})
-    reserved = set(reserved_skills)
     skills: list[tuple[str, str]] = []
     for folder in folders:
         skill = folder.rsplit("/", 1)[-1]
@@ -456,7 +506,6 @@ def parse_manifest(files: dict[str, tuple[bytes, bool]], *, reserved_skills: Ite
     connectors_table = manifest.get("connectors", {})
     if not isinstance(connectors_table, dict):
         raise PackError("[connectors] must be a table of servers")
-    reserved_names = set(reserved_connectors)
     connectors = {}
     for connector_name, value in connectors_table.items():
         if connector_name in reserved_names:
@@ -471,7 +520,7 @@ def parse_manifest(files: dict[str, tuple[bytes, bool]], *, reserved_skills: Ite
         if not isinstance(item, dict) or not {"label", "command"} <= set(item):
             raise PackError("each [[verify]] needs a label and a command")
         if set(item) - VERIFY_KEYS:
-            raise PackError(f"[[verify]] has unknown key(s): {key_names(set(item) - VERIFY_KEYS)}")
+            raise UnknownKeys(f"[[verify]] has unknown key(s): {key_names(set(item) - VERIFY_KEYS)}")
         label, command = item["label"], item["command"]
         if not isinstance(label, str) or not LABEL.fullmatch(label):
             raise PackError(f"verify label {label!r} must be lower-case letters, digits, '-' and '_'")
@@ -492,14 +541,15 @@ def parse_manifest(files: dict[str, tuple[bytes, bool]], *, reserved_skills: Ite
             not_proven[label] = code
     return Pack(name=name, version=meta["version"], description=description, files=files, skills=skills,
                 profile=profile, connectors=connectors, verify=verify, digest=tree_digest(files), origin=origin,
-                license=meta.get("license"), not_proven=not_proven, requires=_requires(manifest.get("requires", {})))
+                license=meta.get("license"), not_proven=not_proven, requires=_requires(manifest.get("requires", {})),
+                schema=schema)
 
 
 def _requires(table: Any) -> dict[str, Any]:
     if not isinstance(table, dict):
         raise PackError("[requires] must be a table")
     if set(table) - REQUIRES_KEYS:
-        raise PackError(f"[requires] has unknown key(s): {key_names(set(table) - REQUIRES_KEYS)}")
+        raise UnknownKeys(f"[requires] has unknown key(s): {key_names(set(table) - REQUIRES_KEYS)}")
     for key, pattern, example in (("agentsmith", SEMVER, "0.9.0"), ("python", PYTHON_VERSION, "3.11")):
         if key in table and not (isinstance(table[key], str) and pattern.fullmatch(table[key])):
             raise PackError(f"[requires] {key} must be the lowest version that works, such as {example}")
@@ -735,16 +785,16 @@ def read_lock(target: Path) -> dict[str, dict[str, str]] | None:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise PackError(f"{LOCK} cannot be read: {exc}") from exc
-    entries = data.get("packs") if isinstance(data, dict) and data.get("schema_version") == SCHEMA_VERSION else None
+    entries = data.get("packs") if isinstance(data, dict) and data.get("schema_version") == LOCK_VERSION else None
     if not isinstance(entries, dict) or not all(
             isinstance(name, str) and isinstance(entry, dict) and set(entry) == {"version", "sha256"}
             for name, entry in entries.items()):
-        raise PackError(f"{LOCK} is not a schema 0 pack lock; run pack lock again")
+        raise PackError(f"{LOCK} is not a version {LOCK_VERSION} pack lock; run pack lock again")
     return entries
 
 
 def render_lock(entries: dict[str, dict[str, str]]) -> str:
-    return json.dumps({"schema_version": SCHEMA_VERSION, "packs": dict(sorted(entries.items()))}, indent=2) + "\n"
+    return json.dumps({"schema_version": LOCK_VERSION, "packs": dict(sorted(entries.items()))}, indent=2) + "\n"
 
 
 def lock_entries(target: Path, records: list[dict[str, Any]]) -> dict[str, dict[str, str]]:

@@ -1349,17 +1349,21 @@ class _Audit:
         if text is None:
             self.gate("pack-manifest", PACK_MANIFEST, "the pack manifest is not text")
         else:
+            import packs  # here, so the other kinds load nothing they do not need
             import tomllib
             try:
                 manifest = tomllib.loads(text)
-            except tomllib.TOMLDecodeError:
+            except (ValueError, RecursionError):  # ValueError: also a number with more digits than Python converts
                 self.gate("pack-manifest", PACK_MANIFEST, "the pack manifest is not valid TOML")
                 manifest = None
             if manifest is not None:
-                version = manifest.get("schema_version")
-                if type(version) is not int or version != 0:
-                    self.gate("pack-manifest", PACK_MANIFEST, "schema_version must be the integer 0 "
-                                                              "(the experimental pack format)")
+                try:
+                    advice = packs.schema_advice(packs.check_schema(manifest))
+                except packs.PackError as exc:
+                    self.gate("pack-manifest", PACK_MANIFEST, str(exc))
+                else:
+                    if advice:
+                        self.advise("pack-schema-old", PACK_MANIFEST, advice)
                 pack = manifest.get("pack")
                 if not isinstance(pack, dict) or not isinstance(pack.get("name"), str):
                     self.advise("pack-name-missing", PACK_MANIFEST, "no [pack] name; packs are listed and locked by it")

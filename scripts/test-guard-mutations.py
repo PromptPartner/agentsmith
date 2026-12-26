@@ -646,8 +646,9 @@ MUTANTS: tuple[Mutant, ...] = (
            "            if False:", ((AUDIT, ("PluginTests.test_claude_manifest_rules",)),)),
     Mutant("audit-agent-plugin-schema", ARTIFACT, '        if manifest.get("$schema") != AGENT_PLUGIN_SCHEMA:', "        if False:",
            ((AUDIT, ("PluginTests.test_agent_plugin_manifest_and_mcp_schema_rules",)),)),
-    Mutant("audit-pack-schema-version", ARTIFACT, "                if type(version) is not int or version != 0:",
-           "                if type(version) is not int:", ((AUDIT, ("PackTests.test_pack_manifest_rules",)),)),
+    Mutant("audit-pack-schema-version", ARTIFACT, '                    self.gate("pack-manifest", PACK_MANIFEST, str(exc))',
+           "                    pass",
+           ((AUDIT, ("PackTests.test_the_schema_number_decides_between_pass_advice_and_refusal",)),)),
     Mutant("audit-exit-status", ARTIFACT, '    return 1 if any(f["gating"] for f in report["findings"]) else 0',
            "    return 0", ((AUDIT, ("CliTests.test_exit_codes_and_outputs",)),)),
     Mutant("audit-incomplete-ignored", ARTIFACT, "        complete = not self.unreadable", "        complete = True",
@@ -1661,6 +1662,17 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("assistant-hermes-drops-rules", 'agentsmith.py', 'if not re.fullmatch(r"<!--.*-->", line.strip())]',
            'if True]',
            ((ASSISTANTS, ("HermesTests.test_no_rule_text_trips_the_filter_that_makes_hermes_drop_the_file",)),)),
+    # The pack format: a promised number stays readable, and an unknown one is refused before its keys.
+    Mutant("pack-schema-0-no-longer-read", "packs.py", "SCHEMA_VERSIONS = (0, 1)", "SCHEMA_VERSIONS = (1,)",
+           ((PACKS, ("OlderInstallTests.test_a_new_install_keeps_it_and_uninstall_puts_the_files_back",)),)),
+    Mutant("pack-lock-number-follows-the-schema", "packs.py", "LOCK_VERSION = 0", "LOCK_VERSION = 1",
+           ((PACKS, ("OlderInstallTests.test_lock_and_doctor_still_read_it",)),)),
+    Mutant("pack-newer-schema-read-anyway", "packs.py", "    if number in SCHEMA_VERSIONS:", "    if True:",
+           ((PACKS, ("SchemaTests.test_a_newer_number_is_refused_before_its_keys_are_read",)),)),
+    Mutant("pack-schema-0-advice-unsaid", "agentsmith.py", "        if advice:\n            warn(f\"pack {pack.name}: {advice}\")", "        pass",
+           ((PACKS, ("SchemaTests.test_schema_0_installs_the_same_and_one_line_says_how_to_change_it",)),)),
+    Mutant("pack-unknown-key-hides-the-needed-version", "packs.py", "        if asked is None:\n            raise\n", "        raise\n",
+           ((PACKS, ("SchemaTests.test_an_unknown_key_names_the_agentsmith_that_the_pack_asks_for",)),)),
 )
 
 

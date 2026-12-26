@@ -5334,6 +5334,9 @@ def prepare_packs(args: argparse.Namespace, target: Path, agents: list[str], pro
     except (packs.PackError, OSError) as exc:
         raise CliError(f"Pack refused before any write: {exc}") from exc
     for pack in plan.packs:
+        advice = packs.schema_advice(pack.schema) if pack.origin == "path" else None  # not for a copy: its author changes it
+        if advice:
+            warn(f"pack {pack.name}: {advice}")
         for message in missing_pack_commands(pack):
             warn(message)
     return plan

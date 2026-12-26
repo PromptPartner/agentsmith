@@ -619,7 +619,7 @@ class McpTests(TempCase):
 
 
 class PackTests(TempCase):
-    def pack(self, manifest: str = 'schema_version = 0\n\n[pack]\nname = "data-pack"\n') -> Path:
+    def pack(self, manifest: str = 'schema_version = 1\n\n[pack]\nname = "data-pack"\n') -> Path:
         pack = self.root / "data-pack"
         write(pack, "agentsmith-pack.toml", manifest)
         make_skill(pack / "skills")
@@ -634,10 +634,23 @@ class PackTests(TempCase):
         self.assertEqual((report["inspected"]["skills"], report["inspected"]["plugins"], report["inspected"]["mcp_configs"]), (2, 1, 1))
 
     def test_pack_manifest_rules(self):
-        for manifest in ("schema_version = 0\n[pack\n", "schema_version = 1\n", "[pack]\nname = 'x'\n", "schema_version = false\n"):
+        for manifest in ("schema_version = 0\n[pack\n", "schema_version = 2\n", "schema_version = -1\n", "[pack]\nname = 'x'\n", "schema_version = false\n"):
             with self.subTest(manifest=manifest):
                 self.fresh()
                 self.assertIn("pack-manifest", gating(artifact_audit.audit("pack", self.pack(manifest))))
+
+    def test_the_schema_number_decides_between_pass_advice_and_refusal(self):
+        head = "[pack]\nname = 'x'\n"
+        for number, check, gates in (("1", None, False), ("0", "pack-schema-old", False), ("2", "pack-manifest", True),
+                                     ("0x" + "f" * 6000, "pack-manifest", True), ("9" * 6000, "pack-manifest", True)):
+            with self.subTest(number=number[:9]):
+                self.fresh()
+                report = artifact_audit.audit("pack", self.pack(f"schema_version = {number}\n{head}"))
+                found = [f for f in report["findings"] if f["check"].startswith("pack-")]
+                self.assertEqual([(f["check"], f["gating"]) for f in found], [(check, gates)] if check else [])
+        self.fresh()
+        report = artifact_audit.audit("pack", self.pack(f"schema_version = 2\n{head}[requires]\nagentsmith = '7.8.9'\n"))
+        self.assertIn("The pack needs AgentSmith 7.8.9 or later", json.dumps(report["findings"]))
 
     def test_a_bad_nested_artifact_fails_the_pack(self):
         pack = self.pack()

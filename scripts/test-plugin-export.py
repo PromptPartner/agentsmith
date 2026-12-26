@@ -29,7 +29,7 @@ import packs  # noqa: E402
 import plugin_export  # noqa: E402
 
 HEAD = """\
-schema_version = 0
+schema_version = 1
 
 [pack]
 name = "data-checks"
