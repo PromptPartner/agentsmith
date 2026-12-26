@@ -125,27 +125,37 @@ def _program(word: str) -> str:
     return re.split(r'[\\/]', word)[-1].casefold()
 
 
+# -Command and its short forms, and -CommandWithArgs; not -ConfigurationName, which starts with -co too.
+POWERSHELL_COMMAND = re.compile(r'[-/](?:c|co|com|comm|comma|comman|command|commandwithargs|cwa)', re.I)
 # cmd and PowerShell run everything after these options as one command line; sh -c runs one word.
 _LINE_OPTIONS = {
     **dict.fromkeys(('cmd', 'cmd.exe'), (re.compile(r'/[ck]', re.I), r'([&|\n]+)')),
     **dict.fromkeys(('powershell', 'powershell.exe', 'pwsh', 'pwsh.exe'),
-                    (re.compile(r'[-/]c(?:o[a-z]*)?', re.I), r'([;&|\n]+)')),
+                    (POWERSHELL_COMMAND, r'([;&|\n]+)')),
 }
+# The start of a Windows path, up to the first program file in it or to the end of the text.
+_WINDOWS_PATH = re.compile(r'(?:[a-z]:/|//|\.{1,2}/|%[^%]+%|\$\{?env:)[^"&|;]*?(?:\.(?:exe|cmd|bat)(?=\s|$)|$)', re.I)
 
 
-def _windows_line(words: list[str], separators: str) -> str:
-    """The command line that these words form, written so that _split_words reads it back.
+def _windows_lines(words: list[str], separators: str) -> list[str]:
+    """The command lines that these words can form, written so that _split_words reads them back.
 
-    A first word with spaces is a quoted command line, unless it is the path of a program.
+    A first word with spaces is a command line, and it is always read as one. When it starts with a
+    path that has spaces (C:/Program Files/nodejs/npx.cmd), it is read with that path as the program
+    too. The second reading only adds to the first, so a path never hides the text around it.
     """
-    first, quoted = words[0].replace('\\', '/'), words
-    line = []
-    if ' ' in first and not re.search(r'\.(?:exe|cmd|bat)$', first, re.I):
-        line, quoted = [first], words[1:]
-    for word in quoted:
+    def quoted(word: str) -> str:
         parts = re.split(separators, word)  # the odd parts are separators and stay unquoted
-        line.append(''.join(part if index % 2 else part and shlex.quote(part) for index, part in enumerate(parts)))
-    return ' '.join(line)
+        return ''.join(part if index % 2 else part and shlex.quote(part) for index, part in enumerate(parts))
+
+    first, rest = words[0].replace('\\', '/'), [quoted(word) for word in words[1:]]
+    if ' ' not in first:
+        return [' '.join([quoted(words[0]), *rest])]
+    lines = [' '.join([first, *rest])]
+    path = _WINDOWS_PATH.match(first)
+    if path and ' ' in path.group():
+        lines.append(' '.join([shlex.quote(path.group()) + first[path.end():], *rest]))
+    return lines
 
 
 def _shell_commands(command: str, depth: int = 0) -> list[list[str]]:
@@ -181,7 +191,8 @@ def _shell_commands(command: str, depth: int = 0) -> list[list[str]]:
             if at is None:
                 commands.append(tokens)
             else:
-                commands.extend(_shell_commands(_windows_line(tokens[at + 1:], separators), depth + 1))
+                for line in _windows_lines(tokens[at + 1:], separators):
+                    commands.extend(_shell_commands(line, depth + 1))
         elif executable in {'sh', 'bash', 'zsh', 'dash', 'ksh'}:
             for i, flag in enumerate(tokens[1:], 1):
                 if (flag.casefold() in {'-command', '/c'} or re.fullmatch(r'-[a-z]*c[a-z]*', flag)) and i + 1 < len(tokens):

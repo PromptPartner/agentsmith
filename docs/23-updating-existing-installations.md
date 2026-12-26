@@ -9,7 +9,8 @@ the existing installation, and keep planning separate from applying.
 The current stable release is `v0.11.0`.
 
 `v0.11.0` makes the [pack format](38-pack-format.md) stable. A pack that works with 0.11.0 also installs in
-every later release that reads schema 1. An update installs no pack and changes no rule. What you may notice:
+every later release that reads schema 1, unless a newer audit check refuses it. An update installs no pack
+and changes no rule. What you may notice:
 - a pack with `schema_version = 0` still installs in `v0.11` and `v0.12`. `install --pack` with a folder and
   `audit pack` tell its author to write `schema_version = 1`. An installed pack keeps working. `v0.10.0` and
   earlier refuse a pack with schema 1;

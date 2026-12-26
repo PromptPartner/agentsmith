@@ -734,6 +734,7 @@ class _HookCommand:
             return self.read_commands(re.sub(r"[\"'\\]", " ", text), depth)
 
     def read_commands(self, text: str, depth: int) -> list[list[str]]:
+        import config_audit
         found = []
         for statement, visible in self.statements(text):
             commands = [words for words in self.commands(statement) if words]
@@ -742,7 +743,7 @@ class _HookCommand:
                 name = _program_name(words[0])
                 self.judge(name, words[1:])
                 if name in _POWERSHELLS:
-                    start = next((index for index, word in enumerate(words) if index and re.fullmatch(r"-c(?:o[a-z]*)?", word.casefold())), None)
+                    start = next((index for index, word in enumerate(words) if index and config_audit.POWERSHELL_COMMAND.fullmatch(word)), None)
                     # Without -Command, the first word that is no option is the command.
                     nested += self.read(" ".join(words[start + 1:]) if start else next((word for word in words[1:] if " " in word), ""), depth + 1)
                 elif name in _HOOK_SHELLS | {"cmd"}:

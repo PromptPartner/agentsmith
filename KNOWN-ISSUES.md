@@ -22,6 +22,17 @@ been authorized, so the entries are kept here.
   no package. `v0.10.0` does the same, also inside `sh -c`, `cmd /c` and `powershell -c`. Fix direction: in
   `config_audit._unpinned`, accept a launcher whose only argument is `--version` or `--help`.
 
+- [ ] 2026-12-26 — Found in review: `package-unpinned` misses `cmd /c start /b npx a`, because `start` is read as
+  the program. It also misses `npx b` in a nested command line that is one argument of the outer `cmd`, such as
+  `"args": ["/c", "cmd", "/c", "echo a & npx b"]`. Fix direction: read the program after `start` and its options,
+  and keep an argument with spaces as one quoted word for the inner `cmd`.
+
+- [ ] 2026-12-26 — Not tested on Windows: whether a client starts a pack connector whose `command` is `npx` there. A
+  pack may not use the `cmd /c` wrapper. The Claude Code [MCP page](https://code.claude.com/docs/en/mcp) asks for no
+  wrapper (read on 2026-12-26), and the Claude Code [changelog](https://code.claude.com/docs/en/changelog) says that
+  its warning "Windows requires 'cmd /c' wrapper" was a false positive and was removed. Fix direction: start one
+  such connector on native Windows in Claude Code and in Codex.
+
 - [ ] 2026-12-26 — Found while testing `cmd /c`: `agentsmith audit` and `audit-config` miss a launcher or a shell
   that an MCP server or hook names by an unquoted Windows path, such as `"command": "C:\\nodejs\\npx.cmd"`. The
   path loses its backslashes when it is joined with `args`, so `package-unpinned` and `download-execute` do not
