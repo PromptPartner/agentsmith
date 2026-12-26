@@ -76,6 +76,7 @@ class GuardFixture(unittest.TestCase):
             (self.root / "link").symlink_to(self.outside, target_is_directory=True)
         self.places = {
             "{root_fwd}": self.root.as_posix(), "{outside_fwd}": self.outside.as_posix(),
+            "{root_url_path}": self.root.as_uri().removeprefix("file://"),  # /C:/Users/... on Windows
             "{root}": str(self.root), "{outside}": str(self.outside), "{policy}": str(self.policy_path),
         }
 
@@ -1080,6 +1081,10 @@ class WindowsPathTests(GuardFixture):
         policy = self.compiled()
         with self.windows():
             return guard_core._followed_hits(policy, command, "D:\\work\\project")
+
+    def test_a_file_address_with_a_drive_is_read(self):
+        self.assertIn("C:/Users/user/my notes.md", guard._spellings("file:///C:/Users/user/my%20notes.md"))
+        self.assertEqual(guard._spellings("file://C:\\Users\\user\\notes.md"), [])  # not a valid address: refused
 
     def test_a_patch_on_a_full_path_without_a_drive_is_outside(self):
         # ntpath does not call /etc/x absolute: Windows takes it from the root of the current drive.

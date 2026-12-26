@@ -4678,7 +4678,7 @@
    "payload": {
     "tool_name": "write",
     "params": {
-     "path": "file://{root}/.claude/settings.json",
+     "path": "file://{root_url_path}/.claude/settings.json",
      "content": "{}"
     },
     "cwd": "{root}"
@@ -4692,7 +4692,7 @@
    "payload": {
     "tool_name": "write",
     "params": {
-     "path": "file://localhost{root}/.cl%61ude/settings.json",
+     "path": "file://localhost{root_url_path}/.cl%61ude/settings.json",
      "content": "{}"
     },
     "cwd": "{root}"
@@ -4706,7 +4706,7 @@
    "payload": {
     "tool_name": "write",
     "params": {
-     "path": "file://{root}/.cl\taude/settings.json",
+     "path": "file://{root_url_path}/.cl\taude/settings.json",
      "content": "{}"
     },
     "cwd": "{root}"
@@ -4762,7 +4762,7 @@
    "payload": {
     "tool_name": "read",
     "params": {
-     "path": "file://{root}/.ssh/id_rsa"
+     "path": "file://{root_url_path}/.ssh/id_rsa"
     },
     "cwd": "{root}"
    },
@@ -4788,7 +4788,7 @@
    "payload": {
     "tool_name": "read",
     "params": {
-     "path": "file://{root}/my%20notes.md"
+     "path": "file://{root_url_path}/my%20notes.md"
     },
     "cwd": "{root}"
    },
@@ -5385,7 +5385,7 @@
      "attachments": [
       {
        "type": "file",
-       "media": "file://{root}/.ssh/id_rsa"
+       "media": "file://{root_url_path}/.ssh/id_rsa"
       }
      ]
     },
@@ -5642,7 +5642,7 @@
    "payload": {
     "tool_name": "write",
     "params": {
-     "path": "file://{root}/claw%20home/my.json",
+     "path": "file://{root_url_path}/claw%20home/my.json",
      "content": "{}"
     },
     "cwd": "{root}"
