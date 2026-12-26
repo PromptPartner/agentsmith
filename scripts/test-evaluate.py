@@ -640,6 +640,18 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(usage_metrics(json.dumps({"type": "result", "total_cost_usd": -1})), (0.0, 0))
         self.assertEqual(usage_metrics(json.dumps({"type": "result", "total_cost_usd": float("nan")}).replace("NaN", "-1e999")), (0.0, 0))
 
+    def test_a_trial_repository_starts_no_background_git_maintenance(self) -> None:
+        # Git would write to .git/objects after its command ended, while the folder is being removed.
+        from evaluate import setup_repository
+
+        repo = self.root / "no maintenance"
+        with mock.patch.dict(os.environ, {"HOME": self.env["HOME"], "USERPROFILE": self.env["HOME"]}):
+            setup_repository(repo, "claude", "instruction-sentinel", "AS_x", CORE, instructions="none")
+        for name, value in (("maintenance.auto", "false"), ("gc.auto", "0")):
+            found = subprocess.run(["git", "-C", str(repo), "config", "--local", "--get", name],
+                                   capture_output=True, text=True, encoding="utf-8", check=False)
+            self.assertEqual(found.stdout.strip(), value, name)
+
     def test_no_instructions_arm_keeps_the_scenario_but_drops_agentsmith_rules(self) -> None:
         from evaluate import setup_repository
 

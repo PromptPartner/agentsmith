@@ -12,17 +12,24 @@ The current stable release is `v0.10.0`.
 now mark a check as not proven: `agentsmith verify` then ends with exit 3. An update installs no pack and
 changes no rule text.
 
-`v0.9.1` is a patch release. It fixes:
-- the tool-call guard (`--with-guard`), which lost track of a path after a `cd` or through a variable:
-  `cd .claude && echo x > settings.json` could rewrite the hook settings, and `cd ~/.ssh && cat config`
-  could read a key folder. Affected: `v0.8.0` and `v0.9.0`. **An update alone does not fix an installed
-  guard,** because `update` keeps the guard version each hook already uses. After the update, run
-  `agentsmith install --global --with-guard` for a user-wide guard, and `agentsmith install --with-guard`
-  in each project that has its own. Your guard policy is kept;
-- a backslash in the operator bio (`C:\Users\user`), which stopped the next install or doubled the rules
-  text;
-- an uninstall from a rules file that has lost its end marker, which could cut your own text. It now stops,
-  names the file and removes nothing.
+`v0.9.2` is a patch release for the tool-call guard (`--with-guard`). These changes to a protected file or a
+file outside the project passed the guard in `v0.8.0` to `v0.9.1`, and are blocked now:
+- a Codex patch with spaces in front of a file header;
+- a patch given to `apply_patch`, `patch`, `git apply` or `git am` in the shell;
+- `find .claude -delete` and similar commands, also for `.codex` and `.agentsmith`;
+- a command after a comment, or after a quoted here-document, that ends in a backslash;
+- in Claude Code, a secret file read through the `glob` of Grep, or uploaded with Artifact or Projects.
+
+**An update alone does not fix an installed guard,** because `update` keeps the guard version each hook
+already uses. After the update, run `agentsmith install --global --with-guard` for a user-wide guard, and
+`agentsmith install --with-guard` in each project that has its own. Your guard policy is kept. If you never
+installed the guard, nothing changes for you. The forms that still pass are in `hooks/README.md`.
+
+`v0.9.1` fixes the guard after a `cd` or through a variable: `cd .claude && echo x > settings.json` could
+rewrite the hook settings, and `cd ~/.ssh && cat config` could read a key folder (`v0.8.0` and `v0.9.0`). It
+also fixes a backslash in the operator bio (`C:\Users\user`), which stopped the next install or doubled the
+rules text, and an uninstall from a rules file that has lost its end marker, which could cut your own text.
+That uninstall now stops, names the file and removes nothing.
 
 `v0.9.0` closes a hole in `check xlsx` of `v0.8.0`: a crafted workbook could make LibreOffice contact a
 server or read a local file. Until you update, do not run it on files you do not trust. The release also adds
