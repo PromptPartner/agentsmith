@@ -21,6 +21,22 @@ been authorized, so the entries are kept here.
   the commands in the order that works, and doctor warns for both assistants
   (`scripts/test-assistants.py`, `MovedHomeTests`).
 
+- [ ] 2026-12-25 — `test_parallel_roots_and_dependent_checkpoint` failed once on Windows in CI (PR #125,
+  run `51837058848`, job "work-graph lifecycle"). The graph controller process ended with exit code
+  3221225477 (0xC0000005, a Windows access violation) while the third child was at `checking`, after that
+  child's verifier had passed. No Python error was printed, so the cause is unknown. The commit changed
+  two documentation files only; the same job had passed on the commit before it. The line "Failed to
+  find real location of ... python.exe" also appears for the children that passed, so it does not
+  explain the crash by itself. The job turns on Python's crash trace, but this step's environment
+  dropped the setting. It now keeps it (`environment()` in `scripts/work-graph-release-evidence.py`), so
+  a second crash leaves a stack trace. Still open until the cause is known.
+
+- [ ] 2026-12-25 — Found while reading the Agent Plugins 1.1.0 specification: `agentsmith audit
+  plugin` knows only version 1.0.0, so it reports a valid 1.1.0 plugin as failing ("$schema must be
+  .../1.0.0/plugin.schema.json") and does not look at the `hooks.json` that 1.1.0 adds. Fix
+  direction: accept both versions, require `mcp.json` and `hooks.json` to name the version
+  `plugin.json` names, and check hook commands like the hooks of a Claude plugin.
+
 - [x] 2026-12-26 — Found in review: the guard missed a file header with spaces in front of it in a Codex
   patch. Codex trims the line before it reads it, so a patch with one harmless header and one indented
   `*** Update File: .codex/config.toml` could change a file the guard protects, or a file outside the
@@ -92,6 +108,7 @@ been authorized, so the entries are kept here.
   .../1.0.0/plugin.schema.json") and does not look at the `hooks.json` that 1.1.0 adds. Fix
   direction: accept both versions, require `mcp.json` and `hooks.json` to name the version
   `plugin.json` names, and check hook commands like the hooks of a Claude plugin.
+
 
 - [ ] 2026-12-25 — Found in review: two forms of a write to a protected file that the guard allows, and one
   harmless form it blocks. (1) On Windows, a Git Bash drive path to a file that is protected only by its
