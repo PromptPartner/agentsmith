@@ -3,6 +3,29 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-26 — Fixed in `v0.11.1`. In an autonomous run, the maker could change files that decide which tests
+  run: the `test` script in `package.json`, a `Makefile`, pytest settings, or a new `pytest.ini` or `conftest.py`.
+  The verify command could then pass without the existing tests. The checker and the merge by a person still stood
+  behind it. The controller now refuses such a change unless the operator lists the file in
+  `verify.editable_config`.
+
+- [ ] 2026-12-26 — Known limits of that fix. The controller does not follow a chain: a file that a protected
+  script starts in turn, and a script named after a `cd` in the verify command, are not protected. A runner whose
+  configuration file is not in the list is not protected either. These forms in a verify command are not read:
+  - `node --require ./setup.js scripts/t.js` and `uv run --with ruff python tools/check.py`;
+  - `python3 -mtools.check`, `python3 -um tools.check` and `pytest -cci/unit.ini`;
+  - `bash "$(pwd)/scripts/ci.sh"`, and a script reached through two linked folders in a row;
+  - on macOS and Windows, a script name in other upper or lower case than the file.
+
+  Fix direction: list such files in `verify.protected_paths`; add a form when a real project uses it.
+
+- [ ] 2026-12-26 — Found in review of that fix: some ordinary changes are refused until the operator lists the file
+  in `verify.editable_config`. A new crate in an explicit `[workspace] members` list in `Cargo.toml` is the most
+  likely one. The others are source files that the verify command names, as in `bun build src/index.ts`,
+  `npx rollup src/index.js`, `bandit src/app.py`, `pytest --cov=src/app.py` or `node src/index.js --help`. A run
+  with many changed package files is also slow: 60 files in each of 40 commits took 45 seconds. Fix direction:
+  accept an added workspace member, and read the files with one `git cat-file --batch`.
+
 - [ ] 2026-12-26 — Found in review: the `hook-command` check of `agentsmith audit plugin` knows common spellings
   only. These pass: `curl -d "$(< KEY)"`; `$(... | base64 -d)` as the command itself; `Start-Process -Verb RunAs`
   and `osascript` with administrator privileges; Python that posts `open(KEY)`; a download with `httpx`;

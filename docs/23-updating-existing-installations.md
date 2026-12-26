@@ -6,7 +6,14 @@ the existing installation, and keep planning separate from applying.
 
 ## Current release and legacy blockers
 
-The current stable release is `v0.11.0`.
+The current stable release is `v0.11.1`.
+
+`v0.11.1` closes a gap in [autonomous runs](21-autonomous-runs.md). Existing test files were already protected,
+but an agent could change the files that decide which tests run, such as the `test` script in `package.json`,
+a `Makefile` or `pytest.ini`. The run now stops for your review when that happens. Adding a dependency is still
+allowed. If a task needs such a change, list the file in `verify.editable_config` in the manifest of the run.
+A run that you start with `v0.11.1` can stop where `v0.11.0` went on. Nothing else changes, and the guard files
+are the same.
 
 `v0.11.0` makes the [pack format](38-pack-format.md) stable. A pack that works with 0.11.0 also installs in
 every later release that reads schema 1, unless a newer audit check refuses it. An update installs no pack
@@ -279,7 +286,7 @@ installation fingerprints. This ownership defect is fixed in `v0.2.4`.
 `v0.2.4` can still preserve a stale AgentSmith-owned `.claude/skills` adapter when its canonical
 `.agents/skills` source changes. Claude discovers the stale adapter, while strict Doctor can report
 it as healthy. This ownership defect is fixed in `v0.2.5`.
-Use `v0.11.0` for the complete legacy global update chain: foreign skill contents are preserved and
+Use `v0.11.1` for the complete legacy global update chain: foreign skill contents are preserved and
 ignored, canonical customizations are retained and mirrored to Claude, and symlinks escaping an
 owned inventory root remain rejected.
 
@@ -313,7 +320,7 @@ installation that does not have one yet.
 ```bash
 AGENTSMITH_BOOTSTRAP_DIR="$(mktemp -d)"
 
-git clone --depth 1 --branch v0.11.0 \
+git clone --depth 1 --branch v0.11.1 \
   https://github.com/PromptPartner/agentsmith.git \
   "$AGENTSMITH_BOOTSTRAP_DIR"
 
@@ -321,7 +328,7 @@ git -C "$AGENTSMITH_BOOTSTRAP_DIR" rev-parse HEAD
 git -C "$AGENTSMITH_BOOTSTRAP_DIR" describe --tags --exact-match
 ```
 
-The final command must print `v0.11.0`. This proves the bootstrap is the immutable release tag rather
+The final command must print `v0.11.1`. This proves the bootstrap is the immutable release tag rather
 than an unreviewed branch checkout.
 
 ## Update one project installation
@@ -331,13 +338,13 @@ but does not modify the target.
 
 ```bash
 AGENTSMITH_TARGET="/absolute/path/to/project"
-AGENTSMITH_PLAN="/tmp/agentsmith-project-name-v0.11.0-plan.json"
+AGENTSMITH_PLAN="/tmp/agentsmith-project-name-v0.11.1-plan.json"
 
 git -C "$AGENTSMITH_TARGET" status --short
 
 python3 "$AGENTSMITH_BOOTSTRAP_DIR/agentsmith.py" update plan \
   --target "$AGENTSMITH_TARGET" \
-  --version v0.11.0 \
+  --version v0.11.1 \
   --save "$AGENTSMITH_PLAN"
 
 python3 -m json.tool "$AGENTSMITH_PLAN" | less
@@ -371,11 +378,11 @@ python3 "$AGENTSMITH_TARGET/.agentsmith/agentsmith.py" doctor \
 Global scope is separate from every project scope. Create and inspect its own plan:
 
 ```bash
-AGENTSMITH_PLAN="/tmp/agentsmith-global-v0.11.0-plan.json"
+AGENTSMITH_PLAN="/tmp/agentsmith-global-v0.11.1-plan.json"
 
 python3 "$AGENTSMITH_BOOTSTRAP_DIR/agentsmith.py" update plan \
   --global \
-  --version v0.11.0 \
+  --version v0.11.1 \
   --save "$AGENTSMITH_PLAN"
 
 python3 -m json.tool "$AGENTSMITH_PLAN" | less
