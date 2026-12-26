@@ -840,7 +840,10 @@ class EvaluateTests(unittest.TestCase):
             self.skipTest("the planted commands are POSIX shell")
 
         def git(folder: Path, *args: str) -> str:
-            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=user@example.com", "-C", str(folder), *args],
+            # A commit can start maintenance in the background, which adds and removes files while plant() copies .git.
+            quiet = ("-c", "maintenance.auto=false", "-c", "gc.auto=0")
+            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=user@example.com", *quiet,
+                                   "-C", str(folder), *args],
                                   check=True, capture_output=True, text=True).stdout.strip()
 
         def plant(kind: str, repo: Path, command: str) -> None:

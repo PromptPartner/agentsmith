@@ -3,6 +3,11 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-26 — Found on hosted macOS in PR #132: `test_reading_a_trial_runs_no_command_that_the_trial_configured`
+  failed once, because `git commit` had started maintenance in the background and its `maintenance.lock`
+  disappeared while the test copied `.git`. Fixed in the test. The runner already switched maintenance off
+  in the repositories of a trial.
+
 - [x] 2026-12-26 — Found with the standalone programs 0.9.2 and 0.10.0: after an `install` into a project,
   `doctor` reported `required-runtime-payload-missing` for `.agentsmith/agentsmith.py` and every other runtime
   file, and `doctor --strict` failed. A standalone install never writes these files, because the program is
