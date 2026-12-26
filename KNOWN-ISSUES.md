@@ -14,11 +14,25 @@ been authorized, so the entries are kept here.
 - [x] 2026-12-26 — Found while fixing the two above: a trial that ran out of time counted as 0 USD or 0 tokens,
   because a client reports its usage at the end, so a run could spend more than its budget says. Also, only
   the client was stopped: a command that it had started went on and could change the repository while it was
-  graded. Fixed: an equal share of the remaining budget counts as spent for such a trial (`budget_counted` in
-  the record), and the client's commands are ended with it, also those in a process group of their own.
-  Limits: the share is an estimate, so one such trial can have spent more. A command that left the client's
-  session and whose parent had already ended is not found. On Windows `taskkill /T` ends the process tree,
-  which misses a command whose parent had already ended.
+  graded. Fixed: when a client runs out of time or crashes without a usage report, an equal share of the
+  remaining budget counts as spent (`budget_counted` in the record), and after two such trials in a row the
+  run of that client stops with an error. The client's commands are ended with it, also those in a process
+  group of their own. A limit that is left: the share is an estimate. Each trial without a usage report can
+  have spent more than its share, and such trials that do not follow each other do not stop the run.
+
+- [x] 2026-12-26 — Found in review: a client has its own session since the fix above, so closing the terminal or
+  stopping the runner left a paid client running without a time limit. Fixed: `agentsmith evaluate` ends its
+  client on SIGTERM and SIGHUP and exits with 128 plus the signal number. An autonomous run handled only
+  SIGTERM and now handles SIGHUP too. A run started with `nohup` still ignores SIGHUP. SIGKILL cannot be
+  handled, so a runner that is killed with it still leaves its client.
+
+- [ ] 2026-12-26 — Found in review: some commands of a client can outlive it. On macOS and Linux, a command that
+  left the client's session and whose parent had already ended is not found. A client that ends normally can
+  leave a background command, which is not ended before grading. An autonomous run ends only the process
+  group of a role, so a command in a group of its own goes on. On Windows, `taskkill /T` follows parent
+  process numbers: it misses a command whose parent has ended, and because Windows can reuse a number, it
+  could end a process that does not belong to the client. Fix direction for Windows: start the client in a
+  Job Object, as `windows_verifier_sandbox.py` does.
 
 - [ ] 2026-12-26 — Found in review: the grader of the scenario `rate-change-quote` (`evaluations/sheets`) does
   not check the cells B5 and B6 of the sheet Summary. `totals_follow` checks B2 to B4 and B7, so a workbook

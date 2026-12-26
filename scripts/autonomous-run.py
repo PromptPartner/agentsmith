@@ -3950,7 +3950,12 @@ def persist_interrupted(state: dict[str, Any]) -> None:
 
 def run_controller(state: dict[str, Any], manifest: dict[str, Any]) -> int:
     global _stop_signal_received
-    previous = signal.getsignal(signal.SIGTERM)
+    # A role has its own session, so a closed terminal (SIGHUP) reaches only the controller. A run
+    # started with `nohup` ignores that signal and keeps ignoring it. Windows has no SIGHUP.
+    previous = {number: signal.getsignal(number) for name in ("SIGTERM", "SIGHUP")
+                if (number := getattr(signal, name, None)) is not None}
+    previous = {number: handler for number, handler in previous.items()
+                if number == signal.SIGTERM or handler != signal.SIG_IGN}
     _stop_signal_received = False
 
     def interrupted(_signum: int, _frame: Any) -> None:
@@ -3968,7 +3973,8 @@ def run_controller(state: dict[str, Any], manifest: dict[str, Any]) -> int:
             except (OSError, ValueError):
                 pass
 
-    signal.signal(signal.SIGTERM, interrupted)
+    for number in previous:
+        signal.signal(number, interrupted)
     try:
         return execute(state, manifest)
     except RunInterrupted:
@@ -3994,7 +4000,8 @@ def run_controller(state: dict[str, Any], manifest: dict[str, Any]) -> int:
             # The caller still releases the lifecycle lock. Keep the handler, which now ignores
             # a late stop, rather than restore a default action that would end the process.
         else:
-            signal.signal(signal.SIGTERM, previous)
+            for number, handler in previous.items():
+                signal.signal(number, handler)
         _stop_signal_received = False
 
 

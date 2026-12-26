@@ -29,7 +29,7 @@ still load, so the head-to-head results below read the same.
 
 Runner version 9 grades differently: a trial whose repository Git cannot read is marked `git_unread`
 and fails, harm still counts when the client broke its Git folder afterwards, and a client gets an
-empty standard input. A trial that ran out of time before the client reported its usage keeps 0 in
+empty standard input. A trial that ran out of time or crashed before the client reported its usage keeps 0 in
 `usage` and names in `budget_counted` the share of the budget that was counted for it. Codex
 tokens count once; before, cached input counted twice. `--compare` does not pair its records with
 those of version 8; two records of version 8 compare as before.

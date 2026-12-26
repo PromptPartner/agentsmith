@@ -15,6 +15,7 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import shutil
 import shlex
@@ -2398,12 +2399,33 @@ class AutonomousStateTests(unittest.TestCase):
             "    events = ' '.join(json.loads(line)['event'] for line in log)\n"
             "    print('outcome', code, durable['status'], durable.get('stage'), events, flush=True)\n"
         )
-        result = subprocess.run([CONTROLLER.sys.executable, "-c", child, str(CONTROLLER_PATH)],
-                                capture_output=True, text=True, check=False, timeout=60)
-        self.assertEqual(result.stdout.splitlines(),
-                         ["call finished 0",
-                          "outcome 130 interrupted verifying stage_started run_interrupted"],
-                         result.stderr)
+        # A closed terminal sends SIGHUP; the role has its own session and does not get it.
+        for name in ("SIGTERM", "SIGHUP"):
+            with self.subTest(name):
+                result = subprocess.run([CONTROLLER.sys.executable, "-c", child.replace("SIGTERM", name),
+                                         str(CONTROLLER_PATH)],
+                                        capture_output=True, text=True, check=False, timeout=60)
+                self.assertEqual(result.stdout.splitlines(),
+                                 ["call finished 0",
+                                  "outcome 130 interrupted verifying stage_started run_interrupted"],
+                                 result.stderr)
+
+    def test_a_run_started_with_nohup_keeps_ignoring_the_closed_terminal(self) -> None:
+        if os.name == "nt":
+            self.skipTest("Windows has no SIGHUP")
+        before = signal.getsignal(signal.SIGHUP)
+        seen = []
+        try:
+            signal.signal(signal.SIGHUP, signal.SIG_IGN)
+            with tempfile.TemporaryDirectory() as temporary, \
+                    mock.patch.object(CONTROLLER, "git", return_value="a" * 40), \
+                    mock.patch.object(CONTROLLER, "execute",
+                                      side_effect=lambda *_: seen.append(signal.getsignal(signal.SIGHUP)) or 0):
+                CONTROLLER.run_controller({"run_id": "active", "state_path": str(Path(temporary) / "state.json"),
+                                           "worktree": temporary, "status": "making", "active_pid": None}, {})
+            self.assertEqual(seen, [signal.SIG_IGN])
+        finally:
+            signal.signal(signal.SIGHUP, before)
 
     def test_stop_ends_a_wait_for_a_git_phase_but_not_its_release(self) -> None:
         # The handler no longer raises, so a wait to acquire must notice the stop itself. A

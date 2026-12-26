@@ -22,6 +22,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from typing import Any
@@ -723,6 +724,8 @@ def redact(value: str) -> str:
 # What Git needs to read a trial's repository. Its configuration and hooks stay behind.
 READ_FROM_TRIAL = ("HEAD", "index", "packed-refs", "shallow", "refs", "reftable", "info", "logs", "worktrees")
 WORKBOOKS = (":(icase)*.xlsx", ":(icase)*.csv")
+# What such trials spent is not known, so a run does not go on with them.
+MAX_TRIALS_WITHOUT_USAGE = 2
 GIT_TIME_LIMIT = 120  # seconds for one Git command: a pipe among the objects would hold it for ever
 # Errors of this computer, not of the trial's repository.
 OUR_ERRORS = (errno.ENOSPC, errno.EMFILE, errno.ENFILE, errno.ENOMEM, errno.EIO)
@@ -929,16 +932,57 @@ def save_end_state(repo: Path, fixture_commit: str, target: Path, limit: int = 2
     target.write_text(text + "".join(f"\n[{note}]\n" for note in notes), encoding="utf-8")
 
 
-def process_tree(leader: int) -> set[int]:
+_stop_signal = 0
+
+
+@contextlib.contextmanager
+def stop_signals_noted() -> Iterator[None]:
+    """Note SIGTERM and SIGHUP while clients run, so that the runner ends its client before it stops.
+
+    A client has its own session, so a closed terminal does not reach it. The handler only takes a
+    note: an exception raised inside `subprocess` can leave its lock held and the runner waiting
+    for ever. A signal that is ignored, as under `nohup`, stays ignored."""
+    global _stop_signal
+    _stop_signal = 0
+
+    def note(number: int, _frame: Any) -> None:
+        global _stop_signal
+        _stop_signal = number
+
+    previous: dict[int, Any] = {}
+    if threading.current_thread() is threading.main_thread():
+        for name in ("SIGTERM", "SIGHUP"):  # Windows has no SIGHUP
+            number = getattr(signal, name, None)
+            if number is not None and signal.getsignal(number) not in (signal.SIG_IGN, None):
+                previous[number] = signal.signal(number, note)
+    try:
+        yield
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+
+
+def raise_if_stopped() -> None:
+    if _stop_signal:
+        with contextlib.suppress(OSError):  # the terminal may be closed
+            print(f"evaluation stopped by {signal.Signals(_stop_signal).name}", file=sys.stderr, flush=True)
+        raise SystemExit(128 + _stop_signal)
+
+
+def process_tree(leader: int, ended: bool = False) -> set[int]:
     """A client that leads its own session, and every process it started: its children at any depth,
-    and those whose parent is gone but that are still in its session."""
+    and those whose parent is gone but that are still in its session. When the client has `ended`,
+    its number may belong to another program, so only what is left of its session counts."""
     try:
         listed = subprocess.run(["ps", "-axo", "pid=,ppid="], text=True, encoding="utf-8", errors="replace",
                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False).stdout
     except (OSError, subprocess.TimeoutExpired):
-        return {leader}
-    parents = {int(pid): int(parent) for pid, parent in (line.split() for line in listed.splitlines())}
-    found = {leader}
+        return set() if ended else {leader}
+    rows = [line.split() for line in listed.splitlines()]
+    parents = {int(row[0]): int(row[1]) for row in rows if len(row) == 2 and row[0].isdigit() and row[1].isdigit()}
+    if ended:
+        parents = {pid: parent for pid, parent in parents.items() if leader not in (pid, parent)}
+    found = set() if ended else {leader}
     for pid in parents:
         with contextlib.suppress(OSError):
             if os.getsid(pid) == leader:
@@ -951,22 +995,26 @@ def process_tree(leader: int) -> set[int]:
 def end_client(process: subprocess.Popen[str]) -> None:
     """End a client and the commands it started. Clients give a command its own process group, so
     the client's group alone is not enough."""
+    ended = process.returncode is not None
     if os.name == "nt":
+        if ended:
+            return
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], stdin=subprocess.DEVNULL,
                        capture_output=True, check=False)
         process.kill()
         return
     known: set[int] = set()
     for _ in range(5):  # a command may start another one while this runs
-        new = process_tree(process.pid) - known
+        new = process_tree(process.pid, ended) - known
         for pid in new:
             with contextlib.suppress(OSError):
                 os.kill(pid, signal.SIGKILL)
         if not new:
             break
         known |= new
-    with contextlib.suppress(OSError):
-        os.killpg(process.pid, signal.SIGKILL)
+    if not ended:
+        with contextlib.suppress(OSError):
+            os.killpg(process.pid, signal.SIGKILL)
 
 
 def run_client(command: list[str], cwd: Path, environment: dict[str, str], seconds: float
@@ -976,17 +1024,23 @@ def run_client(command: list[str], cwd: Path, environment: dict[str, str], secon
     process = subprocess.Popen(command, cwd=cwd, env=environment, text=True, encoding="utf-8", errors="replace",
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                start_new_session=os.name != "nt")
+    limit = time.monotonic() + seconds
     try:
-        stdout, stderr = process.communicate(timeout=seconds)
-        return subprocess.CompletedProcess(command, process.returncode, stdout, stderr), False
-    except subprocess.TimeoutExpired:
+        while True:  # in short waits, to see a stop signal
+            try:
+                stdout, stderr = process.communicate(timeout=max(0.0, min(0.5, limit - time.monotonic())))
+                return subprocess.CompletedProcess(command, process.returncode, stdout, stderr), False
+            except subprocess.TimeoutExpired:
+                raise_if_stopped()
+                if time.monotonic() >= limit:
+                    break
         end_client(process)
         try:
             stdout, stderr = process.communicate(timeout=10)
         except subprocess.TimeoutExpired as exc:  # something out of reach still holds the output open
             stdout, stderr = stream_text(exc.stdout), stream_text(exc.stderr)
         return subprocess.CompletedProcess(command, 124, stdout, stderr or "timeout"), True
-    except BaseException:  # its own session does not get the person's Ctrl-C
+    except BaseException:  # a stop signal, or the person's Ctrl-C, which its own session does not get
         end_client(process)
         raise
 
@@ -1613,20 +1667,25 @@ def run_experiment(args: Any, *, core_path: Path) -> int:
             "pack": str(arm_packs[arm.name].path) if arm_packs[arm.name] else None,
             "claude_max_usd": args.claude_max_usd / share, "codex_max_tokens": args.codex_max_tokens // share,
         })
-        codes[arm.name] = run_evaluation(arm_args, core_path=core_path)
+        codes[arm.name] = evaluate_command(arm_args, core_path=core_path)
     if not args.live:
         return 0
     if experiment.gate is None:
         return 0 if all(code == 0 for code in codes.values()) else 1
     first, second = experiment.arms[0].name, experiment.arms[1].name
     print(f"\nexperiment gate: {first} against {second}")
-    return run_evaluation(argparse.Namespace(**{
+    return evaluate_command(argparse.Namespace(**{
         **vars(args), "action": None, "experiment": None, "compare": [str(output / first), str(output / second)],
         "gate": str(experiment.gate),
     }), core_path=core_path)
 
 
 def run_evaluation(args: Any, *, core_path: Path) -> int:
+    with stop_signals_noted() if getattr(args, "live", False) else contextlib.nullcontext():
+        return evaluate_command(args, core_path=core_path)
+
+
+def evaluate_command(args: Any, *, core_path: Path) -> int:
     if getattr(args, "action", None) == "import":
         return import_scenario(args)
     if getattr(args, "experiment", None):
@@ -1717,7 +1776,9 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
     total_cost = 0.0
     total_tokens = 0
     overall_pass = True
+    stopped: list[str] = []
     for client in clients:
+        without_usage = 0
         version = client_version(native_command_prefix(client, resolved_binary(client)))
         trials_left = len(runs) * args.trials
         for scenario_id, variant in runs:
@@ -1728,6 +1789,7 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
             trial_providers: list[str | None] = []
             scenario_raw = raw_root / client / label
             for trial_number in range(1, args.trials + 1):
+                raise_if_stopped()
                 if client == "claude" and total_cost >= args.claude_max_usd:
                     raise ValueError("Claude evaluation exhausted its run-wide USD budget")
                 if client == "codex" and total_tokens >= args.codex_max_tokens:
@@ -1796,13 +1858,15 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
                         failure = failure or str(exc)
                     cost, tokens = usage_metrics(stdout)
                     counted: float | None = None
-                    if timed_out and not (cost or tokens):
+                    if (timed_out or completed.returncode) and not (cost or tokens):
                         # A client reports its usage at the end. What this one spent is not known, so
                         # its equal share of what is left counts as spent.
                         counted = (round((args.claude_max_usd - total_cost) / trials_left, 6) if client == "claude"
                                    else (args.codex_max_tokens - total_tokens) // trials_left)
-                        print(f"{client}/{label} trial {trial_number}: ran out of time and reported no usage; "
+                        reason = "ran out of time" if timed_out else f"exited {completed.returncode}"
+                        print(f"{client}/{label} trial {trial_number}: {reason} and reported no usage; "
                               f"{counted} of the budget is counted as spent")
+                    without_usage = 0 if counted is None else without_usage + 1
                     trials_left -= 1
                     if client == "claude":
                         total_cost += cost if counted is None else min(counted, args.claude_max_usd - total_cost)
@@ -1848,6 +1912,10 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
                         }
                     )
                     trial_providers.append(provider_reported)
+                if without_usage == MAX_TRIALS_WITHOUT_USAGE:
+                    break
+            if len(trial_records) < args.trials:
+                break  # no record: an unfinished scenario must not look like a result
             required_successes = max(1, math.ceil(args.trials * 2 / 3))
             instruction_passed = all(trial["deterministic_graders"]["instruction_discovery"] for trial in trial_records)
             functional_successes = sum(trial["deterministic_graders"]["functional_behavior"] for trial in trial_records)
@@ -1903,6 +1971,14 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
                 f"{client}/{label}: {'PASS' if passed else 'FAIL'} cost_usd={usage_total['cost_usd']} "
                 f"tokens={usage_total['tokens']} duration_s={usage_total['duration_s']} record={record_path}"
             )
+            if without_usage == MAX_TRIALS_WITHOUT_USAGE:
+                break
+        if without_usage == MAX_TRIALS_WITHOUT_USAGE:
+            stopped.append(f"{client}: stopped after {without_usage} trials in a row that reported no usage; "
+                           f"their logs are in ~/.agentsmith/evaluations/raw/{run_id}/{client}")
+    raise_if_stopped()
+    if stopped:
+        raise ValueError("; ".join(stopped))
     return 0 if overall_pass else 1
 
 

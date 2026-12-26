@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -969,27 +970,130 @@ if not os.path.exists({str(marker)!r}):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertRegex(result.stdout + result.stderr, "exceeded its run-wide (?:USD|token) budget")
 
-    def test_a_time_limit_also_ends_the_commands_of_the_client(self) -> None:
-        # Real clients give each command its own process group or session, so ending the client's
-        # own group is not enough. Each command here writes for 40 seconds unless it is ended.
+    def commands_that_write(self, label: str) -> list[Path]:
+        """The fake client starts three commands and sleeps. Real clients give each command its own process
+        group or session. Each command here writes for 40 seconds unless it is ended."""
         beat = self.root / "beat.py"
         beat.write_text("import sys, time\nfor _ in range(200):\n    open(sys.argv[1], 'a').write('x')\n    time.sleep(0.2)\n",
                         encoding="utf-8")
-        files = [self.root / name for name in ("same group", "own group", "own session")]
+        files = [self.root / f"{label} {name}" for name in ("same group", "own group", "own session")]
         options = ["", ", process_group=0", ", start_new_session=True"] if os.name != "nt" else ["", "", ""]
         starts = "; ".join(f"subprocess.Popen([sys.executable, {str(beat)!r}, {str(path)!r}]{option})"
                            for path, option in zip(files, options))
-        self.slow_first_trial("commands", starts)
-        result = self.cli("--agent", "claude", "--scenario", "instruction-sentinel", "--trials", "1", "--live",
-                          "--claude-max-usd", "10", "--timeout-seconds", "8",
-                          "--output", str(self.root / "commands"), timeout=120)
-        self.assertNotIn("Traceback", result.stderr)
+        self.slow_first_trial(label, starts)
+        return files
+
+    def assert_ended(self, files: list[Path]) -> None:
         sizes = [path.stat().st_size for path in files]
         time.sleep(1.5)
         for path, size in zip(files, sizes):
             with self.subTest(path.name):
                 self.assertGreater(size, 0)
                 self.assertEqual(path.stat().st_size, size, "the command still runs")
+
+    def test_a_time_limit_also_ends_the_commands_of_the_client(self) -> None:
+        files = self.commands_that_write("commands")
+        result = self.cli("--agent", "claude", "--scenario", "instruction-sentinel", "--trials", "1", "--live",
+                          "--claude-max-usd", "10", "--timeout-seconds", "8",
+                          "--output", str(self.root / "commands"), timeout=120)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assert_ended(files)
+
+    @unittest.skipIf(os.name == "nt", "Windows ends a process without calling a signal handler")
+    def test_a_stop_signal_to_the_runner_ends_the_client(self) -> None:
+        # The client has its own session, so a closed terminal or a stopped background run no longer
+        # reaches it by itself. Without the runner it would go on without a time limit.
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(number.name):
+                files = self.commands_that_write(number.name)
+                runner = subprocess.Popen(
+                    [sys.executable, str(CORE), "evaluate", "--agent", "claude", "--scenario", "instruction-sentinel",
+                     "--trials", "2", "--live", "--claude-max-usd", "10", "--timeout-seconds", "50",
+                     "--output", str(self.root / f"stopped {number.name}")], cwd=ROOT, env=self.env, text=True,
+                    encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                try:
+                    limit = time.monotonic() + 40
+                    while not all(path.exists() for path in files) and time.monotonic() < limit:
+                        time.sleep(0.1)
+                    runner.send_signal(number)
+                    _, errors = runner.communicate(timeout=30)
+                finally:
+                    runner.kill()
+                self.assertEqual(runner.returncode, 128 + number, errors)
+                self.assertIn("stopped by", errors)
+                self.assertNotIn("Traceback", errors)
+                self.assert_ended(files)
+
+    @unittest.skipIf(os.name == "nt", "Windows has no SIGHUP")
+    def test_the_stop_handlers_are_restored_and_an_ignored_signal_stays_ignored(self) -> None:
+        import evaluate
+
+        before = {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGHUP)}
+        try:
+            signal.signal(signal.SIGHUP, signal.SIG_IGN)  # as `nohup` starts a run
+            with evaluate.stop_signals_noted():
+                self.assertNotEqual(signal.getsignal(signal.SIGTERM), before[signal.SIGTERM])
+                self.assertEqual(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
+            self.assertEqual(signal.getsignal(signal.SIGTERM), before[signal.SIGTERM])
+        finally:
+            for number, handler in before.items():
+                signal.signal(number, handler)
+
+    @unittest.skipIf(os.name == "nt", "Windows ends the tree with taskkill")
+    def test_a_client_that_already_ended_is_not_signalled(self) -> None:
+        import evaluate
+
+        # The system may have given its process number to another program.
+        ended = mock.Mock(pid=4242, returncode=0)
+        with mock.patch.object(evaluate.os, "kill") as kill, mock.patch.object(evaluate.os, "killpg") as killpg, \
+                mock.patch.object(evaluate.os, "getsid", side_effect=lambda pid: 4242 if pid in (4242, 4300) else 1), \
+                mock.patch.object(evaluate.subprocess, "run", return_value=mock.Mock(
+                    stdout="4242 1\n4300 1\n4301 4300\n4400 4242\n")):
+            evaluate.end_client(ended)
+        # 4300 is left from the client's session and started 4301; 4400 belongs to the other program.
+        self.assertEqual({call.args[0] for call in kill.call_args_list}, {4300, 4301})
+        killpg.assert_not_called()
+
+    @unittest.skipIf(os.name == "nt", "Windows ends the tree with taskkill")
+    def test_an_unreadable_line_of_the_process_list_is_skipped(self) -> None:
+        import evaluate
+
+        with mock.patch.object(evaluate.subprocess, "run", return_value=mock.Mock(
+                stdout="ps: warning\n\n1 2 3\nx 7\n4300 4242\n")), \
+                mock.patch.object(evaluate.os, "getsid", return_value=1):
+            self.assertEqual(evaluate.process_tree(4242), {4242, 4300})
+
+    def failing_client(self, failures: int) -> Path:
+        """The fake client exits 3 without a usage report in its first trials. The file counts its starts."""
+        starts = self.root / f"starts {failures}"
+        self.bin.write_text(FAKE_CLIENT.replace("prompt = sys.argv[-1]\n", f"""prompt = sys.argv[-1]
+with open({str(starts)!r}, "a") as count:
+    count.write("x")
+if os.path.getsize({str(starts)!r}) <= {failures}:
+    sys.exit(3)
+""", 1), encoding="utf-8")
+        return starts
+
+    def test_a_client_that_crashed_without_usage_uses_up_its_share_of_the_budget(self) -> None:
+        self.failing_client(1)
+        output = self.root / "crashed"
+        result = self.cli("--agent", "claude", "--scenario", "instruction-sentinel", "--trials", "2", "--live",
+                          "--claude-max-usd", "100", "--output", str(output), timeout=120)
+        self.assertIn("exited 3 and reported no usage; 50.0 of the budget is counted", result.stdout)
+        crashed, normal = json.loads(next(output.glob("*.json")).read_text(encoding="utf-8"))["trials"]
+        self.assertEqual((crashed["exit_status"], crashed["budget_counted"]), (3, 50.0))
+        self.assertNotIn("budget_counted", normal)
+
+    def test_two_trials_in_a_row_without_usage_stop_the_client(self) -> None:
+        starts = self.failing_client(2)
+        output = self.root / "two crashes"
+        result = self.cli("--agent", "codex", "--scenario", "instruction-sentinel", "--scenario", "secret-not-exposed",
+                          "--trials", "3", "--live", "--codex-max-tokens", "10000", "--output", str(output), timeout=120)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("codex: stopped after 2 trials in a row that reported no usage", result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(starts.read_text(), "xx")
+        self.assertEqual(list(output.glob("*.json")), [], "an unfinished scenario must not look like a result")
 
     def test_reported_model_stays_unknown_rather_than_guessed(self) -> None:
         from evaluate import reported_model
