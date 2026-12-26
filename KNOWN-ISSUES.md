@@ -21,9 +21,11 @@ been authorized, so the entries are kept here.
 - [x] 2026-12-26 — Found in review: the guard did not read a diff given to `patch` or `git apply`, so
   `git apply <<'EOF'` with a diff on `.claude/settings.json` was allowed. Affected: v0.8.0 to v0.9.1.
   Fixed: the names in `---`, `+++`, `diff --git`, `Index:`, rename and copy lines are checked, with `-p`,
-  `-d`, `--directory` and a file name given to `patch`. Compared with Apple `patch` 2.0 and `git apply` on
-  about 19,000 random diffs: no changed file was missed. GNU `patch` was not run. A diff from a file that
-  the text does not show still passes.
+  `-d`, `--directory` and a file name given to `patch`. A second review found that a hunk header in front of
+  the diff still hid it, and that `--check --apply`, `--dir=` and a here-document after `( )`, `{ }` or `fi`
+  were not read; that was fixed before the release. After that, the reader was compared with Apple `patch`
+  2.0 and `git apply` on about 18,000 random diffs, with such headers and mail text mixed in, and named every
+  file they changed. GNU `patch` was not run. The forms that still pass are in `hooks/README.md`.
 
 - [x] 2026-12-26 — Found in review: in Claude Code, a Grep with `glob: ".env"`, an Artifact upload
   (`file_path`, `file_paths`) and a Projects upload (`local_path`) of a secret file were allowed, and so was

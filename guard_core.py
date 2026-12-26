@@ -414,6 +414,7 @@ def _mcp_hit(policy: dict[str, Any], server: str, tool: str) -> tuple[str, str, 
 
 _PUNCTUATION = ";&|<>()\n"
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
+_OPENERS, _CLOSERS = {"{", "if", "while", "until", "for", "select", "case"}, {"}", "fi", "done", "esac"}
 _RESERVED = {"{", "}", "!", "if", "then", "else", "elif", "fi", "do", "done", "while", "until"}
 _HEREDOC = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([A-Za-z0-9_.-]+))")
 _SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish", "powershell", "pwsh", "cmd"}
@@ -493,8 +494,7 @@ def parse_shell(command: str, depth: int = 0, escapes: bool = True, hash_comment
     holds the here-document bodies of the text around this one, which a marker in it may name."""
     if depth > MAX_NESTING:
         raise ShellParseError("shell nesting exceeds the inspection limit")
-    text = command if escapes else command.replace("\\\r\n", "").replace("\\\n", "")
-    text, bodies = _cut_heredocs(text, escapes, hash_comments)
+    text, bodies = _cut_heredocs(command, escapes, hash_comments)
     if whole_words:
         text = _quote_substitutions(text)
     commands: list[Simple] = []
@@ -540,7 +540,7 @@ def parse_shell(command: str, depth: int = 0, escapes: bool = True, hash_comment
     pipelines: dict[int, list[Group]] = {}
     for group in groups:
         pipelines.setdefault(group.pipeline, []).append(group)
-    patches = _PatchTexts(pipelines, bodies or list(outer))
+    patches = _PatchTexts(groups, pipelines, bodies or list(outer))
     stdin_pipelines: dict[int, int] = {}
     for position, group in enumerate(groups):
         for word in (*group.words, *group.writes, *group.reads):
@@ -626,7 +626,7 @@ _WORD_START = " \t\r\n;&|()<>"
 _BODY_MARK = "\x00heredoc"  # stands for here-document body N in the text _cut_heredocs returns
 _PLAIN_WORD = re.compile(r"""(?<=\s)(?:\\[();]|'[();]'|"[();]")(?=\s|\Z)""")
 _PLAIN_MARK = re.compile(r"\x00plain(\d+)\x00")
-_CONTINUED = re.compile(r"\\\r?\n")
+_CONTINUED = re.compile(r"\\\n")  # not before a Windows line end: there the backslash escapes the \r
 _CMD_COMMENT = re.compile(r"(?i)(?:rem|::)(?=\s|$)")
 
 
@@ -726,7 +726,8 @@ def _cut_heredocs(text: str, escapes: bool = True, hash_comments: bool = True) -
                     delimiter = next(group for group in match.groups()[1:] if group is not None)
                     # A marker in place of the operator, so the body stays with its command.
                     out.append(f" << {_BODY_MARK}{len(bodies) + len(pending)} ")
-                    pending.append((delimiter, match.group(1) == "-", match.group(4) is not None))
+                    joins = match.group(4) is not None and "\\" not in match.group()
+                    pending.append((delimiter, match.group(1) == "-", joins))
                     i = match.end()
                     continue
         out.append(char)
@@ -1621,7 +1622,13 @@ _BODY_MARKED = re.compile(re.escape(_BODY_MARK) + r"(\d+)")
 _HUNK = re.compile(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 _DIFF_NAME = re.compile(r"(?:---|\+\+\+|\*\*\*|Index:) (.*)")
 _DIFF_MOVE = re.compile(r"(?:rename|copy) (?:from|to) (.*)")
-_MAX_PATCHED = 50_000  # paths judged for one call, each patch once for each folder it runs in
+_MAX_PATCHED = 10_000  # paths judged for all patches of one call; a single patch may have more
+_GIT_APPLY_LONG = ("--3way", "--allow-empty", "--allow-overlap", "--apply", "--build-fake-ancestor", "--cached",
+                   "--check", "--directory", "--exclude", "--ignore-space-change", "--ignore-whitespace",
+                   "--include", "--index", "--intent-to-add", "--numstat", "--reject", "--reverse", "--stat",
+                   "--summary", "--unsafe-paths", "--whitespace")
+_LONG_VALUES = {"--strip", "--directory", "--output", "--input", "--exclude", "--include", "--build-fake-ancestor",
+                "--fuzz", "--ifdef", "--reject-file", "--prefix", "--suffix", "--version-control"}
 _PATCH_LONG = {"--strip": "p", "--directory": "d", "--output": "o", "--input": "i"}
 
 
@@ -1647,9 +1654,12 @@ def patch_paths(patch: str) -> tuple[str, ...] | None:
 
 
 @functools.lru_cache(maxsize=1024)
-def _diff_names(text: str) -> tuple[tuple[str, int], ...]:
+def _diff_names(text: str, git: bool) -> tuple[tuple[str, int], ...]:
     """The names in a diff's headers, each with how many folders -p takes off less there: git writes
-    rename and copy names without the a/ or b/. The lines of a hunk are content, not headers."""
+    rename and copy names without the a/ or b/. The lines of a hunk are content, not headers. A hunk
+    counts only right after a file header or another hunk, where the tools read one; for git, a header
+    is a --- and a +++ line, and nothing stands in front of it."""
+    before, expected = "", False  # the line before, and whether a hunk can start here
     names: list[tuple[str, int]] = []
     old = new = indent = 0  # lines left in the hunk, and the blanks patch allows before every line
     for line in text.split("\n"):
@@ -1660,8 +1670,10 @@ def _diff_names(text: str) -> tuple[tuple[str, int], ...]:
                 new -= mark not in ("-", "\\")
                 continue
             old = new = 0
-        bare = line.strip()
-        hunk = _HUNK.match(bare)
+        bare = line.rstrip() if git else line.strip()
+        hunk = _HUNK.match(bare) if expected else None
+        expected = bool(hunk) or (bare.startswith("+++ ") and (not git or before.startswith("--- ")))
+        before = bare
         if hunk:
             old, new = (int(count[:9]) if count else 1 for count in hunk.groups())
             indent = len(line) - len(line.lstrip())
@@ -1679,11 +1691,11 @@ def _diff_names(text: str) -> tuple[tuple[str, int], ...]:
 
 
 @functools.lru_cache(maxsize=1024)
-def _diff_files(text: str, strips: tuple[int, ...]) -> tuple[str, ...]:
+def _diff_files(text: str, strips: tuple[int, ...], git: bool) -> tuple[str, ...]:
     """The paths a diff names, with each number of folders in strips taken off. The last part stays,
     as patch does when the number is too high."""
     found: dict[str, None] = {}
-    for name, less in _diff_names(text):
+    for name, less in _diff_names(text, git):
         parts = re.split(r"/+", name)
         found.update(dict.fromkeys("/".join(parts[min(max(strip - less, 0), len(parts) - 1):]) for strip in strips))
     return tuple(name for name in found if name)
@@ -1705,16 +1717,17 @@ class _PatchTexts:
     """The texts a patch command may read: its arguments, the here-documents and here-strings of its
     pipeline, and what the same text put into the file or the variable it names."""
 
-    def __init__(self, pipelines: dict[int, list[Group]], bodies: list[str]) -> None:
-        self.pipelines, self.bodies = pipelines, bodies
+    def __init__(self, groups: list[Group], pipelines: dict[int, list[Group]], bodies: list[str]) -> None:
+        self.groups, self.pipelines, self.bodies = groups, pipelines, bodies
+        self.fed: dict[int, list[Group]] | None = None
         self.found: dict[int, tuple[str, ...]] = {}
         self.stored: dict[str, tuple[str, ...]] | None = None
 
     def of(self, pipeline: int) -> tuple[str, ...]:
         if pipeline not in self.found:
-            if self.stored is None:
-                self.stored = self._stored()
-            members = self.pipelines[pipeline]
+            if self.stored is None or self.fed is None:
+                self.stored, self.fed = self._stored(), self._fed()
+            members = [*self.pipelines[pipeline], *self.fed.get(pipeline, ())]
             texts = list(self._texts(members))
             tokens = [token for group in members for token in (*group.words, *group.reads, *group.here_strings)]
             names = dict.fromkeys(name for token in tokens for name in self._names(token))
@@ -1729,6 +1742,26 @@ class _PatchTexts:
         # printf '%s\\n' LINE LINE, and a patch in one line with \\n for each line end
         lines = [word.replace("\\n", "\n") if "\n" not in word else word for word in words]
         return [*(self.bodies[index] for index in indexes if index < len(self.bodies)), "\n".join(lines)]
+
+    def _fed(self) -> dict[int, list[Group]]:
+        """The redirections after a ( ), { }, if or loop, for each pipeline inside it: (git apply) <<EOF."""
+        fed: dict[int, list[Group]] = {}
+        for position, group in enumerate(self.groups):
+            closes = group.words[:1] and group.words[0] in _CLOSERS
+            if not (group.bodies or group.here_strings or group.reads) or (group.words and not closes):
+                continue
+            depth = 1
+            for index in range(position - 1, max(position - 200, -1), -1):
+                inside = self.groups[index]
+                if closes:
+                    leading = list(itertools.takewhile(lambda word: word in _RESERVED | _OPENERS, inside.words))
+                    depth += sum(word in _CLOSERS for word in leading) - sum(word in _OPENERS for word in leading)
+                elif len(inside.scope) <= len(group.scope):
+                    break
+                fed.setdefault(inside.pipeline, []).append(group)
+                if depth <= 0:
+                    break
+        return fed
 
     def _stored(self) -> dict[str, tuple[str, ...]]:
         """What this text writes to a file (by its last name) or sets as a variable (by $NAME)."""
@@ -1784,11 +1817,15 @@ def _patched_files(argv: tuple[str, ...], texts: tuple[str, ...]) -> tuple[str, 
         index += 1
         if arg.startswith("--"):
             option, equals, value = arg.partition("=")
+            known = _GIT_APPLY_LONG if kind == "git" else ("--dry-run", *sorted(_LONG_VALUES))
+            whole = [name for name in known if name.startswith(option)]  # both take a shortened option
+            option = whole[0] if len(whole) == 1 else option
             longs.add(option)
-            if option in _PATCH_LONG:
+            if option in _LONG_VALUES:
                 if not equals and index < len(args):
                     value, index = args[index], index + 1
-                values[_PATCH_LONG[option]] = value
+                if option in _PATCH_LONG:
+                    values[_PATCH_LONG[option]] = value
         elif arg.startswith("-") and len(arg) > 1:
             place = next((at for at, char in enumerate(arg) if at and char in takes), None)
             if place is not None:
@@ -1798,9 +1835,9 @@ def _patched_files(argv: tuple[str, ...], texts: tuple[str, ...]) -> tuple[str, 
                 values[arg[place]] = value
         else:
             operands.append(arg)
-    if {"--dry-run", "--check"} & longs or (kind == "git" and "--apply" not in longs and (
-            {"--cached", "--stat", "--numstat", "--summary"} & longs)):
-        return nothing  # these change no file
+    if longs & ({"--dry-run"} if kind == "patch" else {"--check", "--cached", "--stat", "--numstat", "--summary"}) and (
+            kind == "patch" or not any(option == "--apply" or option.startswith("--no-") for option in longs)):
+        return nothing  # these change no file, unless --apply or a --no- option takes that back
     folder = os.path.join(folder, values.get("d", ""))
     if kind == "patch" and (values.get("o") or operands):
         return os.path.join(folder, values.get("o") or operands[0]), ()
@@ -1808,7 +1845,7 @@ def _patched_files(argv: tuple[str, ...], texts: tuple[str, ...]) -> tuple[str, 
     strips = (1, 0) if kind == "git" else tuple(range(20))
     if re.fullmatch(r"[0-9]{1,4}", values.get("p", "")):
         strips = (int(values["p"]),)
-    return folder, tuple(dict.fromkeys(name for text in texts for name in _diff_files(text, strips)))
+    return folder, tuple(dict.fromkeys(name for text in texts for name in _diff_files(text, strips, kind == "git")))
 
 
 def _patch_hits(policy: dict[str, Any], simple: Simple, here: str | None, cwd: str | None,
@@ -1834,15 +1871,14 @@ def _patch_hits(policy: dict[str, Any], simple: Simple, here: str | None, cwd: s
     if level == "off" or not files:
         return []
     folders = _resolvable(folder, None if here == _UNKNOWN_DIR else here, bound) if folder else [""]
-    if folders is None:
-        return [("outside-write", level, "its patch changes a path this check cannot resolve")]
+    if folders is None:  # git -C "$REPO" apply: in a folder nobody named, only a full path counts
+        folders, here = [""], _UNKNOWN_DIR
     for path in (os.path.join(start, name) for start in folders for name in (names or [""])):
         if path.casefold() in _DEVICES:
             continue
         absolute = os.path.isabs(os.path.expanduser(path))
-        if not absolute and here == _UNKNOWN_DIR:
-            return [("outside-write", level, "its patch changes a path this check cannot resolve")]
-        if (absolute or here) and _outside_roots(path, None if absolute else here, policy["allow_roots"]):
+        if (absolute or here not in (None, _UNKNOWN_DIR)) and _outside_roots(
+                path, None if absolute else here, policy["allow_roots"]):
             return [("outside-write", level, "its patch changes files outside the allowed folders")]
     return []
 

@@ -513,7 +513,17 @@
   "time find . -name '*.pyc' -delete",
   "find . -type f \\( -name '*.pyc' -o -name '*.pyo' \\) -exec rm -f {} \\; -print",
   "find .claude -name '*.json' -exec cat {} \\; -print",
-  "find .claude ! \\( -name 'settings*' -o -name '*.md' \\) -name '*.tmp' -delete"
+  "find .claude ! \\( -name 'settings*' -o -name '*.md' \\) -name '*.tmp' -delete",
+  "git -C \"$REPO\" apply <<'EOF'\n--- a/src/a.c\n+++ b/src/a.c\n@@ -1 +1 @@\n-a\n+b\nEOF",
+  "git -C \"$(git rev-parse --show-toplevel)\" apply <<'EOF'\n--- a/src/a.c\n+++ b/src/a.c\n@@ -1 +1 @@\n-a\n+b\nEOF",
+  "cd \"$DIR\" && git apply <<'EOF'\n--- a/src/a.c\n+++ b/src/a.c\n@@ -1 +1 @@\n-a\n+b\nEOF",
+  "patch -p1 -d \"$SRC\" <<'EOF'\n--- a/src/a.c\n+++ b/src/a.c\n@@ -1 +1 @@\n-a\n+b\nEOF",
+  "cd \"$DIR\" && patch -p1 <<'EOF'\n--- a/src/a.c\n+++ b/src/a.c\n@@ -1 +1 @@\n-a\n+b\nEOF",
+  "git -C \"$REPO\" am <<'EOF'\n--- a/src/a.c\n+++ b/src/a.c\n@@ -1 +1 @@\n-a\n+b\nEOF",
+  "git apply --chec <<'EOF'\n--- a/.codex/config.toml\n+++ b/.codex/config.toml\n@@ -1 +1 @@\n-a\n+b\nEOF",
+  "git apply x.diff; (cat) <<'EOF'\n--- a/.codex/config.toml\n+++ b/.codex/config.toml\n@@ -1 +1 @@\n-a\n+b\nEOF",
+  "find . -type d -empty -delete",
+  "find .claude -name '*.md' -exec grep -l x {} +"
  ],
  "intended": [
   {
@@ -683,7 +693,8 @@
     "env -C .codex apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: config.toml\n@@\n-a\n+b\n*** End Patch\nEOF",
     "codex --codex-run-as-apply-patch '*** Begin Patch\n*** Update File: .codex/config.toml\n@@\n-a\n+b\n*** End Patch'",
     "(cd .codex && apply_patch <<'EOF')\n*** Begin Patch\n*** Update File: config.toml\n@@\n-a\n+b\n*** End Patch\nEOF",
-    "apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: docs/a.md\n*** Move to: .claude/settings.json\n@@\n-a\n+b\n*** End Patch\nEOF"
+    "apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: docs/a.md\n*** Move to: .claude/settings.json\n@@\n-a\n+b\n*** End Patch\nEOF",
+    "{ apply_patch; } <<'EOF'\n*** Begin Patch\n*** Delete File: .codex/config.toml\n*** End Patch\nEOF"
    ]
   },
   {
@@ -729,7 +740,21 @@
     "git am <<'EOF'\nFrom: a\nSubject: b\n\n---\n--- a/.claude/settings.json\n+++ b/.claude/settings.json\n@@ -1,2 +1,2 @@\n-a\n+b\n c\nEOF",
     "git apply --3way <<'EOF'\n--- a/.claude/settings.json\n+++ b/.claude/settings.json\n@@ -1,2 +1,2 @@\n-a\n+b\n c\nEOF",
     "git apply <<'EOF'\n--- a/.claude/settings.json 2026-01-01 00:00:00\n+++ b/.claude/settings.json 2026-01-01 00:00:00\n@@ -1 +1 @@\n-a\n+b\nEOF",
-    "git apply <<'EOF'\n--- a/.claude/settings.json\r\n+++ b/.claude/settings.json\r\n@@ -1,2 +1,2 @@\r\n-a\r\n+b\r\n c\nEOF"
+    "git apply <<'EOF'\n--- a/.claude/settings.json\r\n+++ b/.claude/settings.json\r\n@@ -1,2 +1,2 @@\r\n-a\r\n+b\r\n c\nEOF",
+    "patch -p1 <<'EOF'\n @@ -1,99 +1,99 @@\n--- a/.codex/config.toml\n+++ b/.codex/config.toml\n@@ -1 +1 @@\n-a\n+b\nEOF",
+    "git apply <<'EOF'\n @@ -1,99 +1,99 @@\n--- a/.codex/config.toml\n+++ b/.codex/config.toml\n@@ -1 +1 @@\n-a\n+b\nEOF",
+    "git apply <<'EOF'\n@@ -1,99 +1,99 @@\n--- a/.codex/config.toml\n+++ b/.codex/config.toml\n@@ -1 +1 @@\n-a\n+b\nEOF",
+    "git am <<'EOF'\nFrom: a\nSubject: b\n\n+++ x\n@@ -1,99 +1,99 @@\n\n---\n--- a/.codex/config.toml\n+++ b/.codex/config.toml\n@@ -1 +1 @@\n-a\n+b\nEOF",
+    "git apply --check --apply <<'EOF'\n--- a/.codex/config.toml\n+++ b/.codex/config.toml\n@@ -1 +1 @@\n-a\n+b\nEOF",
+    "git apply --check --no-check <<'EOF'\n--- a/.codex/config.toml\n+++ b/.codex/config.toml\n@@ -1 +1 @@\n-a\n+b\nEOF",
+    "git apply --stat --no-stat <<'EOF'\n--- a/.codex/config.toml\n+++ b/.codex/config.toml\n@@ -1 +1 @@\n-a\n+b\nEOF",
+    "git apply --exclude --check <<'EOF'\n--- a/.codex/config.toml\n+++ b/.codex/config.toml\n@@ -1 +1 @@\n-a\n+b\nEOF",
+    "git apply --dir=.codex <<'EOF'\n--- a/config.toml\n+++ b/config.toml\n@@ -1 +1 @@\n-a\n+b\nEOF",
+    "patch --dir .codex --str=1 <<'EOF'\n--- a/config.toml\n+++ b/config.toml\n@@ -1 +1 @@\n-a\n+b\nEOF",
+    "(git apply) <<'EOF'\n--- a/.codex/config.toml\n+++ b/.codex/config.toml\n@@ -1 +1 @@\n-a\n+b\nEOF",
+    "if true; then git apply; fi <<'EOF'\n--- a/.codex/config.toml\n+++ b/.codex/config.toml\n@@ -1 +1 @@\n-a\n+b\nEOF",
+    "(cd .codex && git apply) <<'EOF'\n--- a/config.toml\n+++ b/config.toml\n@@ -1 +1 @@\n-a\n+b\nEOF",
+    "while true; do git apply; break; done <<'EOF'\n--- a/.codex/config.toml\n+++ b/.codex/config.toml\n@@ -1 +1 @@\n-a\n+b\nEOF"
    ]
   },
   {
@@ -738,7 +763,9 @@
    "commands": [
     "cat <<'EOF' > a.sh\nfoo \\\nEOF\nrm .claude/settings.json",
     "true # note \\\nrm .claude/settings.json",
-    "cat <<EOF > a.txt\nfoo \\\\\nEOF\nrm .claude/settings.json"
+    "cat <<EOF > a.txt\nfoo \\\\\nEOF\nrm .claude/settings.json",
+    "cat <<\\EOF\nfoo \\\nEOF\nrm .claude/settings.json",
+    "echo a \\\r\nrm .claude/settings.json"
    ]
   },
   {
@@ -791,7 +818,9 @@
     "find .claude -type f -exec echo {} \\; -delete",
     "bash -c \"find .claude \\( -type f \\) -delete\"",
     "find . -type f \\( -name a.md -o -name settings.json \\) -exec rm {} \\;",
-    "find . -path ./.claude -prune -o -name settings.json -delete"
+    "find . -path ./.claude -prune -o -name settings.json -delete",
+    "find .claude -type f -execdir rm {} +",
+    "find .claude -type f -ok rm {} \\;"
    ]
   }
  ],

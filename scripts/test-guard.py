@@ -726,7 +726,14 @@ class PatchCommandTests(GuardFixture):
                               ("patch -p1 " + diff % (("../outside/x",) * 2), "outside-write"),
                               ("patch -p1 -d {outside_fwd} " + diff % (("x",) * 2), "outside-write"),
                               ("git apply --directory=src " + diff % (("x",) * 2), None),
-                              ('git -C "$ANY" apply ' + diff % (("x",) * 2), "outside-write")):
+                              ("(git apply) " + diff % (("../outside/x",) * 2), "outside-write"),
+                              # In a folder the text does not name, only the guard's own names count.
+                              ('git -C "$ANY" apply ' + diff % (("x",) * 2), None),
+                              ('git -C "$ANY" apply ' + diff % ((".claude/settings.json",) * 2), "guard-integrity"),
+                              ('git -C "$ANY" apply ' + diff % (("guard-policy.json",) * 2), "guard-integrity"),
+                              ('cd "$ANY" && git apply ' + diff % (("/etc/x",) * 2), None),
+                              ('cd "$ANY" && patch -p0 ' + diff.replace("a/", "").replace("b/", "") % (("/etc/x",) * 2),
+                               "outside-write")):
             with self.subTest(command=command):
                 self.assertEqual(self.rule(command), rule)
 
@@ -734,6 +741,12 @@ class PatchCommandTests(GuardFixture):
         for names in ("rename from .claude/settings.json\nrename to x", "copy from x\ncopy to .claude/settings.json"):
             with self.subTest(names=names):
                 self.assertEqual(self.rule(f"git apply <<'EOF'\nsimilarity index 100%\n{names}\nEOF"), "guard-integrity")
+
+    def test_patches_on_too_many_files_are_denied_together_not_alone(self):
+        diff = "".join(f"--- a/f{n}\n+++ b/f{n}\n" for n in range(guard_core._MAX_PATCHED + 1))
+        text = f"cat > f.diff <<'EOF'\n{diff}EOF\ngit apply f.diff\n"
+        self.assertIsNone(self.rule(text))
+        self.assertEqual(self.rule(text + "cd src && git apply f.diff\n"), "guard-integrity")
 
     def test_a_find_in_a_text_too_long_to_follow_is_denied(self):
         self.assertEqual(self.rule("echo " + "x" * 100_001 + "\nfind .claude -type f -delete"), "guard-integrity")
@@ -752,6 +765,8 @@ class PatchCommandTests(GuardFixture):
         for name, command in {"one": f"apply_patch <<'EOF'\n{codex}EOF", "a diff": f"git apply <<'EOF'\n{diff}EOF",
                               "the same again": f"P='{codex}'\n" + 'apply_patch "$P"\n' * 3000,
                               "a file again": f"cat > f.diff <<'EOF'\n{diff}EOF\n" + "git apply f.diff\n" * 3000,
+                              "many folders": f"cat > f.diff <<'EOF'\n{diff[:3000]}EOF\n" + "".join(
+                                  f"cd a{n}; git apply f.diff\n" for n in range(90)),
                               "one pipeline": f"echo '{codex}' " + "| apply_patch" * 3000}.items():
             with self.subTest(case=name):
                 started = time.monotonic()

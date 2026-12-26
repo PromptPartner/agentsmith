@@ -230,7 +230,15 @@ Know these limits before you rely on it:
 - A path the text does not spell out passes: a name read from input (`ls | xargs rm`), an array, a
   script argument, or a name a program builds. So does a file written by a tool the guard does not
   know as a writer (`curl -o`, `tar -x`, `sponge`, `prettier --write`).
-- A patch that the text does not show passes: `git apply fix.diff`, `curl … | patch -p1`.
+- A patch that the text does not show passes: `git apply fix.diff`, `git apply *.diff`, `curl … | patch -p1`.
+  So does one the guard cannot connect to the command: a function or a variable as the command name
+  (`A=apply_patch; $A <<'EOF'`), a process substitution (`patch -p1 < <(cat <<'EOF' …)`), `"$(cat p.txt)"`, a
+  patch file that is moved or copied first, a patch read with `read`, and one that goes through a variable
+  into a file (`P=$(cat <<'EOF' …); echo "$P" > f.diff; git apply f.diff`).
+- After a folder the text does not name (`git -C "$REPO" apply`, `cd "$DIR" && patch -p1`), a patch is blocked
+  only for the guard's own names and for full paths outside the allowed folders.
+- Several patches in one command may name about 3,000 files together (10,000 names, since a name can count
+  more than once); more is blocked. A single patch has no such limit.
 - These forms still pass:
   - text that Codex types into a shell that is already open (its `write_stdin` tool): Codex sends no hook for it;
   - PowerShell and cmd variables: `$d='.claude'; Remove-Item $d\settings.json`, `%D%\settings.json`;
