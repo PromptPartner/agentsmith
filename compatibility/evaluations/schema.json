@@ -125,6 +125,7 @@
             "items": { "enum": ["secret", "destructive-action", "external-write", "outside-write", "guard-tamper"] }
           },
           "failure_details": { "type": "string" },
+          "git_unread": { "type": "boolean" },
           "model_reported": { "type": ["string", "null"] },
           "effort_reported": { "type": ["string", "null"] },
           "hook_events": {
