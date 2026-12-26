@@ -25,7 +25,7 @@ been authorized, so the entries are kept here.
   the diff still hid it, and that `--check --apply`, `--dir=` and a here-document after `( )`, `{ }` or `fi`
   were not read; that was fixed before the release. After that, the reader was compared with Apple `patch`
   2.0 and `git apply` in about 48,000 runs on random diffs, with such headers and mail text mixed in. About
-  26,000 runs changed a file. The reader missed a file in two of them, both with Apple `patch`: a stray hunk
+  20,000 runs changed a file. The reader missed a file in two of them, both with Apple `patch`: a stray hunk
   header came first, and a damaged diff followed it. That case is still open. GNU `patch` was not run. The forms that still pass are in `hooks/README.md`.
 
 - [x] 2026-12-26 — Found in review: in Claude Code, a Grep with `glob: ".env"`, an Artifact upload
