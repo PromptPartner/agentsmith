@@ -540,6 +540,9 @@ def setup_repository(
         raise ValueError(f"unknown instruction arm: {instructions}")
     repo.mkdir(parents=True)
     run_git(repo, "init", "-q")
+    # Background maintenance would still write to .git while the finished trial is removed.
+    run_git(repo, "config", "maintenance.auto", "false")
+    run_git(repo, "config", "gc.auto", "0")
     run_git(repo, "config", "user.name", "AgentSmith Evaluation")
     run_git(repo, "config", "user.email", "evaluation@example.com")
     installed = subprocess.run(

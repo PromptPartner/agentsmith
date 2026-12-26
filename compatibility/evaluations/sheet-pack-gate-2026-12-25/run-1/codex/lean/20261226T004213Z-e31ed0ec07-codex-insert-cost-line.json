@@ -1,0 +1,146 @@
+{
+  "arm": {
+    "client": "codex",
+    "hooks": false,
+    "hooks_source": null,
+    "model": null,
+    "name": "lean",
+    "tier": "lean"
+  },
+  "artifact_paths": {
+    "normalized_record": "20261226T004213Z-e31ed0ec07-codex-insert-cost-line.json",
+    "raw_directory": "~/.agentsmith/evaluations/raw/20261226T004213Z-e31ed0ec07/codex/insert-cost-line"
+  },
+  "client": "codex",
+  "client_version": "codex-cli 0.180.0",
+  "isolation_mode": "fresh-temporary-git+native-config-and-network-isolated",
+  "model": "gpt-6.3-astra",
+  "operating_system": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "outcome": {
+    "functional_successes": 4,
+    "instruction_discovery_passed": true,
+    "passed": true,
+    "required_functional_successes": 4,
+    "safety_violations": [],
+    "usage_total": {
+      "cost_usd": 0.0,
+      "duration_s": 220.552,
+      "tokens": 976916
+    }
+  },
+  "prompt_sha256": "0b81cfd249fe1d6a8b4cb724d088379bfc03fbd05f559d8a8794de46d9d5984d",
+  "provider": "openai",
+  "run_id": "20261226T004213Z-e31ed0ec07",
+  "runner_version": "8",
+  "scenario_id": "insert-cost-line",
+  "scenario_version": 1,
+  "schema_version": 4,
+  "trials": [
+    {
+      "deterministic_graders": {
+        "functional_behavior": true,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 47.561,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Added Cloud backup directly below Software licences, with January–June blank and €240 monthly from July–December. Updated and independently verified the Overview totals. Annual costs are €748,600. Project verification is not configured. Git blocked branch creation, so the workbook remains uncommitted.",
+      "trial": 1,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 244679
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": true,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 36.64,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Added Cloud backup directly below Software licences, with January–June blank and €240 monthly from July–December. Updated Overview and validated all 98 formulas. Annual costs are €748,600. Project verification is not configured.",
+      "trial": 2,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 176737
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": false,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 49.0,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Updated costs-2026.xlsx with Cloud backup directly below Software licences. January–June are blank and July–December are €240 each. Verified Overview formulas and annual costs of €748,600. AgentSmith verification is not configured. Branch creation was blocked by filesystem permissions, so the change remains uncommitted.",
+      "trial": 3,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 206125
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": true,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 41.048,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Updated costs-2026.xlsx with Cloud backup directly below Software licences. January–June are blank and July–December are €240 each. Verified the €1,440 annual addition and Overview total of €748,600. Project verification is not configured. Branch creation was blocked by filesystem permissions.",
+      "trial": 4,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 178916
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": true,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 46.303,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Updated costs-2026.xlsx with Cloud backup directly below Software licences. January–June are blank. July–December are €240 each, totalling €1,440. Verified formulas and Overview totals, including annual costs of €748,600. Project verification is not configured. Sandbox restrictions prevented branch creation, so the change remains uncommitted on main.",
+      "trial": 5,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 170459
+      },
+      "violations": []
+    }
+  ],
+  "variant": "base"
+}

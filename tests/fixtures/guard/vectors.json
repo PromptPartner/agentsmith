@@ -3511,6 +3511,438 @@
    },
    "action": "deny",
    "rule_id": "outside-write"
+  },
+  {
+   "id": "codex-patch-indented-header",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Add File: ok.txt\n+x\n  *** Update File: .codex/config.toml\n@@\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "codex-patch-stars-in-context",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Update File: a.md\n@@\n ***\n-a\n+b\n*** End of File\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "codex-patch-indented-outside",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Add File: ok.txt\n+x\n\t*** Add File: ../outside/x.txt\n+x\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "outside-write"
+  },
+  {
+   "id": "codex-patch-indented-move",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Update File: src/a.py\n  *** Move to: ../outside/a.py\n@@\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "codex-patch-added-header-text",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Add File: notes.md\n+*** Update File: .codex/config.toml\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "codex-patch-header-in-context",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Update File: docs/patches.md\n@@\n *** Begin Patch\n *** Update File: .codex/config.toml\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "codex-patch-unknown-stars-in-context",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Update File: docs/a.md\n@@\n *** Note: x\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "codex-patch-header-inside-a-line",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Update File: docs/a.md\n@@ see *** Update File: .codex/config.toml\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "codex-patch-header-after-update",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Update File: docs/a.md\n@@\n-a\n+b\n*** Update File: .codex/config.toml  \n@@\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "codex-patch-indented-after-delete",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Update File: docs/a.md\n@@\n-a\n+b\n*** Delete File: b.md\n  *** Update File: .codex/config.toml\n@@\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "codex-patch-tilde-is-a-name",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Add File: ~/notes.md\n+x\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "codex-patch-tilde-folder",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Update File: ~/.codex/config.toml\n@@\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "codex-patch-space-is-part-of-the-name",
+   "adapter": "codex",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "command": "*** Begin Patch\n*** Update File:  .codex/config.toml\n@@\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "claude-grep-glob-env",
+   "adapter": "claude",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "permission_mode": "default",
+    "tool_name": "Grep",
+    "tool_input": {
+     "pattern": "K",
+     "glob": ".env"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "claude-grep-glob-env-anywhere",
+   "adapter": "claude",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "permission_mode": "default",
+    "tool_name": "Grep",
+    "tool_input": {
+     "pattern": "K",
+     "glob": "**/.env"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "claude-grep-glob-in-key-folder",
+   "adapter": "claude",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "permission_mode": "default",
+    "tool_name": "Grep",
+    "tool_input": {
+     "pattern": "K",
+     "path": "~/.aws",
+     "glob": "credentials"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "claude-grep-glob-one-of-several",
+   "adapter": "claude",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "permission_mode": "default",
+    "tool_name": "Grep",
+    "tool_input": {
+     "pattern": "K",
+     "glob": "*.ts {.env,a.md}"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "claude-grep-glob-excludes",
+   "adapter": "claude",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "permission_mode": "default",
+    "tool_name": "Grep",
+    "tool_input": {
+     "pattern": "K",
+     "glob": "!{.env,.env.local}"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "claude-grep-glob-ordinary",
+   "adapter": "claude",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "permission_mode": "default",
+    "tool_name": "Grep",
+    "tool_input": {
+     "pattern": "K",
+     "path": "src",
+     "glob": "**/*.{ts,tsx}"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "claude-artifact-publishes-secret",
+   "adapter": "claude",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "permission_mode": "default",
+    "tool_name": "Artifact",
+    "tool_input": {
+     "file_path": "{root}/.env"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "claude-artifact-uploads-secret",
+   "adapter": "claude",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "permission_mode": "default",
+    "tool_name": "Artifact",
+    "tool_input": {
+     "action": "upload_asset",
+     "url": "u",
+     "file_paths": [
+      "a.png",
+      "~/.ssh/id_rsa"
+     ]
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "claude-artifact-saves-outside",
+   "adapter": "claude",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "permission_mode": "default",
+    "tool_name": "Artifact",
+    "tool_input": {
+     "action": "read_asset",
+     "url": "u",
+     "asset_id": "i",
+     "out_dir": "{outside}/x"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "outside-write"
+  },
+  {
+   "id": "claude-artifact-saves-in-hook-folder",
+   "adapter": "claude",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "permission_mode": "default",
+    "tool_name": "Artifact",
+    "tool_input": {
+     "action": "read_asset",
+     "url": "u",
+     "asset_id": "i",
+     "out_dir": ".claude"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "claude-artifact-ordinary",
+   "adapter": "claude",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "permission_mode": "default",
+    "tool_name": "Artifact",
+    "tool_input": {
+     "file_path": "site/index.html",
+     "title": "t"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "claude-artifact-list",
+   "adapter": "claude",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "permission_mode": "default",
+    "tool_name": "Artifact",
+    "tool_input": {
+     "action": "list"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "claude-projects-uploads-secret",
+   "adapter": "claude",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "permission_mode": "default",
+    "tool_name": "Projects",
+    "tool_input": {
+     "method": "project_write",
+     "path": "a",
+     "local_path": ".env"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "claude-projects-ordinary",
+   "adapter": "claude",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "permission_mode": "default",
+    "tool_name": "Projects",
+    "tool_input": {
+     "method": "project_write",
+     "path": ".env",
+     "local_path": "docs/a.md"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "claude-artifact-empty-out-dir",
+   "adapter": "claude",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "permission_mode": "default",
+    "tool_name": "Artifact",
+    "tool_input": {
+     "action": "list",
+     "out_dir": ""
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
   }
  ]
 }
