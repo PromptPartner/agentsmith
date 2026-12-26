@@ -1729,6 +1729,10 @@ MUTANTS: tuple[Mutant, ...] = (
            ((AUDIT, ("PluginTests.test_a_working_folder_outside_the_plugin_fails",)),)),
     Mutant("audit-mcp-cwd-escape", ARTIFACT, '.split("/")[0] == "..":\n                        self.gate("path-escape", relative, f"{label}.cwd', '.split("/")[0] == "?":\n                        self.gate("path-escape", relative, f"{label}.cwd',
            ((AUDIT, ("PluginTests.test_a_working_folder_outside_the_plugin_fails",)),)),
+    Mutant("standalone-doctor-asks-for-the-source-runtime", "agentsmith.py", "        if central:  # the program", "        if False:  # the program",
+           ((PACKS, ("StandaloneTests.test_doctor_asks_only_for_the_files_that_this_program_writes",)),)),
+    Mutant("standalone-doctor-forgets-the-guard", "agentsmith.py", "for relative in GUARD_RUNTIME_FILES if relative in paths]", "for relative in ()]",
+           ((PACKS, ("StandaloneTests.test_doctor_asks_only_for_the_files_that_this_program_writes",)),)),
 )
 
 

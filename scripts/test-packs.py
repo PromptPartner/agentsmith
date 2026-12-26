@@ -1164,6 +1164,24 @@ class StandaloneTests(PhaseTestCase):
         command = json.loads(settings.read_text(encoding="utf-8"))["statusLine"]["command"]
         self.assertTrue(command.startswith(shlex.quote(str(python)) + " "), command)
 
+    def test_doctor_asks_only_for_the_files_that_this_program_writes(self) -> None:
+        self.extra = {"PATH": os.pathsep.join([str(Path(sys.executable).parent), os.environ["PATH"]])}  # the guard takes no Python from a temporary folder
+
+        def missing() -> list[str]:
+            report = json.loads(self.run_core("doctor", "--agent", "claude", "--target", str(self.target), "--json").stdout)["claude"]
+            found = report["runtime"]["missing_payloads"]
+            self.assertEqual("required-runtime-payload-missing" in {item["code"] for item in report["warnings"]}, bool(found))
+            return found
+
+        self.assert_ok(self.install("--agent", "claude", "--with-guard"))
+        self.assertFalse((self.target / ".agentsmith" / "agentsmith.py").exists())  # the program is the runtime
+        self.assertEqual(missing(), [])
+        for name in ("guard_core.py", "autonomous-run.py"):
+            (self.target / ".agentsmith" / name).unlink()
+        self.assertEqual(sorted(missing()), [".agentsmith/autonomous-run.py", ".agentsmith/guard_core.py"])
+        self.assert_ok(self.run_core("install", "--without-guard", "--target", str(self.target)))
+        self.assertEqual(missing(), [".agentsmith/autonomous-run.py"])
+
     def test_what_needs_a_checkout_says_so(self) -> None:
         self.python_on_path()
         for command in (("evaluate", "--live", "--agent", "claude"), ("evaluate", "--live", "--experiment", "none.toml"),

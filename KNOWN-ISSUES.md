@@ -3,6 +3,12 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-26 — Found with the standalone programs 0.9.2 and 0.10.0: after an `install` into a project,
+  `doctor` reported `required-runtime-payload-missing` for `.agentsmith/agentsmith.py` and every other runtime
+  file, and `doctor --strict` failed. A standalone install never writes these files, because the program is
+  the runtime. Fixed: there `doctor` asks only for the files that the install writes, which are the
+  autonomous-run files of the software-dev profile and the files of an active guard.
+
 - [x] 2026-12-26 — Found in review with the built standalone program: a pack check that uses `{python}` ended
   with exit 2, "unrecognized arguments". `{python}` was `sys.executable`, and in the standalone build that is
   `agentsmith` itself. No release had `{python}`. Fixed: there it is the first Python on `PATH` that starts,
@@ -18,9 +24,10 @@ been authorized, so the entries are kept here.
   has its own copy of AgentSmith, and `graph start`, `resume` and `integrate`, started AgentSmith's Python
   files with `agentsmith` itself and could not work. Fixed: they refuse at once and name the way that works.
 
-- [ ] 2026-12-26 — Found by reading: the `autonomous-run` and `wayfinder` skills call
-  `.agentsmith/autonomous-run.py`, which a standalone install does not copy into the project, so autonomous
-  runs need an install from source. The skills do not say so. Fix direction: leave these skills out of a
+- [ ] 2026-12-26 — Found by reading, then run: the `autonomous-run` and `wayfinder` skills call
+  `.agentsmith/autonomous-run.py`. A standalone install copies this file for the software-dev profile, but not
+  the modules it imports, so it stops with `ModuleNotFoundError: No module named 'native_launcher'`.
+  Autonomous runs need an install from source. The skills do not say so. Fix direction: leave these skills out of a
   standalone install, or let them name the source route.
 
 - [x] 2026-12-26 — Found in a live run: `agentsmith evaluate` passed its own standard input on to the client.

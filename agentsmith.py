@@ -6721,7 +6721,14 @@ def inspect_runtime(agent: dict[str, Any], target: Path) -> dict[str, Any]:
         installation = {}
     required_payloads = []
     if installation.get("scope") == "project" and not installation.get("assemble_only"):
-        required_payloads = list(all_runtime_files())
+        if central:  # the program is the runtime; only an active guard has files of its own in the project
+            capabilities = installation.get("capabilities")
+            if isinstance(capabilities, dict) and capabilities.get("guard"):
+                recorded = installation.get("runtime_files")
+                paths = {item.get("path") for item in recorded if isinstance(item, dict)} if isinstance(recorded, list) else set()
+                required_payloads = [relative for relative in GUARD_RUNTIME_FILES if relative in paths]
+        else:
+            required_payloads = list(all_runtime_files())
         if "software-dev" in installation.get("profiles", []):
             required_payloads.extend(AUTONOMOUS_PAYLOADS)
     missing_payloads = [relative for relative in required_payloads
