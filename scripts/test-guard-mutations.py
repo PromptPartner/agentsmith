@@ -644,7 +644,7 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("audit-plugin-reserved-name", ARTIFACT,
            "            if lowered in CLAUDE_RESERVED_NAMES or lowered.startswith(CLAUDE_RESERVED_PREFIXES):",
            "            if False:", ((AUDIT, ("PluginTests.test_claude_manifest_rules",)),)),
-    Mutant("audit-agent-plugin-schema", ARTIFACT, '        if manifest.get("$schema") != AGENT_PLUGIN_SCHEMA:', "        if False:",
+    Mutant("audit-agent-plugin-schema", ARTIFACT, '        if agent_version(manifest, "plugin") is None:', "        if False:",
            ((AUDIT, ("PluginTests.test_agent_plugin_manifest_and_mcp_schema_rules",)),)),
     Mutant("audit-pack-schema-version", ARTIFACT, '                    self.gate("pack-manifest", PACK_MANIFEST, str(exc))',
            "                    pass",
@@ -1673,6 +1673,18 @@ MUTANTS: tuple[Mutant, ...] = (
            ((PACKS, ("SchemaTests.test_schema_0_installs_the_same_and_one_line_says_how_to_change_it",)),)),
     Mutant("pack-unknown-key-hides-the-needed-version", "packs.py", "        if asked is None:\n            raise\n", "        raise\n",
            ((PACKS, ("SchemaTests.test_an_unknown_key_names_the_agentsmith_that_the_pack_asks_for",)),)),
+    # Agent Plugins 1.1.0: every file names the version of plugin.json, and a hook command is a command.
+    Mutant("audit-plugin-files-of-two-versions", ARTIFACT, '        if agent_version(data, "mcp") != version:', "        if False:",
+           ((AUDIT, ("PluginTests.test_every_file_of_a_plugin_names_the_same_version",)),)),
+    Mutant("audit-hooks-of-another-version", ARTIFACT, '        if agent_version(data, "hooks") != version:', "        if False:",
+           ((AUDIT, ("PluginTests.test_every_file_of_a_plugin_names_the_same_version",)),)),
+    Mutant("audit-plugin-hooks-unread", ARTIFACT, "        if hooks in self.files:", "        if False:",
+           ((AUDIT, ("PluginTests.test_a_hook_command_is_checked_like_any_other_command",)),)),
+    Mutant("audit-agent-command-backslash", ARTIFACT, '            elif ".." in PurePosixPath(command.replace("\\\\", "/")).parts:',
+           '            elif ".." in PurePosixPath(command).parts:',
+           ((AUDIT, ("PluginTests.test_a_hook_command_is_checked_like_any_other_command",)),)),
+    Mutant("audit-hook-event-any-name", ARTIFACT, "            if event not in AGENT_HOOK_EVENTS:", "            if False:",
+           ((AUDIT, ("PluginTests.test_hooks_that_a_client_skips_fail",)),)),
 )
 
 

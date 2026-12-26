@@ -28,8 +28,7 @@ PADDING_RUN = 64 * 1024
 PADDING_WHITESPACE_MIN = 256 * 1024
 PADDING_WHITESPACE_SHARE = 0.9
 PACK_MANIFEST = "agentsmith-pack.toml"
-AGENT_PLUGIN_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
-AGENT_MCP_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
+AGENT_PLUGIN_VERSIONS = ("1.0.0", "1.1.0")  # hooks.json and the three newer manifest fields exist since 1.1.0
 
 # Agent Skills fields; claude.ai uploads and the Skills API refuse any other key with a hard error.
 PORTABLE_KEYS = ("name", "description", "license", "compatibility", "metadata", "allowed-tools")
@@ -49,6 +48,8 @@ CLAUDE_KNOWN_KEYS = frozenset({
 })
 AGENT_PLUGIN_KEYS = frozenset({"$schema", "name", "version", "description", "author", "homepage",
                                "repository", "license", "keywords", "extensions"})
+AGENT_PLUGIN_KEYS_1_1 = frozenset({"displayName", "privacyPolicyUrl", "termsOfServiceUrl"})
+AGENT_HOOK_EVENTS = frozenset({"SessionStart", "UserPromptSubmit", "Stop", "PreToolUse", "PostToolUse"})
 AGENT_PLUGIN_NAME = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,62}[a-z0-9])?")
 SCRIPT_SUFFIXES = frozenset({".sh", ".bash", ".zsh", ".ksh", ".fish", ".command", ".ps1", ".psm1",
                              ".bat", ".cmd"})
@@ -141,14 +142,29 @@ RULES_CHECKED = (
      "checked": "2026-12-11"},
     {"rule": "Claude plugin manifest, reserved names and component paths",
      "source": "https://code.claude.com/docs/en/plugins-reference", "checked": "2026-12-11"},
-    {"rule": "Agent Plugins 1.0.0 manifest and mcp.json", "source": "https://agent-plugins.org/specification",
-     "checked": "2026-12-11"},
+    {"rule": "Agent Plugins 1.0.0 and 1.1.0 manifest, mcp.json and hooks.json",
+     "source": "https://agent-plugins.org/specification", "checked": "2026-12-26"},
 )
 LIMITATIONS = (
     "Static checks only: nothing in the artifact was run, fetched or changed, and a pass is no containment claim.",
     "Command recognition is a bounded pattern check, not a shell parser; review complex scripts by hand.",
     "Binary files and bundles are checked for size and padding only.",
 )
+
+
+def agent_schema(version: str, file: str) -> str:
+    """The $schema value of plugin.json ("plugin"), mcp.json ("mcp") or hooks.json ("hooks")."""
+    return f"https://agent-plugins.org/schemas/{version}/{file}.schema.json"
+
+
+def agent_version(data: Any, file: str) -> str | None:
+    """The Agent Plugins version that this file's $schema names, if the audit knows it."""
+    named = data.get("$schema") if isinstance(data, dict) else None
+    return next((version for version in AGENT_PLUGIN_VERSIONS if named == agent_schema(version, file)), None)
+
+
+def _extensions_ok(value: Any) -> bool:
+    return isinstance(value, dict) and all(isinstance(item, dict) for item in value.values())
 
 
 class AuditInputError(Exception):
@@ -996,7 +1012,7 @@ class _Audit:
                                                   "avoid and why it fails")
 
     # MCP
-    def check_mcp_file(self, relative: str, agent_plugin: bool = False) -> None:
+    def check_mcp_file(self, relative: str, agent_plugin: str | None = None) -> None:
         if relative in self.checked_mcp:
             return
         self.checked_mcp.add(relative)
@@ -1016,8 +1032,8 @@ class _Audit:
             self.gate("mcp-config", relative, f"not strict {'TOML' if relative.endswith('.toml') else 'JSON'} "
                                               f"({type(exc).__name__}); clients may refuse or misread it")
             return
-        if agent_plugin:
-            self.check_agent_mcp_schema(relative, data)
+        if agent_plugin is not None:
+            self.check_agent_mcp_schema(relative, data, agent_plugin)
         servers = _server_map(data)
         if servers is None:
             self.gate("mcp-config", relative, "no MCP server map (mcpServers or mcp_servers) found")
@@ -1096,15 +1112,28 @@ class _Audit:
             elif query:
                 flag(f"{label}.url", "a credential in the query string")
 
-    def check_agent_mcp_schema(self, relative: str, data: Any) -> None:
+    def check_agent_command(self, check: str, relative: str, label: str, command: Any) -> None:
+        """One program name, or a ./ path that stays in the plugin: what Agent Plugins lets a client start."""
         def bad(message: str) -> None:
-            self.gate("mcp-config", relative, message + " (Agent Plugins 1.0.0 clients skip it)")
+            self.gate(check, relative, message + " (Agent Plugins clients skip it)")
+
+        if not isinstance(command, str) or not command or re.search(r"\s", command):
+            bad(f"{label}.command must be one executable, without spaces or shell syntax")
+        elif "/" in command or "\\" in command:
+            if not command.startswith("./"):
+                bad(f"{label}.command must be a bare name or a ./ path inside the plugin")
+            elif ".." in PurePosixPath(command.replace("\\", "/")).parts:
+                self.gate("path-escape", relative, f"{label}.command leaves the plugin folder")
+
+    def check_agent_mcp_schema(self, relative: str, data: Any, version: str) -> None:
+        def bad(message: str) -> None:
+            self.gate("mcp-config", relative, message + " (Agent Plugins clients skip it)")
 
         if not isinstance(data, dict):
             bad("mcp.json must be an object")
             return
-        if data.get("$schema") != AGENT_MCP_SCHEMA:
-            bad(f"$schema must be {AGENT_MCP_SCHEMA}")
+        if agent_version(data, "mcp") != version:
+            bad(f"$schema must be {agent_schema(version, 'mcp')}, the version that plugin.json names")
         extra = sorted(set(data) - {"$schema", "mcpServers"})
         if extra:
             bad("top-level fields other than $schema and mcpServers: " + ", ".join(_display(k, 40) for k in extra))
@@ -1119,14 +1148,7 @@ class _Audit:
             kind = entry.get("type")
             if kind == "stdio":
                 allowed = {"type", "command", "args", "env", "cwd"}
-                command = entry.get("command")
-                if not isinstance(command, str) or not command or re.search(r"\s", command):
-                    bad(f"{label}.command must be one executable, without spaces or shell syntax")
-                elif "/" in command or "\\" in command:
-                    if not command.startswith("./"):
-                        bad(f"{label}.command must be a bare name or a ./ path inside the plugin")
-                    elif ".." in PurePosixPath(command).parts:
-                        self.gate("path-escape", relative, f"{label}.command leaves the plugin folder")
+                self.check_agent_command("mcp-config", relative, label, entry.get("command"))
                 env = entry.get("env", {})
                 if isinstance(env, dict) and {"PLUGIN_ROOT", "PLUGIN_DATA"} & set(env):
                     bad(f"{label}.env must not set PLUGIN_ROOT or PLUGIN_DATA")
@@ -1143,6 +1165,10 @@ class _Audit:
             else:
                 bad(f"{label}.type must be stdio, streamable-http or sse")
                 continue
+            if version != "1.0.0":
+                allowed |= {"extensions"}
+                if "extensions" in entry and not _extensions_ok(entry["extensions"]):
+                    bad(f"{label}.extensions must be an object of objects")
             extra = sorted(set(entry) - allowed)
             if extra:
                 bad(f"{label} has fields its type does not allow: " + ", ".join(_display(k, 40) for k in extra))
@@ -1306,8 +1332,9 @@ class _Audit:
     def check_agent_plugin(self, folder: str, path: str) -> None:
         self.counts["plugins"] += 1
         manifest = self.load_manifest(path)
+        version = agent_version(manifest, "plugin") or AGENT_PLUGIN_VERSIONS[-1]
         if isinstance(manifest, dict):
-            self.check_agent_manifest(path, manifest)
+            self.check_agent_manifest(path, manifest, version)
         elif manifest is not None:
             self.gate("plugin-manifest", path, "plugin.json must be a JSON object")
         skills = _join(folder, "skills")
@@ -1316,19 +1343,79 @@ class _Audit:
                 self.check_skill(directory)
         mcp = _join(folder, "mcp.json")
         if mcp in self.files:
-            self.check_mcp_file(mcp, agent_plugin=True)
+            self.check_mcp_file(mcp, agent_plugin=version)
+        hooks = _join(folder, "hooks.json")
+        if hooks in self.files:
+            self.check_agent_hooks(hooks, version)
 
-    def check_agent_manifest(self, path: str, manifest: dict[str, Any]) -> None:
+    def check_agent_hooks(self, relative: str, version: str) -> None:
+        """hooks.json at the plugin root (Agent Plugins 1.1.0). A client skips what is wrong here, so the
+        plugin would run without a hook its author counts on; each command is checked in any case."""
+        portable = version != "1.0.0"
+        if not portable:
+            self.advise("plugin-hooks", relative, "Agent Plugins 1.0.0 has no hooks.json, so its clients ignore the "
+                                                  "file; plugin.json must name 1.1.0")
+
+        def bad(message: str) -> None:
+            if portable:
+                self.gate("plugin-hooks", relative, message + " (Agent Plugins clients skip it)")
+
+        try:
+            data = _strict_json(self.texts.get(relative, ""))
+        except (ValueError, RecursionError) as exc:
+            bad(f"not strict JSON ({type(exc).__name__})")
+            return
+        if not isinstance(data, dict):
+            bad("hooks.json must be an object")
+            return
+        if agent_version(data, "hooks") != version:
+            bad(f"$schema must be {agent_schema(version, 'hooks')}, the version that plugin.json names")
+        extra = sorted(set(data) - {"$schema", "hooks"})
+        if extra:
+            bad("top-level fields other than $schema and hooks: " + ", ".join(_display(k, 40) for k in extra))
+        events = data.get("hooks")
+        if not isinstance(events, dict):
+            bad("hooks must be an object")
+            return
+        for event, handlers in events.items():
+            where = f"hooks.{_display(str(event), 40)}"
+            if event not in AGENT_HOOK_EVENTS:
+                bad(f"{where} is not an event of Agent Plugins {version}")
+            if not isinstance(handlers, list) or not handlers:
+                bad(f"{where} must be a list with at least one handler")
+                continue
+            for index, handler in enumerate(handlers):
+                label = f"{where}[{index}]"
+                if not isinstance(handler, dict):
+                    bad(f"{label} is not an object")
+                    continue
+                command, args = handler.get("command"), handler.get("args", [])
+                if portable:
+                    self.check_agent_command("plugin-hooks", relative, label, command)
+                if not isinstance(args, list) or not all(isinstance(item, str) for item in args):
+                    bad(f"{label}.args must be a list of strings")
+                    args = []
+                if "extensions" in handler and not _extensions_ok(handler["extensions"]):
+                    bad(f"{label}.extensions must be an object of objects")
+                extra = sorted(set(handler) - {"command", "args", "extensions"})
+                if extra:
+                    bad(f"{label} has unknown fields: " + ", ".join(_display(k, 40) for k in extra))
+                if isinstance(command, str):
+                    self.check_command(relative, None, command + (" " + shlex.join(args) if args else ""),
+                                       configuration={"command": command, "args": args}, where=label)
+
+    def check_agent_manifest(self, path: str, manifest: dict[str, Any], version: str) -> None:
         def bad(message: str) -> None:
             self.gate("plugin-manifest", path, message)
 
-        if manifest.get("$schema") != AGENT_PLUGIN_SCHEMA:
-            bad(f"$schema must be {AGENT_PLUGIN_SCHEMA}")
+        if agent_version(manifest, "plugin") is None:
+            bad("$schema must be " + " or ".join(agent_schema(known, "plugin") for known in AGENT_PLUGIN_VERSIONS))
+        newer = AGENT_PLUGIN_KEYS_1_1 if version != "1.0.0" else frozenset()
         name = manifest.get("name")
         if not isinstance(name, str) or not AGENT_PLUGIN_NAME.fullmatch(name) or "--" in name or ".." in name:
             bad("name must be 1 to 64 of a-z, 0-9, - and ., start and end with a letter or digit, "
                 "and have no -- or ..")
-        for key in ("version", "description", "homepage", "repository", "license"):
+        for key in ("version", "description", "homepage", "repository", "license", *sorted(newer)):
             if key in manifest and not isinstance(manifest[key], str):
                 bad(f"{key} must be text")
         author = manifest.get("author")
@@ -1338,9 +1425,12 @@ class _Audit:
         keywords = manifest.get("keywords")
         if keywords is not None and (not isinstance(keywords, list) or not all(isinstance(k, str) for k in keywords)):
             bad("keywords must be a list of strings")
-        if "extensions" in manifest and not isinstance(manifest["extensions"], dict):
+        if version != "1.0.0":
+            if "extensions" in manifest and not _extensions_ok(manifest["extensions"]):
+                bad("extensions must be an object of objects")
+        elif "extensions" in manifest and not isinstance(manifest["extensions"], dict):
             self.advise("plugin-unknown-field", path, "extensions is not an object; clients report and ignore it")
-        for key in sorted(set(manifest) - AGENT_PLUGIN_KEYS):
+        for key in sorted(set(manifest) - AGENT_PLUGIN_KEYS - newer):
             self.advise("plugin-unknown-field", path, f"unknown field {_display(key, 40)}; clients report and ignore it")
 
     # packs
@@ -1381,7 +1471,7 @@ class _Audit:
         manifest = _join(folder, "plugin.json")
         if manifest not in self.texts:
             return False
-        if _join(folder, "skills") in self.dirs or _join(folder, "mcp.json") in self.files:
+        if _join(folder, "skills") in self.dirs or any(_join(folder, name) in self.files for name in ("mcp.json", "hooks.json")):
             return True
         return "agent-plugins.org" in self.texts[manifest]
 
@@ -1515,7 +1605,8 @@ def _audit_mcp(given: Path, root: Path) -> dict[str, Any]:
     for name in candidates:
         if name in run.files:
             text = run.texts.get(name, "")
-            run.check_mcp_file(name, agent_plugin=name == "mcp.json" and AGENT_MCP_SCHEMA in text)
+            named = [version for version in AGENT_PLUGIN_VERSIONS if agent_schema(version, "mcp") in text]
+            run.check_mcp_file(name, agent_plugin=named[0] if name == "mcp.json" and named else None)
     return run.report()
 
 

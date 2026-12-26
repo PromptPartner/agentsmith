@@ -26,7 +26,7 @@ already use. `audit` checks something you are about to add.
 | Kind | PATH |
 | --- | --- |
 | `skill` | A folder with `SKILL.md`, or the `SKILL.md` file. |
-| `plugin` | A Claude plugin (`.claude-plugin/plugin.json`, or the default folders without a manifest) or an Agent Plugins 1.0.0 plugin (`plugin.json` at the root). Every skill, hook file and MCP configuration inside is audited too. |
+| `plugin` | A Claude plugin (`.claude-plugin/plugin.json`, or the default folders without a manifest) or an Agent Plugins 1.0.0 or 1.1.0 plugin (`plugin.json` at the root). Every skill, hook file and MCP configuration inside is audited too. |
 | `mcp` | A `.mcp.json`, `mcp.json` or Codex `config.toml` file, or a folder that holds `.mcp.json` or `mcp.json`. |
 | `pack` | A folder with `agentsmith-pack.toml`. Every skill, plugin and MCP configuration inside is audited too. |
 
@@ -54,6 +54,7 @@ A gating finding fails the audit.
 | `mcp-credential` | A literal credential in an MCP server's `env`, `args`, `headers` or URL, also beside a reference (`abc${NAME}`), in a `Name: value` header argument and in a `NAME=value` argument. Write a reference as `${NAME}`: Claude Code passes a plain `$NAME` on as text, and a pack install converts only `${NAME}` for Codex, so `$NAME` is refused here. A whole reference is fine, in a header also after one short scheme word, and `private-key` and `credentials` options may name a file below one (`${HOME}/.ssh/id`). A secret in a URL path or behind an unknown option is not recognized. |
 | `mcp-config` | An MCP configuration that cannot be parsed, has duplicate keys or a wrong shape, or breaks the Agent Plugins `mcp.json` schema. |
 | `plugin-manifest` | A plugin manifest that cannot be parsed, has no valid name, uses a reserved name, or points at a component that does not exist. |
+| `plugin-hooks` | The `hooks.json` of an Agent Plugins 1.1.0 plugin has something that makes a client skip a hook: another version than `plugin.json`, an unknown event or field, an empty list, or a command that is more than one program name. In a 1.0.0 plugin the file is advisory, because that version has no hooks. |
 | `pack-manifest` | `agentsmith-pack.toml` cannot be parsed, or this release does not read its `schema_version`. |
 
 ## Advisory checks
@@ -99,11 +100,12 @@ was last checked against that source.
 
 ## Sources
 
-The frontmatter and plugin rules were checked on 2026-12-11 against the
+The Agent Plugins rules were checked on 2026-12-26 against the
+[Agent Plugins 1.1.0 specification](https://agent-plugins.org/specification) and the schemas of 1.0.0 and
+1.1.0. The other frontmatter and plugin rules were checked on 2026-12-11 against the
 [Agent Skills specification](https://agentskills.io/specification), the
 [Agent Skills overview](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview),
 [Claude Code skills](https://code.claude.com/docs/en/skills),
-[Claude Code plugins reference](https://code.claude.com/docs/en/plugins-reference),
+[Claude Code plugins reference](https://code.claude.com/docs/en/plugins-reference) and
 the skill-creator `quick_validate.py` script in
-[anthropics/skills](https://github.com/anthropics/skills) and the
-[Agent Plugins 1.0.0 specification](https://agent-plugins.org/specification).
+[anthropics/skills](https://github.com/anthropics/skills).

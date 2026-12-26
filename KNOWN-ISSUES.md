@@ -191,11 +191,12 @@ been authorized, so the entries are kept here.
   dropped the setting. It now keeps it (`environment()` in `scripts/work-graph-release-evidence.py`), so
   a second crash leaves a stack trace. Still open until the cause is known.
 
-- [ ] 2026-12-25 — Found while reading the Agent Plugins 1.1.0 specification: `agentsmith audit
+- [x] 2026-12-25 — Found while reading the Agent Plugins 1.1.0 specification: `agentsmith audit
   plugin` knows only version 1.0.0, so it reports a valid 1.1.0 plugin as failing ("$schema must be
-  .../1.0.0/plugin.schema.json") and does not look at the `hooks.json` that 1.1.0 adds. Fix
-  direction: accept both versions, require `mcp.json` and `hooks.json` to name the version
-  `plugin.json` names, and check hook commands like the hooks of a Claude plugin.
+  .../1.0.0/plugin.schema.json") and does not look at the `hooks.json` that 1.1.0 adds. Fixed
+  on 2026-12-26: both versions are accepted, `mcp.json` and `hooks.json` must name the version that
+  `plugin.json` names, and hook commands are checked like the hooks of a Claude plugin. A backslash path
+  that leaves the plugin (`./a\..\..\x`) is now found too.
 
 
 - [ ] 2026-12-25 — Found in review: two forms of a write to a protected file that the guard allows, and one
