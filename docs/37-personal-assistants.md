@@ -81,7 +81,8 @@ For the assistants, the guard also blocks:
   `openclaw migrate plan` stay allowed;
 - a request to OpenClaw's setup agent (`openclaw setup --message`, or the `openclaw` tool) that names
   plugins, the guard, a reset or an import. A model reads such a request, so other wording can pass;
-- deleting or moving `~/.openclaw` or `~/.hermes`;
+- deleting or moving `~/.openclaw` or `~/.hermes`, and a `find` that deletes or changes their configuration or
+  the guard's plugin. `find ~/.hermes -name '*.log' -delete` is allowed;
 - sending or opening a key file as media, an attachment or an image;
 - a patch with a file line that the guard does not know, and a relative path when Hermes does not say
   which folder it is in;
@@ -94,7 +95,8 @@ The guard has limits that you should know:
   approvals as the boundary.
 - **A folder search in a shell command passes.** `grep -r KEY ~/.ssh` prints the text of your keys, and the
   guard does not stop it. An archive passes too: `tar czf copy.tgz ~/.hermes` packs the whole folder with
-  its tokens.
+  its tokens. So does a `find` that hands the files to another command, such as
+  `find ~/.hermes -type f -exec cat {} +`.
 - **MCP file tools are not checked by path.** An MCP server that reads or writes files can read your keys or
   change `config.yaml`. Limit its folders in the server's own settings, or deny its tools in the
   [guard policy](../hooks/README.md#tool-call-guard).

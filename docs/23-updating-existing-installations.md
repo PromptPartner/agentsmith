@@ -6,19 +6,30 @@ the existing installation, and keep planning separate from applying.
 
 ## Current release and legacy blockers
 
-The current stable release is `v0.9.1`.
+The current stable release is `v0.9.2`.
 
-`v0.9.1` is a patch release. It fixes:
-- the tool-call guard (`--with-guard`), which lost track of a path after a `cd` or through a variable:
-  `cd .claude && echo x > settings.json` could rewrite the hook settings, and `cd ~/.ssh && cat config`
-  could read a key folder. Affected: `v0.8.0` and `v0.9.0`. **An update alone does not fix an installed
-  guard,** because `update` keeps the guard version each hook already uses. After the update, run
-  `agentsmith install --global --with-guard` for a user-wide guard, and `agentsmith install --with-guard`
-  in each project that has its own. Your guard policy is kept;
-- a backslash in the operator bio (`C:\Users\user`), which stopped the next install or doubled the rules
-  text;
-- an uninstall from a rules file that has lost its end marker, which could cut your own text. It now stops,
-  names the file and removes nothing.
+`v0.9.2` is a patch release for the tool-call guard (`--with-guard`). These changes to a protected file or a
+file outside the project passed the guard in `v0.8.0` to `v0.9.1`, and are blocked now:
+- a Codex patch with spaces in front of a file header;
+- a patch given to `apply_patch`, `patch`, `git apply` or `git am` in the shell;
+- `find .claude -delete` and similar commands, also for `.codex` and `.agentsmith`;
+- a command after a comment, or after a quoted here-document, that ends in a backslash;
+- in Claude Code, a secret file read through the `glob` of Grep, or uploaded with Artifact or Projects.
+
+**An update alone does not fix an installed guard,** because `update` keeps the guard version each hook
+already uses. After the update, run `agentsmith install --global --with-guard` for a user-wide guard, and
+`agentsmith install --with-guard` in each project that has its own. Your guard policy is kept. If you never
+installed the guard, nothing changes for you. The forms that still pass are in `hooks/README.md`.
+
+`v0.10.0` is not published yet. It changes one thing for an installed guard in Claude Code and Codex, after you
+run the same install command again: a wildcard that reaches a file with credentials is blocked like the file
+itself. `cat ~/.aws/*`, `cat ~/.config/gh/*` and `cat ~/.openclaw/*` passed in `v0.9.2`.
+
+`v0.9.1` fixes the guard after a `cd` or through a variable: `cd .claude && echo x > settings.json` could
+rewrite the hook settings, and `cd ~/.ssh && cat config` could read a key folder (`v0.8.0` and `v0.9.0`). It
+also fixes a backslash in the operator bio (`C:\Users\user`), which stopped the next install or doubled the
+rules text, and an uninstall from a rules file that has lost its end marker, which could cut your own text.
+That uninstall now stops, names the file and removes nothing.
 
 `v0.9.0` closes a hole in `check xlsx` of `v0.8.0`: a crafted workbook could make LibreOffice contact a
 server or read a local file. Until you update, do not run it on files you do not trust. The release also adds
@@ -233,7 +244,7 @@ installation fingerprints. This ownership defect is fixed in `v0.2.4`.
 `v0.2.4` can still preserve a stale AgentSmith-owned `.claude/skills` adapter when its canonical
 `.agents/skills` source changes. Claude discovers the stale adapter, while strict Doctor can report
 it as healthy. This ownership defect is fixed in `v0.2.5`.
-Use `v0.9.1` for the complete legacy global update chain: foreign skill contents are preserved and
+Use `v0.9.2` for the complete legacy global update chain: foreign skill contents are preserved and
 ignored, canonical customizations are retained and mirrored to Claude, and symlinks escaping an
 owned inventory root remain rejected.
 
@@ -267,7 +278,7 @@ installation that does not have one yet.
 ```bash
 AGENTSMITH_BOOTSTRAP_DIR="$(mktemp -d)"
 
-git clone --depth 1 --branch v0.9.1 \
+git clone --depth 1 --branch v0.9.2 \
   https://github.com/PromptPartner/agentsmith.git \
   "$AGENTSMITH_BOOTSTRAP_DIR"
 
@@ -275,7 +286,7 @@ git -C "$AGENTSMITH_BOOTSTRAP_DIR" rev-parse HEAD
 git -C "$AGENTSMITH_BOOTSTRAP_DIR" describe --tags --exact-match
 ```
 
-The final command must print `v0.9.1`. This proves the bootstrap is the immutable release tag rather
+The final command must print `v0.9.2`. This proves the bootstrap is the immutable release tag rather
 than an unreviewed branch checkout.
 
 ## Update one project installation
@@ -285,13 +296,13 @@ but does not modify the target.
 
 ```bash
 AGENTSMITH_TARGET="/absolute/path/to/project"
-AGENTSMITH_PLAN="/tmp/agentsmith-project-name-v0.9.1-plan.json"
+AGENTSMITH_PLAN="/tmp/agentsmith-project-name-v0.9.2-plan.json"
 
 git -C "$AGENTSMITH_TARGET" status --short
 
 python3 "$AGENTSMITH_BOOTSTRAP_DIR/agentsmith.py" update plan \
   --target "$AGENTSMITH_TARGET" \
-  --version v0.9.1 \
+  --version v0.9.2 \
   --save "$AGENTSMITH_PLAN"
 
 python3 -m json.tool "$AGENTSMITH_PLAN" | less
@@ -325,11 +336,11 @@ python3 "$AGENTSMITH_TARGET/.agentsmith/agentsmith.py" doctor \
 Global scope is separate from every project scope. Create and inspect its own plan:
 
 ```bash
-AGENTSMITH_PLAN="/tmp/agentsmith-global-v0.9.1-plan.json"
+AGENTSMITH_PLAN="/tmp/agentsmith-global-v0.9.2-plan.json"
 
 python3 "$AGENTSMITH_BOOTSTRAP_DIR/agentsmith.py" update plan \
   --global \
-  --version v0.9.1 \
+  --version v0.9.2 \
   --save "$AGENTSMITH_PLAN"
 
 python3 -m json.tool "$AGENTSMITH_PLAN" | less

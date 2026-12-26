@@ -168,8 +168,8 @@ The rules live in `.agentsmith/guard-policy.json` (`~/.agentsmith/` for `--globa
 | Rule set | Default | What it blocks |
 |---|---|---|
 | `destructive-git` | deny | `reset --hard`, `clean`, forced or deleting pushes, `branch -D`, history rewrites, checkouts that throw work away |
-| `outside-write` | deny in a project, off for `--global` and for OpenClaw and Hermes | edits and shell writes outside the project folder and the temporary folder: redirections, and the paths that `rm`, `rmdir`, `unlink`, `shred`, `mv` (every operand), `cp`, `install`, `ln` and `rsync` (the destination, or the `-t` folder), `touch`, `mkdir`, `truncate`, `chmod`, `chown`, `chgrp`, `tee`, `dd of=`, `sed -i`, `perl -i` and `find` with `-delete` or `-exec rm` change. `~`, `$HOME`, `$TMPDIR`, `$PWD`, a variable set from `$(mktemp)` and a `for` variable over plain words are resolved; any other variable or command output in such a path is blocked, since the guard cannot check it. A `cd` or `pushd` earlier in the same command moves where relative paths point; after one the guard cannot follow, a relative path is blocked. `xargs` running one of these commands is blocked, because its paths come from input the guard cannot see, unless a copy names a fixed destination |
-| `secret-exposure` | deny | reading `.env` files, private keys, `~/.ssh/`, cloud and GitHub credentials, the OpenClaw and Hermes configuration and its backups, also through a wildcard such as `cat ~/.aws/*`; dumping the environment |
+| `outside-write` | deny in a project, off for `--global` and for OpenClaw and Hermes | edits and shell writes outside the project folder and the temporary folder: redirections, and the paths that `rm`, `rmdir`, `unlink`, `shred`, `mv` (every operand), `cp`, `install`, `ln` and `rsync` (the destination, or the `-t` folder), `touch`, `mkdir`, `truncate`, `chmod`, `chown`, `chgrp`, `tee`, `dd of=`, `sed -i`, `perl -i` and `find` with `-delete` or `-exec rm` change, and the files a patch given to `apply_patch`, `patch`, `git apply` or `git am` names. `~`, `$HOME`, `$TMPDIR`, `$PWD`, a variable set from `$(mktemp)` and a `for` variable over plain words are resolved; any other variable or command output in such a path is blocked, since the guard cannot check it. A `cd` or `pushd` earlier in the same command moves where relative paths point; after one the guard cannot follow, a relative path is blocked. `xargs` running one of these commands is blocked, because its paths come from input the guard cannot see, unless a copy names a fixed destination |
+| `secret-exposure` | deny | reading `.env` files, private keys, `~/.ssh/`, cloud and GitHub credentials, the OpenClaw and Hermes configuration and its backups, also through a wildcard such as `cat ~/.aws/*`, through the `glob` of Claude's Grep or as an upload with Artifact or Projects; dumping the environment |
 | `mcp-write` | ask | MCP tools the policy marks as write tools (Claude asks the person, Codex blocks); tools marked destructive are blocked |
 | `guard-integrity` | always on | changes to the policy, the hook files and the guard, and agent calls of `--with-guard`, `--without-guard`, uninstall, `update apply` and `update rollback` |
 
@@ -223,19 +223,45 @@ the text does not name, such as `cd "$DIR"`, only names that belong to the guard
 is allowed, because most projects have files with that name; `cd "$DIR/.claude" && echo x > settings.json`
 is blocked.
 
+The guard reads the file names in a patch: in the Codex `apply_patch` tool, and in the shell for
+`apply_patch`, `patch`, `git apply` and `git am`. It respects `-p`, `-d` and `--directory`, and finds the
+patch in an argument, a here-document, a pipe, or a file or variable that the same command writes.
+
+A `find` that deletes, moves or edits files (`-delete`, `-exec rm`, `-exec mv`, `-exec sed -i`) is blocked when
+its folder, names, paths, type and depth can reach a protected file: `find .claude -delete`,
+`find . -name settings.json -delete`. `find .claude -name '*.bak' -delete` passes.
+
 Know these limits before you rely on it:
 
 - A path the text does not spell out passes: a name read from input (`ls | xargs rm`), an array, a
   script argument, or a name a program builds. So does a file written by a tool the guard does not
   know as a writer (`curl -o`, `tar -x`, `sponge`, `prettier --write`).
+- A patch that the text does not show passes: `git apply fix.diff`, `git apply *.diff`, `curl … | patch -p1`.
+  So does one the guard cannot connect to the command: a function or a variable as the command name
+  (`A=apply_patch; $A <<'EOF'`), a process substitution (`patch -p1 < <(cat <<'EOF' …)`), `"$(cat p.txt)"`, a
+  patch file that is moved or copied first, a patch read with `read`, and one that goes through a variable
+  into a file (`P=$(cat <<'EOF' …); echo "$P" > f.diff; git apply f.diff`). A damaged diff after a stray
+  `@@` line can also hide a file name from the guard that macOS `patch` still finds.
+- `git apply --unsafe-paths` can change a file outside the project that the guard does not see: a name such as
+  `b//full/path`, or `../../x` after `git -C "$REPO"`. Without that option Git refuses such names.
+- After a folder the text does not name (`git -C "$REPO" apply`, `cd "$DIR" && patch -p1`), a patch is blocked
+  only for the guard's own names and for full paths outside the allowed folders.
+- Several patches in one command may name about 3,000 files together (10,000 names, since a name can count
+  more than once); more is blocked. A single patch has no such limit.
 - These forms still pass:
+  - text that Codex types into a shell that is already open (its `write_stdin` tool): Codex sends no hook for it;
   - PowerShell and cmd variables: `$d='.claude'; Remove-Item $d\settings.json`, `%D%\settings.json`;
   - a `cd` before `&` in cmd, where `&` runs the commands in order: `cd .claude & del settings.json`. The
     guard reads `&` as a POSIX shell does, where such a `cd` has no effect on the next command;
   - brace lists: `rm .claude/settings.{json,local.json}`;
   - a wildcard in the folder of a `cd`: `cd .cla* && rm settings.json`;
-  - `find .` without a name after a `cd`: `cd .claude && find . -delete` (for OpenClaw and Hermes it is
-    blocked);
+  - a broad `find` from a folder above the protected ones, which names none of them:
+    `find . -type f -mtime +30 -delete`, `find . -name '*.json' -delete`; a `find` with `-regex`; and one that
+    hands its files to a script or a pipe (`-exec sh -c 'rm "$1"' _ {} \;`, `find .claude | xargs rm`);
+  - a `find` that names its files with a wildcard (`find .claude/* -delete`) or with `-f`, one that only reaches
+    the logs in `.agentsmith/logs`, and one with `-exec` and `tee`, `chmod`, `env rm` or a script language
+    (for OpenClaw and Hermes, `-regex`, `chmod` and a `cp` onto the file are blocked in their folders and the
+    protected ones);
   - a loop over `*.json` after a `cd` that writes with `>`: `for f in *.json; do echo > $f; done`
     (with `rm "$f"` it is blocked);
   - a `cd` in a function body, for the commands after the call: `f() { cd .claude; }; f; rm settings.json`;

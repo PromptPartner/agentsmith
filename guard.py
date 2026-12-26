@@ -62,11 +62,6 @@ ASSISTANT_COMMAND_KEYS = ("command", "cmd", "argv", "script")
 FILE_NAME = re.compile(r"(?i)media|image|audio|video|photo|pdf|file|path|attachment|document|source|output|dest")
 OUTPUT_NAME = re.compile(r"(?i)out(?:put)?_?(?:path|file|dir)?$|dest|save_?path")
 GUARD_PLUGIN = "agentsmith-guard"
-# A file header of a patch. Codex and OpenClaw trim the line first, and Hermes needs no space after the
-# stars and has "Move File: a -> b", so a header counts wherever it stands in a line that adds or removes nothing.
-PATCH_HEADER = re.compile(r"\*\*\*\s*(?:(?:Add|Update|Delete)\s+File|Move\s+(to|File))\s*:(.*)", re.IGNORECASE)
-PATCH_FRAME = re.compile(r"\*\*\*\s*(?:Begin Patch|End Patch|End of File|Environment ID:.*)\s*", re.IGNORECASE)
-
 UNREAD_PATCH = "its patch names no file, or has a line with *** that the guard cannot read"
 ASSISTANTS = ("openclaw", "hermes")
 
@@ -141,31 +136,34 @@ def parse_claude(payload: Any) -> list[dict[str, Any]]:
         return [{"kind": "read", "path": _text(tool_input, "file_path"), "cwd": cwd}]
     if tool == "NotebookRead":
         return [{"kind": "read", "path": _text(tool_input, "notebook_path"), "cwd": cwd}]
-    if tool == "Grep" and isinstance(tool_input.get("path"), str):
-        return [{"kind": "read", "path": tool_input["path"], "cwd": cwd}]
+    if tool == "Grep":
+        folder, glob = tool_input.get("path"), tool_input.get("glob")
+        folder = folder if isinstance(folder, str) else ""
+        # A glob names the files it reads: "*.ts {.env,a.md}"; one that starts with ! leaves them out.
+        names = [name for part in (glob.split() if isinstance(glob, str) else []) if not part.startswith("!")
+                 for name in re.split(r"[,{}]+", part) if name and not name.startswith("!")]
+        paths = [folder, *(os.path.join(folder, name) for name in names)]
+        return [{"kind": "read", "path": path, "cwd": cwd} for path in paths if path] or [{"kind": "other", "cwd": cwd}]
+    if tool in ("Artifact", "Projects"):  # they upload local files; Artifact read_asset saves into out_dir
+        several = tool_input.get("file_paths")
+        paths = [tool_input.get("file_path"), tool_input.get("local_path"),
+                 *(several if isinstance(several, list) else [])]
+        events = [{"kind": "read", "path": path, "cwd": cwd} for path in paths if isinstance(path, str)]
+        if isinstance(tool_input.get("out_dir"), str) and tool_input["out_dir"]:
+            events.append({"kind": "write", "path": tool_input["out_dir"], "cwd": cwd})
+        return events or [{"kind": "other", "cwd": cwd}]
     if tool.startswith("mcp__"):
         return [_mcp_event(tool, payload.get("mcp_server"), cwd)]
     return _unknown_tool(tool_input, cwd)
 
 
 def _patch_paths(patch: str) -> list[str]:
-    """Every file a patch names. Empty when it names none or has a "***" line this check does not know:
-    the tool may read a file name there that this check would miss, so the call is then refused."""
-    paths: list[str] = []
-    for line in patch.split("\n"):
-        if line[:1] in ("+", "-"):
-            continue
-        header = PATCH_HEADER.search(line)
-        if header:
-            move, rest = (header.group(1) or "").casefold(), header.group(2)
-            names = rest.split("->") if move == "file" else [rest]
-            if len(names) != (2 if move == "file" else 1) or not all(name.strip() for name in names):
-                return []
-            for name in names:  # one tool trims the name, another cuts only the one space after the colon
-                paths += dict.fromkeys((name.strip().strip("\ufeff"), name.removeprefix(" ").rstrip()))
-        elif line.startswith("***") and not PATCH_FRAME.fullmatch(line):
-            return []
-    return paths
+    """Every file a patch names. A patch that names none, or has a "***" line this check does not know,
+    is refused: Codex may read a file name there that this check would miss."""
+    import guard_core  # run() puts its folder on the import path
+    paths = guard_core.patch_paths(patch)
+    _need(paths)
+    return list(paths)
 
 
 def parse_codex(payload: Any) -> list[dict[str, Any]]:
@@ -181,8 +179,7 @@ def parse_codex(payload: Any) -> list[dict[str, Any]]:
         _need(isinstance(command, str))
         return [{"kind": "shell", "command": command, "cwd": cwd}]
     if tool == "apply_patch":
-        paths = _patch_paths(_text(tool_input, "command"))
-        return [{"kind": "write", "path": path, "cwd": cwd} for path in paths] or _refused(UNREAD_PATCH, cwd)
+        return [{"kind": "write", "path": path, "cwd": cwd} for path in _patch_paths(_text(tool_input, "command"))]
     if tool.startswith("mcp__"):
         return [_mcp_event(tool, None, cwd)]
     return _unknown_tool(tool_input, cwd)
@@ -203,8 +200,17 @@ def _assistant_call(payload: Any) -> tuple[str, dict[str, Any], str | None]:
     _need(workdir is None or isinstance(workdir, str))
     if workdir and workdir.strip():
         workdir = os.path.expanduser(workdir)
-        cwd = workdir if os.path.isabs(workdir) else (os.path.join(cwd, workdir) if cwd else None)
+        if os.path.isabs(workdir):
+            cwd = workdir
+        else:
+            cwd = cwd or (os.getcwd() if _from_root(workdir) else None)
+            cwd = os.path.join(cwd, workdir) if cwd else None
     return tool, params, cwd
+
+
+def _from_root(path: str) -> bool:
+    """A full path. Windows does not call /etc/x absolute: it lies on the drive of the current folder."""
+    return os.path.isabs(path) or path.startswith(("/", os.sep))
 
 
 def _path_events(kind: str, params: dict[str, Any], cwd: str | None) -> list[dict[str, Any]]:
@@ -218,7 +224,7 @@ def _file_events(kind: str, path: str, cwd: str | None) -> list[dict[str, Any]]:
     spellings = _spellings(path)
     if not spellings:
         return _refused("its file address cannot be read; use a plain path", cwd)
-    if cwd is None and not all(os.path.isabs(os.path.expanduser(item)) for item in spellings):
+    if cwd is None and not all(_from_root(os.path.expanduser(item)) for item in spellings):
         return _refused("the folder of its relative path is not known; use an absolute path", cwd)
     return [{"kind": kind, "path": item, "cwd": cwd} for item in spellings]
 
@@ -263,8 +269,9 @@ def _spellings(path: str) -> list[str]:
 
 def _patch_events(patch: Any, cwd: str | None) -> list[dict[str, Any]]:
     _need(isinstance(patch, str))
-    return [event for path in _patch_paths(patch) for event in _file_events("write", path, cwd)] or _refused(
-        UNREAD_PATCH, cwd)
+    import guard_core  # run() puts its folder on the import path
+    paths = guard_core.patch_paths(patch, assistant=True) or ()
+    return [event for path in paths for event in _file_events("write", path, cwd)] or _refused(UNREAD_PATCH, cwd)
 
 
 def _shell_event(command: str, cwd: str | None) -> list[dict[str, Any]]:
