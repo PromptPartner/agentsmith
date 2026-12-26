@@ -17,13 +17,13 @@
 Für jede Arbeit, die du einem KI-Agenten übergibst: Code, Daten, Dokumente, Recherche, Design,
 Marketing, Betrieb und Sicherheit. Ein Arbeitsprofil legt fest, was „fertig“ für jede Art bedeutet.
 
-> **Stand: Dezember 2026.** Abgestimmt auf **Claude Opus 5.5** in Claude Code und **GPT-6.2** in Codex.
+> **Stand: Dezember 2026.** Abgestimmt auf **Claude Opus 5.6** in Claude Code und **GPT-6.3** in Codex.
 > Die schlanken Standardregeln (**lean**) enthalten nur, was ein aktuelles Spitzenmodell nicht wissen
 > kann oder nicht allein entscheiden darf; die Prüfungen deines Projekts erzwingen den Rest.
 > [Was sich geändert hat und warum](docs/33-rule-tiers.md).
 >
 > **Warum:** Aktuelle Spitzenmodelle arbeiten bereits so, wie es die meisten Prozessregeln verlangten.
-> In einem vorab festgelegten Test mit fünf kleinen Programmieraufgaben lagen die schlanken Regeln
+> In einem vorab festgelegten Test mit Claude Opus 5.5 und GPT-6.2 und fünf kleinen Programmieraufgaben lagen die schlanken Regeln
 > nicht hinter den vollständigen (Claude 29/30 gegenüber 30/30, Codex 30/30 gegenüber 30/30) und
 > kosteten 19 % bzw. 7 % weniger. Ältere oder kleinere Modelle behalten mit `--tier guided` die vollständigen Regeln. [Ergebnisse](compatibility/evaluations/head-to-head/2026-12-03-tiers-results.md).
 
@@ -35,7 +35,9 @@ Außerdem misst es, mit und ohne deine Regeln, was diese Regeln tatsächlich än
 - **Schlanke Regeln für Spitzenmodelle.** Rund 100 Zeilen: wer du bist, wann der Agent anhalten und fragen muss, Geheimnisse, zerstörerische Git-Befehle, Identität und was „fertig“ für deine Art von Arbeit bedeutet. Prozessregeln, die aktuelle Modelle ohnehin befolgen, sind entfallen.
 - **Prüfungen statt Erinnerungen.** `agentsmith verify` führt die Prüfungen aus `.harness/verify.conf` aus und schreibt einen Beleg; ein optionaler Pre-Commit-Hook blockiert Commits, die wie Geheimnisse aussehen.
 - **Gemessen statt angenommen.** Die Head-to-Head-Auswertung führt dieselben Aufgaben mit schlanken, ausführlichen oder ganz ohne Regeln aus und beurteilt sie nach einer vorab festgelegten Regel. Bisher sind es Programmieraufgaben. Wir veröffentlichen unsere Ergebnisse, auch „nicht belegt“.
-- **Begrenzte unbeaufsichtigte Läufe.** Maker/Checker-Läufe mit Sandbox, ohne Netzwerk, mit Budgets, einer Obergrenze für Versuche und einer Person, die zusammenführt.
+- **Eine beaufsichtigte Software-Fabrik.** Sie führt von einer freigegebenen Spezifikation zu einer geprüften Änderung: Ein Agent setzt sie um, deine Prüfungen laufen, und ein separater Prüfer kontrolliert die Belege. Die Läufe haben eine Sandbox, kein Netzwerk, Budgets und eine Obergrenze für Versuche. Zusammenführen muss ein Mensch. Dieser Teil funktioniert mit Claude Code und Codex und braucht eine Installation aus dem Quellcode; die eigenständige Anwendung kann ihn noch nicht ausführen.
+- **Prüfungen für Daten und Office-Dateien.** `agentsmith check` findet fehlende Zeilen, falsche Summen und fehlerhafte Schlüssel in Datendateien, Fehler in Excel-Dateien sowie Reste wie Kommentare und Platzhaltertext in Word- und PowerPoint-Dateien. Die Funktion ist experimentell.
+- **OpenClaw und Hermes, experimentell.** AgentSmith installiert Regeln, Skills und den Schutz für Tool-Aufrufe in einem Arbeitsbereich des Assistenten. Geprüfte Läufe gibt es dort noch nicht. [Was heute funktioniert](docs/37-personal-assistants.md).
 - **Ausführliche Stufe für andere Modelle.** `--tier guided` ergänzt die vollständigen Prozessregeln für kleinere oder lokale Modelle, die sie nachweislich brauchen.
 
 **Erlebe den Unterschied an einer Aufgabe.** [Führe die Demo in einer Wegwerfumgebung aus](docs/02-your-first-hour.md):

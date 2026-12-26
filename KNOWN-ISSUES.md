@@ -102,6 +102,12 @@ been authorized, so the entries are kept here.
   has its own copy of AgentSmith, and `graph start`, `resume` and `integrate`, started AgentSmith's Python
   files with `agentsmith` itself and could not work. Fixed: they refuse at once and name the way that works.
 
+- [ ] 2026-12-26 — Found while testing the 0.11.1 download: `agentsmith doctor` prints five `skill-path-missing`
+  warnings in a project that the standalone app installed with skills. The skills `handoff`, `harness-doctor`,
+  `new-feedback`, `new-research` and `verify` name `.agentsmith/agentsmith`, which that app does not write. The
+  advice to run the install again does not help. 0.11.0 does the same, and `doctor --strict` still passes. Fix
+  direction: let the skills name `agentsmith` on the `PATH` in a standalone install, or skip this path there.
+
 - [ ] 2026-12-26 — Found by reading, then run: the `autonomous-run` and `wayfinder` skills call
   `.agentsmith/autonomous-run.py`. A standalone install copies this file for the software-dev profile, but not
   the modules it imports, so it stops with `ModuleNotFoundError: No module named 'native_launcher'`.

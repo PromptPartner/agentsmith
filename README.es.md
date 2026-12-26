@@ -18,13 +18,13 @@ Para cualquier trabajo que encargues a un agente de IA: código, datos, document
 diseño, marketing, operaciones y seguridad. Un perfil de trabajo define qué significa «terminado»
 para cada tipo.
 
-> **Estado: diciembre de 2026.** Ajustado para **Claude Opus 5.5** en Claude Code y **GPT-6.2** en Codex.
+> **Estado: diciembre de 2026.** Ajustado para **Claude Opus 5.6** en Claude Code y **GPT-6.3** en Codex.
 > Las reglas predeterminadas **lean** contienen solo lo que un modelo de vanguardia no puede saber o no
 > debe decidir por sí solo; las comprobaciones de tu proyecto se encargan del resto.
 > [Qué cambió y por qué](docs/33-rule-tiers.md).
 >
 > **Por qué:** los modelos de vanguardia actuales ya trabajan como pedían la mayoría de las reglas de
-> proceso. En una prueba fijada de antemano, con cinco tareas pequeñas de programación, las reglas
+> proceso. En una prueba fijada de antemano, con Claude Opus 5.5 y GPT-6.2 y cinco tareas pequeñas de programación, las reglas
 > ligeras no quedaron por detrás de las completas (Claude 29/30 frente a 30/30, Codex 30/30 frente
 > a 30/30) y costaron un 19 % y un 7 % menos. Los modelos más antiguos o pequeños conservan las reglas completas con `--tier guided`. [Resultados](compatibility/evaluations/head-to-head/2026-12-03-tiers-results.md).
 
@@ -36,7 +36,9 @@ También mide, con y sin tus reglas, qué cambian realmente esas reglas.
 - **Reglas ligeras para modelos de vanguardia.** Unas 100 líneas: quién eres, cuándo detenerse y preguntar, secretos, comandos de Git destructivos, identidad y qué significa «terminado» para tu tipo de trabajo. Las reglas de proceso que los modelos actuales ya siguen se han eliminado.
 - **Comprobaciones, no recordatorios.** `agentsmith verify` ejecuta las comprobaciones de `.harness/verify.conf` y escribe un comprobante; un hook pre-commit opcional bloquea los commits con aspecto de secreto.
 - **Medido, no supuesto.** La evaluación cara a cara ejecuta las mismas tareas con reglas ligeras, guiadas o sin reglas, y las juzga con una regla fijada de antemano. Por ahora, las tareas son de programación. Publicamos nuestros resultados, incluido «no demostrado».
-- **Ejecuciones desatendidas acotadas.** Ejecuciones de creador y verificador con sandbox, sin red, con presupuestos, un límite de intentos y una persona que fusiona.
+- **Una fábrica de software supervisada.** Lleva una especificación aprobada hasta un cambio comprobado: un agente lo desarrolla, se ejecutan tus comprobaciones y un verificador independiente revisa las pruebas. Las ejecuciones tienen sandbox, presupuestos y un límite de intentos, no tienen red, y una persona fusiona. Esta parte funciona con Claude Code y Codex y requiere instalar desde el código fuente; la aplicación independiente todavía no puede ejecutarla.
+- **Comprobaciones para datos y archivos de oficina.** `agentsmith check` encuentra filas que faltan, totales incorrectos y claves rotas en archivos de datos, errores en libros de Excel y restos como comentarios o texto provisional en archivos de Word y PowerPoint. Es experimental.
+- **OpenClaw y Hermes, experimental.** AgentSmith instala sus reglas, skills y la protección de llamadas a herramientas en un espacio de trabajo del asistente. Todavía no ejecuta allí trabajo verificado. [Qué funciona hoy](docs/37-personal-assistants.md).
 - **Nivel guiado para otros modelos.** `--tier guided` añade las reglas de proceso completas para modelos más pequeños o locales que demuestren necesitarlas.
 
 **Prueba la diferencia con una tarea.** [Ejecuta la demo desechable](docs/02-your-first-hour.md):

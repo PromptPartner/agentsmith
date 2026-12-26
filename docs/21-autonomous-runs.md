@@ -15,6 +15,10 @@ The agent may write a draft spec, but it cannot accept its own spec. Starting th
 separate human action. If Linear writes are not authorized, the ticket remains a paste-ready draft
 until the operator posts it; naming Linear never grants the run a connector.
 
+Autonomous runs need AgentSmith installed from source. A project that was set up with the standalone
+app has the controller but not the modules it imports, so the commands below stop with
+`ModuleNotFoundError`.
+
 Run `python3 .agentsmith/autonomous-run.py prepare --run-id <id> --spec docs/specs/<name>.md
 --ticket <implementation-ticket> --maker-model <model> --checker-model <model>` in an installed
 consumer project. It uses

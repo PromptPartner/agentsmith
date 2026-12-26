@@ -17,13 +17,13 @@
 Pour tout travail confié à un agent d’IA : code, données, documents, recherche, design, marketing,
 opérations et sécurité. Un profil de travail définit ce que « terminé » signifie pour chaque type.
 
-> **État : décembre 2026.** Optimisé pour **Claude Opus 5.5** dans Claude Code et **GPT-6.2** dans Codex.
+> **État : décembre 2026.** Optimisé pour **Claude Opus 5.6** dans Claude Code et **GPT-6.3** dans Codex.
 > Les règles **lean** par défaut ne contiennent que ce qu’un modèle de pointe ne peut pas savoir ou ne
 > doit pas décider seul ; les vérifications de votre projet s’occupent du reste.
 > [Ce qui a changé et pourquoi](docs/33-rule-tiers.md).
 >
 > **Pourquoi :** les modèles de pointe actuels travaillent déjà comme le demandaient la plupart des
-> règles de processus. Lors d’un test défini à l’avance, sur cinq petites tâches de programmation, les
+> règles de processus. Lors d’un test défini à l’avance, avec Claude Opus 5.5 et GPT-6.2, sur cinq petites tâches de programmation, les
 > règles légères n’ont pas fait moins bien que les règles complètes (Claude 29/30 contre 30/30, Codex
 > 30/30 contre 30/30) et ont coûté 19 % et 7 % de moins. Les modèles plus anciens ou plus petits
 > gardent les règles complètes avec `--tier guided`. [Résultats](compatibility/evaluations/head-to-head/2026-12-03-tiers-results.md).
@@ -36,7 +36,9 @@ Il mesure aussi, avec et sans vos règles, ce que ces règles changent réelleme
 - **Des règles légères pour les modèles de pointe.** Environ 100 lignes : qui vous êtes, quand s’arrêter et demander, les secrets, les commandes Git destructrices, l’identité et ce que « terminé » signifie pour votre type de travail. Les règles de processus que les modèles actuels suivent déjà ont disparu.
 - **Des vérifications, pas des rappels.** `agentsmith verify` exécute les vérifications de `.harness/verify.conf` et écrit une preuve ; un hook pre-commit facultatif bloque les commits qui ressemblent à des secrets.
 - **Mesuré, pas supposé.** L’évaluation comparative exécute les mêmes tâches avec des règles légères, guidées ou sans règles, et les juge selon une règle fixée à l’avance. Pour l’instant, ce sont des tâches de programmation. Nous publions nos résultats, y compris « non démontré ».
-- **Des exécutions sans surveillance encadrées.** Des exécutions concepteur/vérificateur avec bac à sable, sans réseau, avec budgets, un plafond de tentatives et une personne qui fusionne.
+- **Une usine logicielle supervisée.** Elle mène d’une spécification approuvée à une modification vérifiée : un agent la réalise, vos vérifications s’exécutent et un vérificateur distinct examine les preuves. Les exécutions ont un bac à sable, des budgets et un plafond de tentatives, sans accès au réseau, et une personne fusionne. Cette partie fonctionne avec Claude Code et Codex et demande une installation depuis les sources ; l’application autonome ne peut pas encore l’exécuter.
+- **Des vérifications pour les données et les fichiers bureautiques.** `agentsmith check` trouve les lignes manquantes, les totaux faux et les clés cassées dans les fichiers de données, les erreurs dans les classeurs Excel, et les restes comme les commentaires ou le texte provisoire dans les fichiers Word et PowerPoint. Cette fonction est expérimentale.
+- **OpenClaw et Hermes, expérimental.** AgentSmith installe ses règles, ses skills et la protection des appels d’outils dans un espace de travail de l’assistant. Il n’y exécute pas encore de travail vérifié. [Ce qui fonctionne aujourd’hui](docs/37-personal-assistants.md).
 - **Un niveau guidé pour les autres modèles.** `--tier guided` ajoute les règles de processus complètes pour les modèles plus petits ou locaux qui en ont besoin, mesure à l’appui.
 
 **Découvrez la différence sur une tâche.** [Exécutez la démo dans un environnement jetable](docs/02-your-first-hour.md) :
