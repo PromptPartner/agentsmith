@@ -166,6 +166,9 @@ class MovedHomeTests(Fixture):
 
     def setUp(self):
         super().setUp()
+        # The real OpenClaw writes its workspace into openclaw.json as a full path.
+        self.write_config({**CONFIG, "agents": {"defaults": {"workspace": str(self.workspace)}, "entries": {
+            "main": {"agentDir": str(self.state / "agents" / "main" / "agent")}}}})
         self.openclaw("--with-guard")
         self.ok("install", "--agent", "hermes", "--with-guard")
         self.new = {"hermes": self.base / "new hermes", "openclaw": self.base / "new openclaw"}
@@ -183,9 +186,29 @@ class MovedHomeTests(Fixture):
     def strict(self, agent):
         return self.run_core("doctor", "--agent", agent, "--strict")
 
+    def steps(self, text):
+        return [line[5:] for line in text.splitlines() if re.match(r"  [0-9]\. ", line)]
+
     def commands(self, text):
-        found = [re.sub(r"^  [0-9]\. ", "", line) for line in text.splitlines() if re.match(r"  [0-9]\. ", line)]
-        return [line for line in found if re.match(r"mv |Move-Item |\$env:|[A-Z_]+=", line)]
+        return [line for line in self.steps(text) if re.match(r"mv |Move-Item |\$env:|[A-Z_]+=", line)]
+
+    def edits(self, step):
+        """{setting: new value} of a step that tells the person to change openclaw.json."""
+        return {name: json.loads(value) for name, value in re.findall(r'(agents\.\S+) to ("(?:[^"\\]|\\.)*")', step)}
+
+    def follow(self, step):
+        """What the person does by hand: write the named values into the named file."""
+        self.assertTrue(step.startswith(f"Open {self.new['openclaw'] / 'openclaw.json'} "), step)
+        path = self.new["openclaw"] / "openclaw.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for name, value in self.edits(step).items():
+            *parents, key = name.split(".")
+            place = data
+            for parent in parents:
+                place = place[parent]
+            self.assertIn(key, place)
+            place[key] = value
+        path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     @unittest.skipIf(os.name == "nt", "runs the named commands in a POSIX shell")
     def test_the_named_commands_work_in_their_order(self):
@@ -193,8 +216,8 @@ class MovedHomeTests(Fixture):
             with self.subTest(agent=agent):
                 self.move(agent)
                 refused = self.refused("install", "--agent", agent, "--with-guard", says=str(self.new[agent]))
-                commands = self.commands(refused.stderr)
-                self.assertEqual(len(commands), 4, refused.stderr)
+                steps = self.steps(refused.stderr)[:-1]  # the last one names the other assistant
+                self.assertEqual(len(steps), 5 if agent == "openclaw" else 4, refused.stderr)
                 tool = self.base / "bin"
                 tool.mkdir(exist_ok=True)
                 (tool / "agentsmith").write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(CORE))} \"$@\"\n")
@@ -206,8 +229,11 @@ class MovedHomeTests(Fixture):
                                             encoding="utf-8", capture_output=True, check=False, timeout=180)
                     self.assertEqual(result.returncode, 0, command + result.stdout + result.stderr)
                     return result.stdout + result.stderr
-                for command in commands:
-                    answer = shell(command)
+                for step in steps:
+                    if step in self.commands(refused.stderr):
+                        answer = shell(step)
+                    else:
+                        self.follow(step)
                 self.assertFalse(self.old(agent).exists())
                 named = re.search(r"does not protect .* yet\. Run: (agentsmith .*)", answer)
                 self.assertEqual(self.strict(other).returncode, 1)
@@ -250,6 +276,89 @@ class MovedHomeTests(Fixture):
                         self.refused("install", "--agent", agent, option, says="Nothing was removed")
                         self.new[agent].rename(self.old(agent))
                         self.use(agent, self.old(agent))
+
+    def test_the_steps_name_the_agent_folder(self):
+        self.move("openclaw")
+        refused = self.refused("install", "--agent", "openclaw", says="Open ")
+        new = self.new["openclaw"]
+        self.assertEqual(self.edits(self.steps(refused.stderr)[3]), {
+            "agents.defaults.workspace": str(new / "workspace"),
+            "agents.entries.main.agentDir": str(new / "agents" / "main" / "agent")})
+
+    def test_only_settings_with_the_old_path_are_named(self):
+        elsewhere = str(self.base / "elsewhere")
+        agents = {"defaults": {"workspace": elsewhere}, "entries": {
+            "main": {"workspace": str(self.workspace), "agentDir": elsewhere},
+            "work": {"workspace": "~/.openclaw/work", "agentDir": str(self.state) + "-other"}}}
+        self.ok("install", "--agent", "openclaw", "--uninstall")
+        self.write_config({**CONFIG, "agents": agents})
+        self.openclaw("--with-guard", "--target", str(self.workspace))
+        self.move("openclaw")
+        before = (self.new["openclaw"] / "openclaw.json").read_bytes()
+        refused = self.refused("install", "--agent", "openclaw", says="Open ")
+        step = next(step for step in self.steps(refused.stderr) if step.startswith("Open "))
+        self.assertEqual(self.edits(step), {
+            "agents.entries.main.workspace": str(self.new["openclaw"] / "workspace"),
+            "agents.entries.work.workspace": str(self.new["openclaw"] / "work")})
+        self.assertEqual((self.new["openclaw"] / "openclaw.json").read_bytes(), before)
+        # two agents: the configuration alone does not say which workspace, so the command does
+        self.assertRegex(self.commands(refused.stderr)[-1], "--target .*new openclaw.workspace")
+
+    def test_a_config_with_comments_is_named_only_when_it_holds_the_old_path(self):
+        for text, named in ((f'// {json.dumps(str(self.state), ensure_ascii=False)}\n{{}}\n', True), ("// mine\n{}\n", False)):
+            with self.subTest(named=named):
+                self.move("openclaw")
+                (self.new["openclaw"] / "openclaw.json").write_text(text, encoding="utf-8")
+                refused = self.refused("install", "--agent", "openclaw", says="run in this order")
+                self.assertEqual(any(step.startswith("Open ") for step in self.steps(refused.stderr)), named)
+                self.new["openclaw"].rename(self.state)
+                self.use("openclaw", self.state)
+
+    def test_a_workspace_that_is_gone_names_where_the_path_came_from(self):
+        self.ok("install", "--agent", "openclaw", "--uninstall")
+        self.move("openclaw")
+        config = str(self.new["openclaw"] / "openclaw.json")
+        refused = self.refused("install", "--agent", "openclaw", says="agents.defaults.workspace")
+        self.assertIn(config, refused.stderr)
+        self.write_config_at(config, CONFIG)
+        self.env["OPENCLAW_WORKSPACE_DIR"] = str(self.workspace)
+        self.refused("install", "--agent", "openclaw", says="OPENCLAW_WORKSPACE_DIR")
+
+    def write_config_at(self, path, data):
+        Path(path).write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    def test_doctor_sees_a_moved_home_whose_guard_was_uninstalled(self):
+        for agent, other in (("hermes", "openclaw"), ("openclaw", "hermes")):
+            with self.subTest(agent=agent):
+                self.ok("install", "--agent", agent, "--uninstall")
+                self.assertEqual(self.codes(other), set())  # the old folder is still in the policy
+                self.move(agent)
+                self.assertEqual(self.codes(other), {"assistant-other-home-unprotected"})
+                self.assertEqual(self.strict(other).returncode, 1)
+                self.new[agent].rename(self.old(agent))
+                self.use(agent, self.old(agent))
+                self.ok("install", "--agent", agent, "--with-guard")
+
+    def test_a_missing_drive_is_named_before_any_step(self):
+        self.move("hermes")
+        self.refused("install", "--agent", "hermes", says="connect it first")
+        self.use("hermes", self.hermes)
+        self.refused("install", "--agent", "hermes", "--uninstall", says="connect it first")
+
+    def test_another_spelling_of_the_same_folder_is_not_a_move(self):
+        for agent in ("hermes", "openclaw"):
+            other = self.old(agent).with_name(self.old(agent).name.upper())
+            if not other.exists():
+                self.skipTest("this file system tells upper and lower case apart")
+            with self.subTest(agent=agent):
+                self.use(agent, other)
+                self.assertEqual(self.codes(agent), set())
+                self.assertEqual(self.codes("openclaw" if agent == "hermes" else "hermes"), set())
+                self.ok("install", "--agent", agent, "--with-guard")
+                self.ok("install", "--agent", agent, "--uninstall")
+                self.assertEqual(self.doctor(agent)["state"], "absent")
+                self.use(agent, self.old(agent))
+                self.ok("install", "--agent", agent, "--with-guard")
 
     def test_a_deleted_folder_can_be_taken_out_of_the_record(self):
         shutil.rmtree(self.hermes)

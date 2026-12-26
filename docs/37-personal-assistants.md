@@ -129,15 +129,34 @@ agentsmith install --agent hermes --with-guard --target /path/to/project
 ```
 
 The last command names one more command, for OpenClaw. Run it too, so the guard of OpenClaw protects the
-new folder. For OpenClaw the order is the same, with `OPENCLAW_STATE_DIR`. Set the variable in the place
-where the assistant starts as well. If a command leaves a step for you, take it before the next one.
+new folder. Set the variable in the place where the assistant starts as well. If a command leaves a step for
+you, take it before the next one.
+
+OpenClaw needs one more step, because its set-up writes full paths into `openclaw.json`:
+
+```bash
+agentsmith install --agent openclaw --uninstall
+mv ~/.openclaw ~/new-openclaw
+export OPENCLAW_STATE_DIR=~/new-openclaw
+# now change the old paths in ~/new-openclaw/openclaw.json, see below
+agentsmith install --agent openclaw --with-guard
+```
+
+Look for the old folder in `agents.defaults.workspace`, and in `workspace` and `agentDir` of each agent under
+`agents.entries`. Write the new path there. AgentSmith does not change these settings for you. Without this
+step the last command stops, and it names the file and the setting.
 
 If you moved the folder first, move it back and start with the uninstall. The install and the uninstall
 then stop with exit code 2, change nothing and print these commands with your paths. `agentsmith doctor`
-warns for both assistants, and with `--strict` it ends with exit code 1.
+warns for both assistants, and with `--strict` it ends with exit code 1. For OpenClaw the printed steps name
+only the settings that still hold the old folder.
 
-If you deleted the folder, create an empty one at the same place and run the uninstall. It clears the
-record.
+Between the uninstall and the last install, the moved assistant has no guard. Doctor then warns when the
+guard of the other assistant does not protect the new folder. It finds that folder through
+`HERMES_HOME` or `OPENCLAW_STATE_DIR`, so set the variable in the shell where you run doctor.
+
+If the old folder is on a drive that is not connected, connect the drive first. If you deleted the
+folder, create an empty one at the same place and run the uninstall. It clears the record.
 
 ## Remove
 

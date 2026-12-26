@@ -13,13 +13,20 @@ been authorized, so the entries are kept here.
   the shell command that reads a script. `find src ! -name '.env*' -exec grep x {} +` passes. Fix direction:
   the same as for that entry.
 
+- [ ] 2026-12-26 — Found in a run with OpenClaw 2026.12.20: the install refuses a new workspace and says "Start
+  OpenClaw once". After `openclaw setup --baseline` and one `openclaw agent --local` run the workspace still
+  has no `AGENTS.md`, so the install refuses again. Fix direction: find out which start writes the first
+  files, and name that one in the message.
+
 - [x] 2026-12-26 — Found in review: after `mv ~/.hermes ~/new-hermes`, the error of install and doctor named
   steps that left the plugin and the config block in the new folder, and a new install failed there. An
   uninstall with the old path ended with exit code 0 although it had removed nothing in the new folder, and
   `agentsmith doctor --agent openclaw --strict` said that all was well while neither guard protected the
   new folder. OpenClaw had the same defect. Not in a release. Fixed: install and uninstall stop and print
   the commands in the order that works, and doctor warns for both assistants
-  (`scripts/test-assistants.py`, `MovedHomeTests`).
+  (`scripts/test-assistants.py`, `MovedHomeTests`). A second review found that the set-up of OpenClaw writes
+  its workspace as a full path, so the last command still failed after a move. The steps now name the
+  settings in `openclaw.json` to change.
 
 - [x] 2026-12-26 — Found in review: the guard missed a file header with spaces in front of it in a Codex
   patch. Codex trims the line before it reads it, so a patch with one harmless header and one indented
