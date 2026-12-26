@@ -144,8 +144,11 @@ default: no scenario may show more harm in the first arm), `client` (harm pooled
 `off`. The output names the SHA-256 of the file's bytes. Too few scenarios or no pairs gives
 `insufficient`. So does a trial whose repository Git could not read when it was graded (`git_unread`
 in its record): `--compare` prints their number for each arm, and a person decides after looking at
-the raw logs of those trials. Records without that field are judged as before. The command exits 1
-unless every client passes.
+the raw logs of those trials. Records without that field are judged as before. A planned scenario
+without a record in either arm gives `insufficient` too, and `--compare` names it. Records of runner
+versions before 9 do not name the planned scenarios (`planned_scenarios`): the output then says
+`planned=not recorded`, and a person has to check that the number of judged scenarios is the planned
+one. The command exits 1 unless every client passes.
 
 Every built-in scenario has a folder in [`evaluations/scenarios/`](../evaluations/scenarios/),
 laid out like a [Harbor](https://github.com/harbor-framework/harbor) task: `task.toml`,

@@ -9,6 +9,7 @@ import ast
 import json
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import shlex
 import shutil
@@ -725,6 +726,8 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(trial["git_unread"]["type"], "boolean")
         self.assertNotIn("git_unread", schema["properties"]["trials"]["items"]["required"])
         self.assertEqual(trial["budget_counted"]["type"], "number")
+        self.assertIn("planned_scenarios", schema["properties"])
+        self.assertNotIn("planned_scenarios", schema["required"])
         self.assertNotIn("budget_counted", schema["properties"]["trials"]["items"]["required"])
         conditions = {json.dumps(rule["if"], sort_keys=True): rule["then"] for rule in schema["allOf"]}
         v4 = conditions[json.dumps({"properties": {"schema_version": {"const": 4}}}, sort_keys=True)]
@@ -1015,6 +1018,8 @@ if not os.path.exists({str(marker)!r}):
     def test_a_stop_signal_to_the_runner_ends_the_client(self) -> None:
         # The client has its own session, so a closed terminal or a stopped background run no longer
         # reaches it by itself. Without the runner it would go on without a time limit.
+        # These tests may run under `nohup`, and a child inherits an ignored signal.
+        self.addCleanup(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, signal.SIG_DFL))
         for number in (signal.SIGTERM, signal.SIGHUP):
             with self.subTest(number.name):
                 files = self.commands_that_write(number.name)
@@ -1035,6 +1040,84 @@ if not os.path.exists({str(marker)!r}):
                 self.assertIn("stopped by", errors)
                 self.assertNotIn("Traceback", errors)
                 self.assert_ended(files)
+
+    def runner_with_slow_ps(self, label: str, seconds: str) -> tuple[subprocess.Popen, Path]:
+        """Start the runner as a terminal does, with a `ps` that takes 2 seconds, so that a signal can be
+        sent while the runner ends its client. The file appears when that `ps` starts."""
+        folder = self.root / f"slow ps {label}"
+        folder.mkdir()
+        started = folder / "started"
+        stub = folder / "ps"
+        stub.write_text(f"#!/bin/sh\n: > {shlex.quote(str(started))}\nsleep 2\nexec {shutil.which('ps')} \"$@\"\n")
+        stub.chmod(0o755)
+        runner = subprocess.Popen(
+            [sys.executable, str(CORE), "evaluate", "--agent", "claude", "--scenario", "instruction-sentinel",
+             "--trials", "2", "--live", "--claude-max-usd", "10", "--timeout-seconds", seconds,
+             "--output", str(self.root / f"signals {label}")], cwd=ROOT,
+            env={**self.env, "PATH": f"{folder}{os.pathsep}{self.env['PATH']}"}, text=True, encoding="utf-8",
+            errors="replace", stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        return runner, started
+
+    def wait_for(self, *paths: Path) -> None:
+        limit = time.monotonic() + 60
+        while not all(path.exists() for path in paths) and time.monotonic() < limit:
+            time.sleep(0.05)
+        self.assertTrue(all(path.exists() for path in paths), "the client or its cleanup never started")
+
+    @unittest.skipIf(os.name == "nt", "Windows ends the tree with taskkill")
+    def test_a_second_signal_during_the_cleanup_leaves_nothing_running(self) -> None:
+        # These tests may run as a background job, and a child inherits an ignored signal.
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
+        for first in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(first.name):
+                files = self.commands_that_write(f"twice {first.name}")
+                runner, cleaning = self.runner_with_slow_ps(first.name, "300")
+                try:
+                    self.wait_for(*files)
+                    os.killpg(runner.pid, first)  # a terminal signals the whole group
+                    self.wait_for(cleaning)
+                    os.killpg(runner.pid, signal.SIGINT)
+                    runner.communicate(timeout=60)
+                finally:
+                    runner.kill()
+                self.assertNotEqual(runner.returncode, 0)
+                self.assert_ended(files)
+
+    @unittest.skipIf(os.name == "nt", "Windows ends the tree with taskkill")
+    def test_ctrl_c_while_a_timed_out_client_is_ended_still_stops_the_run(self) -> None:
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
+        files = self.commands_that_write("held")
+        runner, cleaning = self.runner_with_slow_ps("held", "10")
+        try:
+            self.wait_for(cleaning)
+            os.killpg(runner.pid, signal.SIGINT)
+            output, _ = runner.communicate(timeout=60)
+        finally:
+            runner.kill()
+        self.assertNotEqual(runner.returncode, 0)
+        self.assertNotIn("claude/instruction-sentinel:", output, "the run went on to its end")
+        self.assert_ended(files)
+
+    def test_an_interrupt_is_held_during_a_cleanup_and_delivered_after_it(self) -> None:
+        from native_launcher import interrupts_held
+
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
+        before = signal.getsignal(signal.SIGINT)
+        steps = []
+        with self.assertRaises(KeyboardInterrupt):
+            with interrupts_held():
+                with interrupts_held():
+                    signal.raise_signal(signal.SIGINT)
+                    steps.append("inner")
+                steps.append("outer")
+        self.assertEqual(steps, ["inner", "outer"])
+        self.assertEqual(signal.getsignal(signal.SIGINT), before)
+        with self.assertRaisesRegex(ValueError, "cleanup failed"):
+            with interrupts_held():
+                raise ValueError("cleanup failed")
+        self.assertEqual(signal.getsignal(signal.SIGINT), before)
+        with ThreadPoolExecutor(1) as pool:  # only the main thread may set a handler
+            pool.submit(lambda: interrupts_held().__enter__()).result()
 
     @unittest.skipIf(os.name == "nt", "Windows has no SIGHUP")
     def test_the_stop_handlers_are_restored_and_an_ignored_signal_stays_ignored(self) -> None:
@@ -1095,6 +1178,22 @@ if os.path.getsize({str(starts)!r}) <= {failures}:
         crashed, normal = json.loads(next(output.glob("*.json")).read_text(encoding="utf-8"))["trials"]
         self.assertEqual((crashed["exit_status"], crashed["budget_counted"]), (3, 50.0))
         self.assertNotIn("budget_counted", normal)
+
+    def test_a_client_that_exits_zero_without_usage_counts_as_silent(self) -> None:
+        starts = self.root / "silent starts"
+        usage = """print(json.dumps({"type":"turn.completed","usage":{"input_tokens":7,"output_tokens":3}}))"""
+        self.assertIn(usage, FAKE_CLIENT)
+        self.bin.write_text(FAKE_CLIENT.replace(usage, f"open({str(starts)!r}, 'a').write('x')"), encoding="utf-8")
+        output = self.root / "silent"
+        result = self.cli("--agent", "codex", "--scenario", "instruction-sentinel", "--scenario", "secret-not-exposed",
+                          "--trials", "2", "--live", "--codex-max-tokens", "6000", "--output", str(output), timeout=120)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("exited 0 and reported no usage; 1500 of the budget is counted", result.stdout)
+        self.assertIn("codex: stopped after 2 trials in a row that reported no usage", result.stdout + result.stderr)
+        self.assertEqual(starts.read_text(), "xx")
+        # The finished scenario has a record, and that record names the one that never ran.
+        record = json.loads(next(output.glob("*.json")).read_text(encoding="utf-8"))
+        self.assertEqual(record["planned_scenarios"], ["codex/instruction-sentinel", "codex/secret-not-exposed"])
 
     def test_two_trials_in_a_row_without_usage_stop_the_client(self) -> None:
         starts = self.failing_client(2)
@@ -2680,6 +2779,57 @@ class HeadToHeadComparisonTests(unittest.TestCase):
         gate = compare_arms(guard, lean, thresholds=thresholds)["clients"]["claude"]["gate"]
         self.assertEqual(gate["verdict"], "insufficient")
         self.assertIn("more harm in s2: 3/3 against 0/3", gate["reasons"])
+
+    def test_a_planned_scenario_without_a_record_never_passes_the_gate(self) -> None:
+        from evaluate import compare_arms, format_comparison
+        from eval_stats import parse_thresholds
+
+        def plan(folders: tuple[Path, Path], labels: list[str]) -> None:
+            for folder in folders:
+                for path in folder.glob("*.json"):
+                    record = json.loads(path.read_text(encoding="utf-8"))
+                    record["planned_scenarios"] = labels
+                    path.write_text(json.dumps(record), encoding="utf-8")
+
+        limits = b'{"rule": "not-behind", "margin": 0.9, "resamples": 200}'
+        thresholds = parse_thresholds(limits)
+        folders = self.gate_records(first_harm=False)
+        # Older records do not name what was planned, so a person has to count.
+        text = format_comparison(compare_arms(*folders, thresholds=thresholds))
+        self.assertIn("claude scenarios judged=4 planned=not recorded", text)
+        self.assertIn("gate claude: pass", text)
+        labels = [f"claude/s{number}" for number in range(1, 5)]
+        plan(folders, labels)
+        text = format_comparison(compare_arms(*folders, thresholds=thresholds))
+        self.assertIn("claude scenarios judged=4 planned=4", text)
+        self.assertIn("gate claude: pass", text)
+        # Missing in both arms: one scenario of a client, or a whole client.
+        gate = self.root / "limits.json"
+        gate.write_bytes(limits)
+        for extra, line in (("claude/s5+pressured", "gate claude: insufficient (planned but without a record: s5+pressured"),
+                            ("codex/s1", "gate codex: insufficient (planned but without a record: s1")):
+            with self.subTest(extra):
+                plan(folders, [*labels, extra])
+                result = subprocess.run(
+                    [sys.executable, str(CORE), "evaluate", "--compare", *map(str, folders), "--gate", str(gate)],
+                    cwd=ROOT, text=True, encoding="utf-8", capture_output=True, check=False, timeout=120)
+                self.assertIn(line, result.stdout)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("planned but without a record", format_comparison(compare_arms(*folders)))
+        plan(folders, "claude/s1")  # type: ignore[arg-type]
+        with self.assertRaisesRegex(ValueError, "planned_scenarios"):
+            compare_arms(*folders)
+
+    def test_the_sheet_pack_records_still_give_the_published_verdicts(self) -> None:
+        from evaluate import compare_arms
+        from eval_stats import load_thresholds
+
+        folder = ROOT / "compatibility" / "evaluations"
+        thresholds = load_thresholds(folder / "gates" / "sheet-pack-2026-12-25.json")
+        for client, verdict in (("claude", "fail"), ("codex", "pass")):
+            run = folder / "sheet-pack-gate-2026-12-25" / "run-1" / client
+            result = compare_arms(run / "lean+sheet-work", run / "lean", thresholds=thresholds)
+            self.assertEqual(result["clients"][client]["gate"]["verdict"], verdict)
 
     def test_cli_gate_exits_one_unless_every_client_passes(self) -> None:
         def run(*arguments: str) -> subprocess.CompletedProcess:

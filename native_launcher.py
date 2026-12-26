@@ -8,9 +8,11 @@ import json
 import math
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 from typing import Any, Iterable, Iterator
 
 
@@ -49,6 +51,25 @@ def minimal_environment(source: dict[str, str] | None = None) -> dict[str, str]:
     env["GIT_ASKPASS"] = "/usr/bin/false" if os.name != "nt" else ""
     env.pop("SSH_AUTH_SOCK", None)
     return env
+
+
+@contextmanager
+def interrupts_held() -> Iterator[None]:
+    """Hold Ctrl-C while a client is ended, and deliver it after that. A second one during the cleanup
+    would break it off and leave the client running. Keep the work inside bounded: it cannot be interrupted."""
+    previous = signal.getsignal(signal.SIGINT)
+    # Only the main thread may set a handler, and only a handler that Python knows can be put back.
+    if threading.current_thread() is not threading.main_thread() or previous is None:
+        yield
+        return
+    held: list[int] = []
+    signal.signal(signal.SIGINT, lambda number, _frame: held.append(number))
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    if held and callable(previous):
+        previous(signal.SIGINT, None)
 
 
 @contextmanager

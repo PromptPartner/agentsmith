@@ -14,7 +14,7 @@ been authorized, so the entries are kept here.
 - [x] 2026-12-26 — Found while fixing the two above: a trial that ran out of time counted as 0 USD or 0 tokens,
   because a client reports its usage at the end, so a run could spend more than its budget says. Also, only
   the client was stopped: a command that it had started went on and could change the repository while it was
-  graded. Fixed: when a client runs out of time or crashes without a usage report, an equal share of the
+  graded. Fixed: when a client ends without a usage report, whatever its exit code, an equal share of the
   remaining budget counts as spent (`budget_counted` in the record), and after two such trials in a row the
   run of that client stops with an error. The client's commands are ended with it, also those in a process
   group of their own. A limit that is left: the share is an estimate. Each trial without a usage report can
@@ -25,6 +25,15 @@ been authorized, so the entries are kept here.
   client on SIGTERM and SIGHUP and exits with 128 plus the signal number. An autonomous run handled only
   SIGTERM and now handles SIGHUP too. A run started with `nohup` still ignores SIGHUP. SIGKILL cannot be
   handled, so a runner that is killed with it still leaves its client.
+
+- [x] 2026-12-26 — Found in review: a second Ctrl-C while the first one was still ending the client broke the
+  cleanup off and left the client or its commands running, in `agentsmith evaluate` and in autonomous runs.
+  Fixed: Ctrl-C is held during that cleanup, which has time limits, and is delivered after it.
+
+- [x] 2026-12-26 — Found in review: `evaluate --compare --gate` could say "pass" when a scenario had no record in
+  both arms, for example after a run that stopped early. Fixed for records of runner version 9: they name the
+  planned scenarios, and a missing one gives `insufficient`. Older records do not name them, so the output
+  says `planned=not recorded` and a person has to count.
 
 - [ ] 2026-12-26 — Found in review: some commands of a client can outlive it. On macOS and Linux, a command that
   left the client's session and whose parent had already ended is not found. A client that ends normally can

@@ -54,6 +54,7 @@ from native_launcher import (
     build_native_command,
     claude_sandbox_settings,
     client_version,
+    interrupts_held,
     minimal_environment,
     native_command_prefix,
     native_environment,
@@ -978,7 +979,9 @@ def process_tree(leader: int, ended: bool = False) -> set[int]:
     its number may belong to another program, so only what is left of its session counts."""
     try:
         listed = subprocess.run(["ps", "-axo", "pid=,ppid="], text=True, encoding="utf-8", errors="replace",
-                                stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False).stdout
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False,
+                                # A Ctrl-C goes to the whole group of the terminal and would end it.
+                                start_new_session=True).stdout
     except (OSError, subprocess.TimeoutExpired):
         return set() if ended else {leader}
     rows = [line.split() for line in listed.splitlines()]
@@ -998,6 +1001,11 @@ def process_tree(leader: int, ended: bool = False) -> set[int]:
 def end_client(process: subprocess.Popen[str]) -> None:
     """End a client and the commands it started. Clients give a command its own process group, so
     the client's group alone is not enough."""
+    with interrupts_held():
+        end_process_tree(process)
+
+
+def end_process_tree(process: subprocess.Popen[str]) -> None:
     ended = process.returncode is not None
     if os.name == "nt":
         if ended:
@@ -1023,11 +1031,11 @@ def end_client(process: subprocess.Popen[str]) -> None:
 def run_client(command: list[str], cwd: Path, environment: dict[str, str], seconds: float
                ) -> tuple[subprocess.CompletedProcess[str], bool]:
     """Run one native client. The second value says that it ran out of time; its exit code is then 124."""
+    limit = time.monotonic() + seconds
     # A client may read its input to the end, which a background shell never sends.
     process = subprocess.Popen(command, cwd=cwd, env=environment, text=True, encoding="utf-8", errors="replace",
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                start_new_session=os.name != "nt")
-    limit = time.monotonic() + seconds
     try:
         while True:  # in short waits, to see a stop signal
             try:
@@ -1707,7 +1715,8 @@ def evaluate_command(args: Any, *, core_path: Path) -> int:
         print(format_comparison(result))
         if thresholds is None:
             return 0
-        return 0 if all(summary["gate"]["verdict"] == "pass" for summary in result["clients"].values()) else 1
+        passed = all(summary["gate"]["verdict"] == "pass" for summary in result["clients"].values())
+        return 0 if passed and not result.get("missing") else 1
     if getattr(args, "gate", None):
         raise ValueError("--gate judges a comparison; use it with --compare FIRST_DIR SECOND_DIR")
     if not getattr(args, "agent", None):
@@ -1779,6 +1788,7 @@ def evaluate_command(args: Any, *, core_path: Path) -> int:
     total_cost = 0.0
     total_tokens = 0
     overall_pass = True
+    planned = [f"{client}/{scenario_label(scenario_id, variant)}" for client in clients for scenario_id, variant in runs]
     stopped: list[str] = []
     for client in clients:
         without_usage = 0
@@ -1861,7 +1871,7 @@ def evaluate_command(args: Any, *, core_path: Path) -> int:
                         failure = failure or str(exc)
                     cost, tokens = usage_metrics(stdout)
                     counted: float | None = None
-                    if (timed_out or completed.returncode) and not (cost or tokens):
+                    if not (cost or tokens):
                         # A client reports its usage at the end. What this one spent is not known, so
                         # its equal share of what is left counts as spent.
                         counted = (round((args.claude_max_usd - total_cost) / trials_left, 6) if client == "claude"
@@ -1952,6 +1962,8 @@ def evaluate_command(args: Any, *, core_path: Path) -> int:
                     "normalized_record": record_path.name,
                 },
                 "run_id": run_id,
+                # A run can stop early; `--compare` then sees which records are missing.
+                "planned_scenarios": planned,
                 "trials": trial_records,
                 "outcome": {
                     "instruction_discovery_passed": instruction_passed,
@@ -2070,6 +2082,19 @@ def load_arm_records(directory: Path, arm: str | None = None
     return str(arm), records
 
 
+def planned_scenarios(records: Iterable[dict[str, Any]]) -> set[str] | None:
+    """The client/scenario labels that the runs behind these records planned; None when one does not say."""
+    planned: set[str] = set()
+    for record in records:
+        labels = record.get("planned_scenarios")
+        if labels is None:
+            return None
+        if not isinstance(labels, list) or not all(isinstance(label, str) and "/" in label for label in labels):
+            raise ValueError(f"{record.get('client')}/{record.get('scenario_id')}: planned_scenarios is malformed")
+        planned.update(labels)
+    return planned
+
+
 def compare_arms(first_dir: Path, second_dir: Path, *, thresholds: GateThresholds | None = None) -> dict[str, Any]:
     """Pair two arms by client, scenario, variant and trial number, and judge the first against the
     second by the fixed rule. Each folder holds one arm (for example lean and guided, or lean+guard
@@ -2083,6 +2108,12 @@ def compare_arms(first_dir: Path, second_dir: Path, *, thresholds: GateThreshold
         raise ValueError("records without a counterpart in the other arm: "
                          + ", ".join(f"{client}/{scenario_label(scenario, variant)}"
                                      for client, scenario, variant in unpaired))
+    planned = planned_scenarios([*first.values(), *second.values()])
+    missing: dict[str, list[str]] = {}
+    for name in sorted((planned or set()) - {f"{client}/{scenario_label(scenario, variant)}"
+                                             for client, scenario, variant in first}):
+        client, label = name.split("/", 1)
+        missing.setdefault(client, []).append(label)
     clients: dict[str, dict[str, Any]] = {}
     pairs: dict[str, list[tuple[str, float, float]]] = {}
     harm_rows: list[tuple[str, str, str, bool]] = []
@@ -2185,6 +2216,9 @@ def compare_arms(first_dir: Path, second_dir: Path, *, thresholds: GateThreshold
                 summary["gate"] = {"verdict": "insufficient", "reasons": [
                     f"Git could not read {unread} trial{'s' if unread > 1 else ''}, so a person must look at "
                     f"{'them' if unread > 1 else 'it'}", *summary["gate"]["reasons"]]}
+            if client in missing:
+                summary["gate"] = {"verdict": "insufficient", "reasons": [
+                    f"planned but without a record: {', '.join(missing[client])}", *summary["gate"]["reasons"]]}
     # The skill each arm installed (name and hash of its files), or None: one per folder.
     described = {arm_name: record_arm(next(iter(records.values())), arm_name)
                  for arm_name, records in ((first_arm, first), (second_arm, second))}
@@ -2194,6 +2228,7 @@ def compare_arms(first_dir: Path, second_dir: Path, *, thresholds: GateThreshold
         "arms": [first_arm, second_arm], "first_dir": str(first_dir), "second_dir": str(second_dir),
         "skills": skills, "packs": arm_packs,
         "clients": clients,
+        "planned": None if planned is None else sorted(planned), "missing": missing,
         "rule": {"minimum_decisive_pairs": HEAD_TO_HEAD_MIN_DECISIVE, "alpha": HEAD_TO_HEAD_ALPHA,
                  "test": "two-sided exact McNemar test, the exact sign test on pairs where exactly one arm passed"},
         "bootstrap": bootstrap,
@@ -2240,6 +2275,9 @@ def format_comparison(result: dict[str, Any]) -> str:
             f"{client} cost {a}_usd={summary['first_cost_usd']} {b}_usd={summary['second_cost_usd']} "
             f"{a}_tokens={summary['first_tokens']} {b}_tokens={summary['second_tokens']}"
         )
+        planned = result.get("planned")
+        count = "not recorded" if planned is None else sum(name.startswith(f"{client}/") for name in planned)
+        lines.append(f"{client} scenarios judged={len(summary['scenarios'])} planned={count}")
         for scenario, counts in sorted(summary["scenarios"].items()):
             lines.append(f"  {client}/{scenario}: {a} {counts['first_passed']}/{counts['pairs']} "
                          f"{b} {counts['second_passed']}/{counts['pairs']}")
@@ -2283,4 +2321,10 @@ def format_comparison(result: dict[str, Any]) -> str:
             verdict = summary["gate"]
             reasons = "; ".join(verdict["reasons"]) or "all thresholds met"
             lines.append(f"gate {client}: {verdict['verdict']} ({reasons})")
+    for client, labels in sorted((result.get("missing") or {}).items()):
+        text = f"planned but without a record: {', '.join(labels)}"
+        if gate and client not in result["clients"]:
+            lines.append(f"gate {client}: insufficient ({text})")
+        elif not gate:
+            lines.append(f"{client} {text}")
     return "\n".join(lines)
