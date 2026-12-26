@@ -1046,7 +1046,8 @@ def statusline_owner(target: Path, global_mode: bool) -> str:
     return "global" if global_mode else f"project:{target.resolve()}"
 
 
-def claude_statusline_installation(prior: dict[str, Any] | None) -> tuple[dict[str, str], list[tuple[Path, str]]]:
+def claude_statusline_installation(prior: dict[str, Any] | None, python: str
+                                   ) -> tuple[dict[str, str], list[tuple[Path, str]]]:
     source = ROOT / "config" / "statusline.py"
     prior_files = prior.get("files", {}) if isinstance(prior, dict) else {}
     if not isinstance(prior_files, dict):
@@ -1059,7 +1060,7 @@ def claude_statusline_installation(prior: dict[str, Any] | None) -> tuple[dict[s
         wrapper = available_statusline_path(
             home_dir() / ".claude" / "agentsmith-statusline.ps1", prior_files
         )
-        python_literal = str(Path(sys.executable).resolve()).replace("'", "''")
+        python_literal = python.replace("'", "''")
         script_literal = str(destination).replace("'", "''")
         files.append(
             (
@@ -1071,8 +1072,16 @@ def claude_statusline_installation(prior: dict[str, Any] | None) -> tuple[dict[s
         )
         command = f'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{wrapper.as_posix()}"'
     else:
-        command = native_command(str(Path(sys.executable).resolve()), str(destination))
+        command = native_command(python, str(destination))
     return {"type": "command", "command": command}, files
+
+
+def statusline_python() -> str | None:
+    found = outside_python()
+    if found is None:
+        return None
+    # From source the resolved path, as before. A Python from PATH keeps its name, which outlives an update of it.
+    return found[0] if getattr(sys, "frozen", False) else str(Path(found[0]).resolve())
 
 
 def install_default_statuslines(
@@ -1103,7 +1112,12 @@ def install_default_statuslines(
             record_state(home_dir(), "native_statuslines", ownership, dry_run=False)
         return
 
-    value, assets = claude_statusline_installation(prior if isinstance(prior, dict) else None)
+    python = statusline_python()
+    if python is None:
+        warn("the Claude status line was not set: it runs on Python, and none was found on PATH. Install Python, "
+             "then run the install again")
+        return
+    value, assets = claude_statusline_installation(prior if isinstance(prior, dict) else None, python)
     if dry_run:
         say(f"DRY RUN — would activate the default Claude status line in {settings_path}")
         return
@@ -1864,6 +1878,9 @@ def cmd_graph(args: argparse.Namespace) -> int:
     """Validate, inspect, or explicitly start a committed local work graph."""
     import work_graph
 
+    if getattr(sys, "frozen", False) and args.graph_command in {"start", "resume", "integrate"}:
+        raise CliError(f"graph {args.graph_command} starts AgentSmith's own Python files, which the standalone build "
+                       "cannot do. Run it from a checkout of AgentSmith: python3 agentsmith.py graph")
     try:
         contract = work_graph.load_contract(args.target or os.getcwd(), args.graph)
         if args.graph_command == "validate":
@@ -4118,6 +4135,9 @@ def restore_changes(changes: list[dict[str, Any]], roots: dict[str, str], backup
 
 
 def cmd_update_apply(args: argparse.Namespace) -> int:
+    if getattr(sys, "frozen", False):
+        raise CliError("update apply starts the new release's Python files, which the standalone build cannot do. Use "
+                       "the project's own copy: .agentsmith/agentsmith update apply")
     plan_path = Path(args.plan).expanduser().resolve()
     plan = validated_plan(plan_path)
     recheck_plan_fingerprints(plan)
@@ -4850,15 +4870,48 @@ def guard_host() -> Any:
 
 
 def guard_python() -> str:
-    """The interpreter a guard hook runs: this one, or Python from PATH for the standalone build."""
+    """The interpreter a guard hook runs."""
+    found = outside_python()
+    if found is None:
+        raise CliError("The guard runs on Python, and none was found on PATH. Install Python 3.11 or newer, then run "
+                       "the install again.")
+    return found[0]
+
+
+def outside_python() -> tuple[str, str] | None:
+    """(path, version) of the Python that runs what is not part of AgentSmith: pack checks, guard hooks, the
+    status line. That is this one. The standalone build is no Python that can run a file, so there it is the
+    first on PATH that starts: Windows has a `python3` that only offers to install one."""
     if not getattr(sys, "frozen", False):
-        return sys.executable
+        return sys.executable, "{}.{}.{}".format(*sys.version_info[:3])
     for name in ("python3", "python"):
         found = shutil.which(name)
-        if found:
-            return found
-    raise CliError("The guard runs on Python, and none was found on PATH. Install Python 3.11 or newer, then run "
-                   "the install again.")
+        if not found:
+            continue
+        found = os.path.abspath(found)
+        try:
+            asked = subprocess.run([found, "-I", "-c", "import sys; print('%d.%d.%d' % sys.version_info[:3])"],
+                                   stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
+                                   errors="replace", timeout=30, check=False, env=outside_environment())
+        except (OSError, subprocess.SubprocessError):
+            continue
+        version = asked.stdout.strip()
+        if asked.returncode == 0 and re.fullmatch(r"3(\.[0-9]+){2}", version):
+            return found, version
+    return None
+
+
+def outside_environment() -> dict[str, str]:
+    """This environment for a program that is not part of AgentSmith. On Linux the standalone build puts its
+    own libraries first in LD_LIBRARY_PATH; another Python would load those instead of its own."""
+    environment = dict(os.environ)
+    bundle = getattr(sys, "_MEIPASS", None) if getattr(sys, "frozen", False) else None
+    if bundle and bundle in environment.get("LD_LIBRARY_PATH", "").split(os.pathsep):
+        original = environment.pop("LD_LIBRARY_PATH_ORIG", None)
+        environment.pop("LD_LIBRARY_PATH")
+        if original:
+            environment["LD_LIBRARY_PATH"] = original
+    return environment
 
 
 def copy_guard_runtime(root: Path, *, dry_run: bool) -> None:
@@ -5334,13 +5387,24 @@ def prepare_packs(args: argparse.Namespace, target: Path, agents: list[str], pro
     except (packs.PackError, OSError) as exc:
         raise CliError(f"Pack refused before any write: {exc}") from exc
     for pack in plan.packs:
-        for message in missing_pack_commands(pack):
+        for message in missing_pack_python(pack) + missing_pack_commands(pack):
             warn(message)
     return plan
 
 
-def pack_versions() -> dict[str, str]:
-    return {"agentsmith": VERSION, "python": "{}.{}.{}".format(*sys.version_info[:3])}
+def pack_versions() -> dict[str, str | None]:
+    """What a pack's [requires] is compared with. The Python is the one that {python} stands for."""
+    found = outside_python()
+    return {"agentsmith": VERSION, "python": found[1] if found else None}
+
+
+def missing_pack_python(pack: Any) -> list[str]:
+    """One message when the pack needs a Python and the standalone build finds none on PATH."""
+    if not packs_module().needs_python(pack) or outside_python():
+        return []
+    version = f"{pack.requires['python']} or later" if "python" in pack.requires else "3"
+    return [f"pack {pack.name} needs Python {version}, and none was found on PATH. Install Python; until then its "
+            "checks fail"]
 
 
 def missing_pack_commands(pack: Any) -> list[str]:
@@ -5371,6 +5435,8 @@ def pack_requirement_findings(target: Path) -> list[dict[str, str]]:
             findings += [doctor_warning("pack-version-too-low", problem, "Update it, or remove the pack: agentsmith "
                                         f"install --without-pack {pack.name}")
                          for problem in packs.version_problems(pack, **pack_versions())]
+            findings += [doctor_warning("pack-python-missing", message, "Install Python and put it on PATH.")
+                         for message in missing_pack_python(pack)]
             findings += [doctor_warning("pack-command-missing", message, "Install the program.")
                          for message in missing_pack_commands(pack)]
     except (packs.PackError, OSError) as exc:
@@ -5474,7 +5540,8 @@ def install_destinations(target: Path, agents: list[str], profiles: list[str], a
             # same code which files it would write.
             ownership = load_state(home).get("native_statuslines", {})
             prior = ownership.get("claude") if isinstance(ownership, dict) else None
-            _, helpers = claude_statusline_installation(prior if isinstance(prior, dict) else None)
+            _, helpers = claude_statusline_installation(prior if isinstance(prior, dict) else None,
+                                                        statusline_python() or "")
             paths.extend((home, helper) for helper, _ in helpers)
         if "codex" in agents:
             add(codex_home(), "config.toml", "hooks.json")
@@ -9112,7 +9179,7 @@ def verify_phase_env(args: argparse.Namespace) -> dict[str, str]:
     """The environment every verification phase starts from: this one, minus inherited Git repository state,
     plus what the run covers. A check with nothing to look at is fine in a full run (all), but proves
     nothing when somebody asked for exactly this check (pack, only)."""
-    kept = {key: value for key, value in os.environ.items()
+    kept = {key: value for key, value in outside_environment().items()
             if key.upper() not in INHERITED_GIT_ENV
             and not key.upper().startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))}
     kept["AGENTSMITH_VERIFY_SCOPE"] = "only" if args.only else "pack" if args.pack else "all"
@@ -9400,10 +9467,14 @@ def verify_shell_command(command: str, detail: Any) -> str:
     """What the shell runs: only a pack phase's {python} is filled in; what is printed keeps the placeholder."""
     if detail is None or "{python}" not in command:
         return command
-    if not sys.executable:
+    found = outside_python()
+    if found is None:
+        raise CliError("this pack phase runs on Python, and none was found on PATH, so it did not start. Install "
+                       "Python 3.11 or newer, then run the verification again")
+    if not found[0]:
         raise CliError("a pack phase uses {python}, but this Python does not know its own path; start AgentSmith "
                        "with the full path of an interpreter")
-    return packs_module().with_python(command, sys.executable, windows=os.name == "nt")
+    return packs_module().with_python(command, found[0], windows=os.name == "nt")
 
 
 def verify_phase_status(return_code: int, detail: Any) -> str:
@@ -9563,7 +9634,7 @@ def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phase
             receipt["completed_at"] = verify_timestamp()
             write_verification_receipt(receipt_path, receipt)
             safe_error, _ = redact_secret_text(str(exc))
-            raise CliError(f"Verification recording failed: {safe_error}") from exc
+            raise CliError(safe_error if isinstance(exc, CliError) else f"Verification recording failed: {safe_error}") from exc
         receipt["status"] = "not-proven" if not_proven else "passed"
         receipt["completed_at"] = verify_timestamp()
         write_verification_receipt(receipt_path, receipt)

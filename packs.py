@@ -89,7 +89,7 @@ INLINE_CODE = {
 # Programs that only run the program after them; their own options come first.
 WRAPPERS = frozenset({"env", "nice", "nohup", "timeout", "stdbuf", "command", "exec", "time", "caffeinate"})
 SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "mksh", "fish", "ash", "busybox"})
-PYTHON_WORD = re.compile(r"(?<!\S)\{python\}(?!\S)")  # the Python that runs AgentSmith, as a word of its own
+PYTHON_WORD = re.compile(r"(?<!\S)\{python\}(?!\S)")  # agentsmith.outside_python(), as a word of its own
 NOT_PROVEN_LINE = re.compile(r"# exit ([3-9]|[1-9][0-9]|1[01][0-9]|12[0-5]) from (\S+) means not proven")
 # Names Windows maps to devices whatever the extension, so a pack file must never carry one.
 WINDOWS_DEVICES = frozenset({"con", "prn", "aux", "nul", *(f"com{n}" for n in range(1, 10)),
@@ -517,11 +517,16 @@ def _version_key(version: str) -> tuple[tuple[int, ...], bool]:
     return tuple(parts + [0] * (3 - len(parts))), not prerelease
 
 
-def version_problems(pack: Pack, *, agentsmith: str, python: str) -> list[str]:
-    """Each version the pack needs and this machine does not have."""
+def needs_python(pack: Pack) -> bool:
+    """Whether the pack asks for a Python version or runs a check on {python}."""
+    return "python" in pack.requires or any(PYTHON_WORD.search(command) for _, command in pack.verify)
+
+
+def version_problems(pack: Pack, *, agentsmith: str, python: str | None) -> list[str]:
+    """Each version the pack needs that is higher than what this machine has. No Python at all is not one."""
     return [f"pack {pack.name} needs {name} {pack.requires[key]} or later; this is {name} {have}"
             for key, name, have in (("agentsmith", "AgentSmith", agentsmith), ("python", "Python", python))
-            if key in pack.requires and _version_key(have) < _version_key(pack.requires[key])]
+            if have is not None and key in pack.requires and _version_key(have) < _version_key(pack.requires[key])]
 
 
 def audit_pack(pack: Pack, audit_module: Any) -> None:
@@ -1138,7 +1143,7 @@ def verify_block(pack: Pack) -> str:
 
 
 def with_python(command: str, executable: str, *, windows: bool) -> str:
-    """command with {python} replaced by this interpreter, quoted for cmd.exe or for a POSIX shell."""
+    """command with {python} replaced by the path executable, quoted for cmd.exe or for a POSIX shell."""
     quoted = f'"{executable}"' if windows else shlex.quote(executable)
     return PYTHON_WORD.sub(lambda _: quoted, command)
 
