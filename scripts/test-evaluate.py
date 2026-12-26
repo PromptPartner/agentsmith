@@ -373,7 +373,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(len(records), 18)
         for path in records:
             record = json.loads(path.read_text(encoding="utf-8"))
-            self.assertEqual((record["schema_version"], record["runner_version"]), (4, "8"))
+            self.assertEqual((record["schema_version"], record["runner_version"]), (4, "9"))
             self.assertEqual(record["arm"], {"name": "lean", "tier": "lean", "hooks": False, "hooks_source": None,
                                              "client": record["client"], "model": None})
             self.assertEqual(record["variant"], "base")
