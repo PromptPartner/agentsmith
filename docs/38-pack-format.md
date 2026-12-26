@@ -1,9 +1,9 @@
 # Pack format
 
 A pack is a folder with a file named `agentsmith-pack.toml`. It can add skills, one profile, MCP
-connectors and verify phases to a project. This page is the promise for `schema_version = 1`: a pack
-that follows it installs in every AgentSmith release that reads schema 1. AgentSmith 0.11.0 is the
-first one.
+connectors and verify phases to a project. This page is the promise for `schema_version = 1`.
+AgentSmith 0.11.0 is the first release that reads it. A pack that works with 0.11.0 also installs in every
+later release that reads schema 1. [What the promise covers](#what-the-promise-covers) names the limits.
 
 The format is stable. The commands that use it (`install --pack`, `pack lock`, `audit pack`,
 `export plugin`) are still experimental, so their options and output may change.
