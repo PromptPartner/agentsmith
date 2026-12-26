@@ -10,10 +10,11 @@ been authorized, so the entries are kept here.
   `[scriptblock]::Create`, and runs that. Fix direction: add a form when it is seen in a real plugin. The check
   is no sandbox.
 
-- [ ] 2026-12-26 — Found while testing Windows hooks: `package-unpinned` refuses `cmd /c npx prettier@3.3.3 --write .`,
-  although the version is exact. `config_audit._shell_commands` takes only one word after `/c`, so it sees `npx`
-  alone. `cmd /c "npx prettier@3.3.3 --write ."` passes. Fix direction: for `cmd` and PowerShell, read all words
-  after `/c` and `-Command`. `audit-config` uses the same code.
+- [ ] 2026-12-26 — Found while testing `cmd /c`: `agentsmith audit` and `audit-config` miss a launcher or a shell
+  that an MCP server or hook names by an unquoted Windows path, such as `"command": "C:\\nodejs\\npx.cmd"`. The
+  path loses its backslashes when it is joined with `args`, so `package-unpinned` and `download-execute` do not
+  see the program. `npx`, `npx.cmd`, `cmd.exe` and paths with `/` are read. Fix direction: quote a `command`
+  that is a drive path before the join.
 
 - [x] 2026-12-26 — Found on hosted macOS in PR #132: `test_reading_a_trial_runs_no_command_that_the_trial_configured`
   failed once, because `git commit` had started maintenance in the background and its `maintenance.lock`

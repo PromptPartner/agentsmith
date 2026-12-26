@@ -18,6 +18,9 @@ every later release that reads schema 1. An update installs no pack and changes 
   sends a key file away, or decodes hidden code and runs it), and `mcp-config` or `path-escape` for an Agent
   Plugins MCP server whose working folder (`cwd`) has a wrong form or lies outside the plugin. See
   [the audit](34-artifact-audit.md);
+- `agentsmith audit` and `audit-config` accept `cmd /c npx name@1.2.3`, the usual form on Windows. They reported
+  it as `package-unpinned` before, although the version is exact. They now also find a download that `cmd /c`
+  pipes into a shell when the command is a list of arguments;
 - `audit plugin` reads Agent Plugins 1.1.0 too, with its `hooks.json` (`plugin-hooks`);
 - `agentsmith doctor` no longer reports missing runtime files (`required-runtime-payload-missing`) in a project
   that the standalone program installed.

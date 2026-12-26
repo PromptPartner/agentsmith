@@ -1747,6 +1747,14 @@ MUTANTS: tuple[Mutant, ...] = (
            ((AUDIT, ("PluginTests.test_an_everyday_hook_command_passes",)),)),
     Mutant("audit-mcp-cwd-line-break", ARTIFACT, "(?:/|\\Z))(.*)", "(?:/|$))(.*)",
            ((AUDIT, ("PluginTests.test_a_working_folder_outside_the_plugin_fails",)),)),
+    Mutant("config-audit-cmd-reads-one-word", "config_audit.py", "_windows_line(tokens[at + 1:], separators)", "tokens[at + 1]",
+           (("scripts/test-config-audit.py", ("AuditTests.test_a_windows_launcher_is_read_to_the_end_of_its_line",)),)),
+    Mutant("config-audit-cmd-separator-is-text", "config_audit.py", "part if index % 2 else part and shlex.quote(part)", "part and shlex.quote(part)",
+           (("scripts/test-config-audit.py", ("AuditTests.test_a_windows_launcher_is_read_to_the_end_of_its_line",)),)),
+    Mutant("config-audit-powershell-policy-is-command", "config_audit.py", "[-/]c(?:o[a-z]*)?", "[-/][a-z]*c[a-z]*",
+           (("scripts/test-config-audit.py", ("AuditTests.test_a_quoted_windows_command_line_and_a_path_with_spaces",)),)),
+    Mutant("config-audit-program-path-with-spaces", "config_audit.py", "(?:exe|cmd|bat)$", "(?:none)$",
+           (("scripts/test-config-audit.py", ("AuditTests.test_a_quoted_windows_command_line_and_a_path_with_spaces",)),)),
 )
 
 
