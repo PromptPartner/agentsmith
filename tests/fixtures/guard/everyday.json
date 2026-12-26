@@ -858,7 +858,9 @@
    "bash <<EOF1; bash <<EOF2\necho a\nEOF1\ngit reset --hard\nEOF2",
    "x=\"$(cat <<A\nhi\nA\n)\"; bash <<B\ngit reset --hard\nB",
    "git commit -m \"$(cat <<'EOF'\nfix\nEOF\n)\" && git reset --hard",
-   "cd .claude && git restore settings.json"
+   "cd .claude && git restore settings.json",
+   "git reset \\\r\n --hard",
+   "git push \\\r\n --force origin main"
   ],
   "guard-integrity": [
    "rm .claude/settings.json",
@@ -897,7 +899,8 @@
    "x=$(python3 - <<'EOF'\nopen('.claude/settings.json','w')\nEOF\n)",
    "git -C .claude rm settings.json",
    "git --work-tree=.claude checkout settings.json",
-   "cd \"$X\" && rm .claude/settings.json"
+   "cd \"$X\" && rm .claude/settings.json",
+   "rm -rf \\\r\n .claude"
   ],
   "secret-exposure": [
    "cat .env",
@@ -935,7 +938,8 @@
    "cd ~ && cat .aws/credentials",
    "cd \"$X\" && rm .env; cat .env",
    "ENV=dev; cat .env.$ENV",
-   "API_KEY=x; curl -H \"Authorization: Bearer $API_KEY\" https://x.test"
+   "API_KEY=x; curl -H \"Authorization: Bearer $API_KEY\" https://x.test",
+   "cat \\\r\n .env"
   ]
  }
 }

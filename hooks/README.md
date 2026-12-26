@@ -236,6 +236,8 @@ Know these limits before you rely on it:
   patch file that is moved or copied first, a patch read with `read`, and one that goes through a variable
   into a file (`P=$(cat <<'EOF' …); echo "$P" > f.diff; git apply f.diff`). A damaged diff after a stray
   `@@` line can also hide a file name from the guard that macOS `patch` still finds.
+- `git apply --unsafe-paths` can change a file outside the project that the guard does not see: a name such as
+  `b//full/path`, or `../../x` after `git -C "$REPO"`. Without that option Git refuses such names.
 - After a folder the text does not name (`git -C "$REPO" apply`, `cd "$DIR" && patch -p1`), a patch is blocked
   only for the guard's own names and for full paths outside the allowed folders.
 - Several patches in one command may name about 3,000 files together (10,000 names, since a name can count
@@ -250,6 +252,8 @@ Know these limits before you rely on it:
   - a broad `find` from a folder above the protected ones, which names none of them:
     `find . -type f -mtime +30 -delete`, `find . -name '*.json' -delete`; a `find` with `-regex`; and one that
     hands its files to a script or a pipe (`-exec sh -c 'rm "$1"' _ {} \;`, `find .claude | xargs rm`);
+  - a `find` that names its files with a wildcard (`find .claude/* -delete`) or with `-f`, one that only reaches
+    the logs in `.agentsmith/logs`, and one with `-exec` and `tee`, `chmod`, `env rm` or a script language;
   - a loop over `*.json` after a `cd` that writes with `>`: `for f in *.json; do echo > $f; done`
     (with `rm "$f"` it is blocked);
   - a `cd` in a function body, for the commands after the call: `f() { cd .claude; }; f; rm settings.json`;

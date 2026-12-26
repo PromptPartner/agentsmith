@@ -38,7 +38,9 @@ been authorized, so the entries are kept here.
   backslash with the next one, also in a comment, in single quotes and in a here-document with a quoted
   delimiter, where the shell does not. The command after `# note \` or after a here-document whose last
   line ends in a backslash was not checked. Affected: v0.8.0 to v0.9.1. Fixed: lines are joined where the
-  shell joins them (`tests/fixtures/guard/everyday.json`).
+  shell joins them (`tests/fixtures/guard/everyday.json`). With Windows line ends (backslash, CR, LF) the
+  shells of macOS and Linux do not join, but the source of Git Bash on Windows drops the CR, so such a
+  command is checked in both readings.
 
 - [x] 2026-12-26 — Found in the check for v0.9.1: `scripts/test-evaluate.py` failed now and then with
   "Directory not empty: .git/objects". Git started its maintenance in the background after a commit and

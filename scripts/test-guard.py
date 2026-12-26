@@ -8,6 +8,7 @@ act on.
 """
 import _fixture_git  # first: keeps every Git fixture out of an inherited repository
 _fixture_git.isolate()
+import contextlib
 import copy
 import hashlib
 import io
@@ -779,15 +780,33 @@ class PatchCommandTests(GuardFixture):
 class WindowsPathTests(GuardFixture):
     """Windows puts a drive in front of /folder, also when this test runs on another system."""
 
-    def windows_hits(self, command):
+    @contextlib.contextmanager
+    def windows(self):
         paths = types.SimpleNamespace(**{name: getattr(ntpath, name) for name in (
             "isabs", "join", "normpath", "normcase", "dirname", "basename", "splitdrive")})
         paths.expanduser = lambda path: re.sub(r"^~", lambda _: "C:/Users/user", path)
         paths.realpath = ntpath.normpath
         system = types.SimpleNamespace(path=paths, sep="\\", name="nt", environ={})
-        policy = self.compiled()
         with mock.patch.object(guard_core, "os", system):
+            yield
+
+    def windows_hits(self, command):
+        policy = self.compiled()
+        with self.windows():
             return guard_core._followed_hits(policy, command, "D:\\work\\project")
+
+    def test_a_patch_on_a_full_path_without_a_drive_is_outside(self):
+        # ntpath does not call /etc/x absolute: Windows takes it from the root of the current drive.
+        policy = {**self.compiled(), "allow_roots": ["D:\\work\\project"]}
+        for name, here, outside in (("/etc/x", guard_core._UNKNOWN_DIR, True), ("/etc/x", "D:\\work\\project", True),
+                                    ("C:/etc/x", guard_core._UNKNOWN_DIR, True), ("src/x", guard_core._UNKNOWN_DIR, False),
+                                    ("/work/project/x", "D:\\work\\project", False),
+                                    ("src/x", "D:\\work\\project", False)):
+            with self.subTest(name=name, here=here), self.windows():
+                simple = guard_core.Simple(
+                    ("patch", "-p0"), (), (), patch=(f"--- {name}\n+++ {name}\n@@ -1 +1 @@\n-a\n+b\n",))
+                hits = guard_core._patch_hits(policy, simple, here, "D:\\work\\project", {}, {})
+                self.assertEqual([hit[0] for hit in hits], ["outside-write"] if outside else [])
 
     def test_a_guard_file_in_a_folder_the_text_does_not_name_is_denied(self):
         for command in ('cd "$ANY" && rm guard-policy.json', 'cd "$X" && rm -f settings.local.json',

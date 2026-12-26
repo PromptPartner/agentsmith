@@ -204,6 +204,8 @@ def decide(policy: dict[str, Any], event: Any) -> Decision:
     hits: list[tuple[str, str, str]] = []  # (rule_id, action, detail)
     if kind == "shell":
         hits = _shell_hits(policy, event["command"], cwd)
+        if "\\\r\n" in event["command"]:  # Git Bash on Windows drops the CR and joins the lines
+            hits = [*hits, *_shell_hits(policy, event["command"].replace("\r\n", "\n"), cwd)]
     elif kind in ("edit", "write"):
         hits = _write_hits(policy, event["path"], cwd)
     elif kind == "read" and rules["secret-exposure"] != "off":
@@ -1876,9 +1878,10 @@ def _patch_hits(policy: dict[str, Any], simple: Simple, here: str | None, cwd: s
     for path in (os.path.join(start, name) for start in folders for name in (names or [""])):
         if path.casefold() in _DEVICES:
             continue
-        absolute = os.path.isabs(os.path.expanduser(path))
-        if (absolute or here not in (None, _UNKNOWN_DIR)) and _outside_roots(
-                path, None if absolute else here, policy["allow_roots"]):
+        # Windows does not call /etc/x absolute: it lies on the drive of the current folder.
+        base = None if here == _UNKNOWN_DIR or os.path.isabs(os.path.expanduser(path)) else here
+        full = os.path.isabs(os.path.expanduser(path)) or path.startswith(("/", os.sep))
+        if (full or base) and _outside_roots(path, base, policy["allow_roots"]):
             return [("outside-write", level, "its patch changes files outside the allowed folders")]
     return []
 
