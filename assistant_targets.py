@@ -228,6 +228,15 @@ def openclaw_workspace(host: Host, place: Place) -> Path:
     return _setting(host, "OPENCLAW_WORKSPACE_DIR") or place.home / "workspace"
 
 
+def _unreadable(place: Place) -> bool:
+    """Whether openclaw.json is there but is not the strict JSON that AgentSmith can change."""
+    try:
+        load_json(_read(place.config) or b"{}")
+    except NotEditable:
+        return True
+    return False
+
+
 def resolve_target(host: Host, place: Place, named: str | None) -> Path:
     if place.agent == "hermes":
         target = Path(named or os.getcwd())
@@ -537,8 +546,11 @@ def manual_remove(place: Place, owned: dict[str, Any], *, guard_only: bool) -> s
         if owned.get("plugin"):
             names += [f"plugins.entries.{PLUGIN}", f"{owned['plugin']} in plugins.load.paths"]
         return "Remove by hand: " + ", ".join(names)
-    commands = [f"hermes plugins disable {PLUGIN}", *(f"hermes mcp remove {name}" for name in servers)]
-    return "Run: " + "; ".join(commands)
+    # Not "hermes plugins disable": it fails when the plugin's folder is gone, and by then it is.
+    steps = [f'Delete the line "- {PLUGIN}" under plugins: enabled: in it']
+    if servers:
+        steps.append("Run: " + "; ".join(f"hermes mcp remove {name}" for name in servers))
+    return ". ".join(steps)
 
 
 # --- the plugins ------------------------------------------------------------------------------------
@@ -691,7 +703,42 @@ def plugin_files(agent: str, command: list[str], workspace: Path) -> dict[str, b
 
 # --- plans ------------------------------------------------------------------------------------------
 
-def plan_guard(host: Host, place: Place, target: Path, recorded: dict[str, Any]) -> tuple[list[Change], dict[str, str]]:
+def _guarded_paths(places: Iterable[Place]) -> dict[str, list[str]]:
+    """What a guard policy lists for these assistants."""
+    protected: list[str] = []
+    secret: list[str] = []
+    for place in places:
+        protected += [str(place.home), str(place.config), str(place.home / ".env")]  # the folder: nobody moves it away
+        if place.agent == "hermes":
+            protected += [str(place.home / "plugins"), str(place.home / "active_profile")]
+        secret.append(str(place.config))  # it holds tokens
+    return {"protected_paths": list(dict.fromkeys(protected)), "secret_paths": list(dict.fromkeys(secret))}
+
+
+def _recorded_place(assistants: dict[str, Any], agent: str) -> Place | None:
+    entry = assistants.get(agent)
+    return Place(agent, Path(entry["home"]), Path(entry["config"])) if entry else None
+
+
+def _other(agent: str) -> str:
+    return next(name for name in ASSISTANTS if name != agent)
+
+
+def _unprotected(assistants: dict[str, Any], agent: str) -> str | None:
+    """The folder of the other installed assistant when the guard policy of this one does not list it."""
+    entry, place = assistants.get(agent), _recorded_place(assistants, _other(agent))
+    if not entry or not entry["guard"] or not place:
+        return None
+    try:
+        policy = json.loads((_read(Path(entry["guard"]["policy"])) or b"").decode("utf-8"))
+        listed = all(path in policy.get(key, []) for key, paths in _guarded_paths([place]).items() for path in paths)
+    except (AssistantError, OSError, ValueError, AttributeError, TypeError):
+        return None  # doctor names a missing or damaged policy itself
+    return None if listed else str(place.home)
+
+
+def plan_guard(host: Host, place: Place, target: Path, recorded: dict[str, Any],
+               assistants: dict[str, Any]) -> tuple[list[Change], dict[str, str]]:
     """The runtime, the policy and the plugin. An existing policy keeps the person's rules. A plugin file
     that AgentSmith did not write stops the run, because the install would replace somebody's work."""
     changes: list[Change] = []
@@ -702,10 +749,12 @@ def plan_guard(host: Host, place: Place, target: Path, recorded: dict[str, Any])
         if current != data:
             changes.append(Change(runtime / name, current, data, "runtime"))
     policy = policy_path(host, place.agent)
-    protected = [str(place.home), str(place.config), str(place.home / ".env")]  # the folder: nobody moves it away
-    if place.agent == "hermes":
-        protected += [str(place.home / "plugins"), str(place.home / "active_profile")]
-    listed = {"protected_paths": protected, "secret_paths": [str(place.config)]}  # the config holds tokens
+    # Both assistants: one of them could otherwise switch off the guard of the other.
+    other = _other(place.agent)
+    places = [place, _recorded_place(assistants, other)]
+    with contextlib.suppress(AssistantError):  # it cannot be located, for example in an unusual profile
+        places.append(locate(host, other))
+    listed = _guarded_paths(item for item in places if item)
     before = _read(policy)
     if before is None:
         data = guard_install.render_policy({**guard_install.default_policy("global", None), **listed})
@@ -1068,7 +1117,13 @@ def install(host: Host, agent: str, *, target: str | None, profiles: list[str], 
     place = locate(host, agent)
     if not place.home.is_dir():
         raise AssistantError(f"{place.home} does not exist. Install {NAMES[agent]} and run its set-up first.")
-    folder = resolve_target(host, place, target)
+    try:
+        folder = resolve_target(host, place, target)
+    except AssistantError:
+        if agent == "openclaw" and target is None and (mcp or with_guard) and _unreadable(place):
+            host.say(f"AgentSmith cannot change {place.config} either. After the install with --target, do this by hand. "
+                     + manual_add(place, host.servers(mcp) if mcp else {}, str(plugin_folder(host, place)) if with_guard else None))
+        raise
     _, assistants = load_record(host)
     known = json.loads(json.dumps(assistants))
     entry = assistants.get(agent) or {"home": str(place.home), "config": str(place.config), "targets": {}, "files": {},
@@ -1080,7 +1135,7 @@ def install(host: Host, agent: str, *, target: str | None, profiles: list[str], 
     changes: list[Change] = []
     guard = entry["guard"]
     if with_guard:
-        added, guard = plan_guard(host, place, folder, entry["files"])
+        added, guard = plan_guard(host, place, folder, entry["files"], assistants)
         changes += added
     rules = folder / "AGENTS.md"
     before = _read(rules)
@@ -1129,6 +1184,10 @@ def install(host: Host, agent: str, *, target: str | None, profiles: list[str], 
         backups = _commit(host, roots, known, agent, changes, record)
         if guard:
             _log_folder(host)
+        other = _other(agent)
+        if _unprotected({**assistants, agent: entry}, other):
+            host.warn(f"The guard of {NAMES[other]} does not protect {place.home} yet. Run: "
+                      + _install_command(other, "--with-guard", target=min(assistants[other]["targets"])))
         _delete_backups(host, [name for path, name in backups.items() if path in untouched])
     _announce(host, changes, dry_run)
     if manual:
@@ -1354,7 +1413,7 @@ def inspect(host: Host, agent: str) -> dict[str, Any]:
                 f"Run: {_install_command(agent, '--with-skills', target=report['targets'][0])}")
     raw = _read(place.config)
     data: dict[str, Any] = {}
-    enabled = False
+    enabled: bool | None = False
     try:
         if raw is not None:
             if agent == "openclaw":
@@ -1368,20 +1427,25 @@ def inspect(host: Host, agent: str) -> dict[str, Any]:
             else:
                 enabled = yaml_enabled(_config_text(raw))
     except NotEditable as exc:
+        enabled = None  # nobody knows, so doctor does not say that calls run without the guard
         finding("assistant-config-unreadable", f"{place.config} cannot be checked: {exc}.", "Check it in the tool itself.")
     if entry["guard"]:
-        report["guard"] = {"state": "active", **entry["guard"]}
+        report["guard"] = {"state": "unknown" if enabled is None else "active", **entry["guard"]}
         _inspect_guard(host, place, entry, enabled, finding)
         if any("guard" in item["code"] or "plugin" in item["code"] for item in warnings
                if item["code"] != "guard-runtime-outdated"):
             report["guard"]["state"] = "broken"
+        unprotected = _unprotected(assistants, agent)
+        if unprotected:
+            finding("assistant-other-home-unprotected", f"The guard of {NAMES[agent]} does not protect {unprotected}, the "
+                    f"folder of {NAMES[_other(agent)]}.", f"Run: {_install_command(agent, '--with-guard', target=report['targets'][0])}")
     return report
 
 
-def _inspect_guard(host: Host, place: Place, entry: dict[str, Any], enabled: bool, finding: Callable[..., None]) -> None:
+def _inspect_guard(host: Host, place: Place, entry: dict[str, Any], enabled: bool | None, finding: Callable[..., None]) -> None:
     agent, name = place.agent, NAMES[place.agent]
     repair = f"Run: {_install_command(agent, '--with-guard', target=min(entry['targets']))}"
-    if not enabled:
+    if enabled is False:
         finding("assistant-guard-not-enabled", f"{place.config} does not switch the plugin {PLUGIN} on, so {name} runs "
                 "tool calls without the guard.",
                 f"Run: hermes plugins enable {PLUGIN}" if agent == "hermes" else repair)

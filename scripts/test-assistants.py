@@ -225,6 +225,13 @@ class OpenClawTests(Fixture):
                 self.assertIn("context7", result.stdout)
                 self.assertIn(PLUGIN, result.stdout)
 
+    def test_an_unreadable_config_without_a_target_still_shows_the_text_to_add(self):
+        self.config.write_text('{\n  // mine\n  "a": 1\n}\n', encoding="utf-8")
+        result = self.refused("install", "--agent", "openclaw", "--with-mcp", "context7", "--with-guard", says="--target")
+        self.assertIn('"context7"', result.stdout)
+        self.assertIn(f'"{PLUGIN}"', result.stdout)
+        self.assertNotIn(PLUGIN, self.refused("install", "--agent", "openclaw", says="--target").stdout)
+
     def test_a_foreign_server_and_a_switched_off_plugin_system_are_never_overridden(self):
         for change in ({"mcp": {"servers": {"context7": {"command": "mine"}}}}, {"plugins": {"enabled": False}},
                        {"plugins": {"deny": [PLUGIN]}}, {"plugins": []}):
@@ -352,7 +359,7 @@ class HermesTests(Fixture):
         result = self.run_core("install", "--agent", "hermes", "--uninstall")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertEqual(self.yaml.read_text(encoding="utf-8"), text)
-        self.assertIn(f"hermes plugins disable {PLUGIN}", result.stdout)
+        self.assertIn(f"Delete the line \"- {PLUGIN}\"", result.stdout)
         self.assertFalse((self.hermes / "plugins" / PLUGIN).exists())
 
     def test_uninstall_takes_an_intact_block_out_of_an_edited_file(self):
@@ -418,7 +425,8 @@ class HermesTests(Fixture):
         self.ok("install", "--agent", "hermes", "--with-guard")
         result = self.run_core("install", "--agent", "hermes", "--uninstall")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn(f"hermes plugins disable {PLUGIN}", result.stdout)
+        self.assertIn(f"Delete the line \"- {PLUGIN}\"", result.stdout)
+        self.assertNotIn("Run: hermes plugins disable", result.stdout)  # fails once the plugin is gone
 
 
 class SafetyTests(Fixture):
@@ -942,10 +950,40 @@ class PluginTests(Fixture):
         self.hermes_plugin()
         policy = self.home / ".agentsmith" / "guard-policy-hermes.json"
         content = json.loads(policy.read_text(encoding="utf-8"))
-        self.assertEqual(content.pop("secret_paths"), [str(self.yaml)])
+        self.assertEqual(content.pop("secret_paths"), [str(self.yaml), str(self.config)])
         policy.write_text(json.dumps(content), encoding="utf-8")
         self.ok("install", "--agent", "hermes", "--with-guard")
-        self.assertEqual(json.loads(policy.read_text(encoding="utf-8"))["secret_paths"], [str(self.yaml)])
+        self.assertEqual(json.loads(policy.read_text(encoding="utf-8"))["secret_paths"], [str(self.yaml), str(self.config)])
+
+    def test_each_guard_protects_the_other_assistant_too(self):
+        module = self.hermes_plugin()  # OpenClaw is not installed with AgentSmith here
+        for tool, args in (("write_file", {"path": str(self.config), "content": "x"}), ("terminal", {"command": f"mv '{self.state}' x"}),
+                           ("read_file", {"path": str(self.config)})):
+            with self.subTest(tool=tool):
+                self.assertEqual((self.hermes_call(module, tool, **args) or {}).get("action"), "block")
+        self.assertIsNone(self.hermes_call(module, "write_file", path=str(self.workspace / "notes.md"), content="x"))
+        self.openclaw("--with-guard")
+        policy = json.loads((self.home / ".agentsmith" / "guard-policy-openclaw.json").read_text(encoding="utf-8"))
+        self.assertLessEqual({str(self.hermes), str(self.yaml), str(self.hermes / "plugins"), str(self.state)},
+                             set(policy["protected_paths"]))
+        self.assertEqual(policy["secret_paths"], [str(self.config), str(self.yaml)])
+
+    def test_a_home_that_moved_later_is_named_until_the_other_guard_knows_it(self):
+        self.openclaw("--with-guard")
+        moved = self.base / "moved hermes"
+        moved.mkdir()
+        (moved / "config.yaml").write_text(HERMES_CONFIG, encoding="utf-8")
+        self.env["HERMES_HOME"] = str(moved)
+        result = self.ok("install", "--agent", "hermes", "--with-guard")
+        self.assertIn("The guard of OpenClaw does not protect", result.stdout + result.stderr)
+        self.env["HERMES_HOME"] = str(self.hermes)  # doctor uses the recorded folder
+        self.assertEqual(self.codes("openclaw"), {"assistant-other-home-unprotected"})
+        self.assertEqual(self.doctor("openclaw")["guard"]["state"], "active")
+        self.openclaw("--with-guard")
+        self.assertEqual(self.codes("openclaw"), set())
+        policy = (self.home / ".agentsmith" / "guard-policy-openclaw.json").read_bytes()
+        self.openclaw("--with-guard")
+        self.assertEqual((self.home / ".agentsmith" / "guard-policy-openclaw.json").read_bytes(), policy)
 
     def test_hermes_blocks_when_the_check_cannot_run(self):
         module = self.hermes_plugin()
@@ -1041,6 +1079,14 @@ class DoctorTests(Fixture):
         report = self.doctor("openclaw")
         self.assertEqual((report["state"], report["guard"]["state"], report["warnings"]), ("installed", "active", []))
         self.ok("doctor", "--agent", "openclaw", "--strict")
+
+    def test_a_configuration_that_cannot_be_read_is_not_called_unguarded(self):
+        self.openclaw("--with-guard")
+        self.config.write_text("// mine\n" + self.config.read_text(encoding="utf-8"), encoding="utf-8")
+        report = self.doctor("openclaw")
+        self.assertEqual([item["code"] for item in report["warnings"]], ["assistant-config-unreadable"])
+        self.assertEqual(report["guard"]["state"], "unknown")
+        self.assertEqual(self.run_core("doctor", "--agent", "openclaw", "--strict").returncode, 1)
 
     def test_each_way_the_guard_stops_working_is_named(self):
         self.openclaw("--with-guard")

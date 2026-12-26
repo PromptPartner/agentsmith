@@ -39,7 +39,8 @@ The Python standard library cannot rewrite YAML or commented JSON without losing
 AgentSmith edits a configuration only when that is safe:
 
 - **`openclaw.json`** must be strict JSON. With comments or trailing commas, AgentSmith leaves the file
-  alone and prints the text to add.
+  alone and prints the text to add. It cannot read the workspace from such a file either, so name it with
+  `--target`. Doctor then reports that it cannot check whether the plugin is on.
 - **`config.yaml`** only gets one marked block at its end, and only when the file does not have those
   settings yet. Otherwise AgentSmith prints the text to add, or the command
   `hermes plugins enable agentsmith-guard`. Expect this step if you have used Hermes before.
@@ -48,6 +49,10 @@ Before a skill is copied, the [artifact audit](34-artifact-audit.md) checks it. 
 stops the install.
 
 ## The guard
+
+Each policy also protects the folder of the other assistant, so OpenClaw cannot switch off the guard of
+Hermes, and the other way round. When one of the folders moves later, the install and doctor name the
+command that updates the other policy.
 
 The plugins send each tool call to the same policy as the
 [tool-call guard](../hooks/README.md#tool-call-guard) for coding agents. A call runs only when the check
@@ -121,9 +126,12 @@ until the last of the two is removed.
 
 When AgentSmith cannot edit `openclaw.json`, it stops before it removes anything. This happens when the
 file has comments, or when `OPENCLAW_CONFIG_READONLY` or `OPENCLAW_NIX_MODE` is set. The message names the
-file and the entries to take out. Take them out, then run the command again. Hermes rewrites `config.yaml`
-when it starts, so its uninstall often ends with one command for you:
-`hermes plugins disable agentsmith-guard`.
+file and the entries to take out. Take them out, then run the command again.
+
+Hermes rewrites `config.yaml` when it starts, so its uninstall often leaves one step for you: delete the
+line `- agentsmith-guard` under `plugins:` and `enabled:` in that file. You can also run
+`hermes plugins disable agentsmith-guard` yourself before the uninstall. After it, that command fails,
+because the plugin is gone.
 
 AgentSmith keeps copies of the files it changed in `~/.agentsmith/assistant-backups/`. On macOS
 and Linux only you can read that folder. On Windows AgentSmith sets no access rights, so the folder has
