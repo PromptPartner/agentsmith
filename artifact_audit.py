@@ -667,7 +667,13 @@ _RUNS_ANOTHER = frozenset({"env", "command", "builtin", "exec", "nohup", "nice",
 _VALUE_OPTIONS = frozenset({"-n", "-u", "-k", "-s", "-I", "-P", "-L"})
 _RAISES_RIGHTS = frozenset({"sudo", "doas", "pkexec", "runas", "su"})
 _HOME_OR_ROOT = re.compile(r"(?i)(?:~\w*|\$HOME|\$\{HOME(?::?[?-][^}]*)?\}|\$env:(?:USERPROFILE|HOME|HOMEPATH|SystemDrive)"
-                           r"|%(?:USERPROFILE|HOMEPATH|SystemDrive)%|[a-z]:|/(?:home|Users)(?:/[^/]+)?|/root|/)[\\/.*]*")
+                           r"|%(?:USERPROFILE|HOMEPATH|SystemDrive)%|[a-z]:(?:[\\/]Users(?:[\\/][^\\/]+)?)?|/(?:home|Users)(?:/[^/]+)?|/root|/)[\\/.*]*")
+# A path as cmd and PowerShell write it. Outside quotes a POSIX shell drops each backslash, and with it the folders.
+_WINDOWS_PATH = re.compile(r"(?i)(?:(?:%\w+%){1,2}|\$HOME|\$\{HOME\}|\$env:\w+|\$\{env:\w+\}|~|\b[a-z]:|\.(?:ssh|gnupg|aws|kube|docker))"
+                           r"(?:\\+[^\s\\\"'|;&<>()]+)+")
+_POWERSHELL_RUN = re.compile(r"(?i)(?:iex|invoke-expression)\b")
+# With one of these, `find` picks out some files; without any it takes the whole folder.
+_FIND_WHOLE = frozenset({"-type", "-mindepth", "-maxdepth", "-depth", "-xdev", "-mount", "-print", "-print0"})
 _WHOLE_FOLDER = re.compile(r"[./\\]*\*?")
 _NETWORK = frozenset({"curl", "wget", "nc", "ncat", "netcat", "socat", "ssh", "ftp", "telnet", "http", "https", "xh", "scp",
                       "rsync", "invoke-webrequest", "invoke-restmethod", "iwr", "irm"})
@@ -701,6 +707,11 @@ def _key_file(word: str) -> bool:
     return (".gnupg" in parts or bool(_KEY_NAME.fullmatch(name)) or parts[-2:] in _KEY_PLACES or _env_file(path))
 
 
+def _remote(word: str) -> bool:
+    """Whether scp and rsync read a word as host:path; C:/x and $env:NAME/x are paths on this machine."""
+    return bool(re.match(r"(?!\$env:|\$\{env:)[^/:]{2,}:", word, re.I))
+
+
 class _HookCommand:
     """What a hook command does that no hook should. A bounded reading of shell text, not a shell."""
 
@@ -710,7 +721,7 @@ class _HookCommand:
         if len(command) > LEXER_LIMIT:
             self.reasons["is too long to check"] = None
             return
-        self.read(command)
+        self.read(_WINDOWS_PATH.sub(lambda path: re.sub(r"\\+", "/", path.group()), command))
 
     def read(self, text: str, depth: int = 0) -> list[list[str]]:
         """Judge every command in text; return them, those in substitutions included."""
@@ -730,9 +741,13 @@ class _HookCommand:
             for words in commands:
                 name = _program_name(words[0])
                 self.judge(name, words[1:])
-                if name in _HOOK_SHELLS | _POWERSHELLS | {"cmd"}:
+                if name in _POWERSHELLS:
+                    start = next((index for index, word in enumerate(words) if index and re.fullmatch(r"-c(?:o[a-z]*)?", word.casefold())), None)
+                    # Without -Command, the first word that is no option is the command.
+                    nested += self.read(" ".join(words[start + 1:]) if start else next((word for word in words[1:] if " " in word), ""), depth + 1)
+                elif name in _HOOK_SHELLS | {"cmd"}:
                     for index, word in enumerate(words[1:-1], 1):
-                        if re.fullmatch(r"-[a-z]*c[a-z]*", word) or word.casefold() in ("/c", "-command"):
+                        if re.fullmatch(r"-[a-z]*c[a-z]*", word) or word.casefold() == "/c":
                             nested += self.read(words[index + 1] if name in _HOOK_SHELLS else " ".join(words[index + 1:]), depth + 1)
                             break
                 elif name == "eval":
@@ -836,6 +851,8 @@ class _HookCommand:
                 if target and not target.startswith("-") and (_HOME_OR_ROOT.fullmatch(target)
                                                               or self.at_home and _WHOLE_FOLDER.fullmatch(target)):
                     self.reasons["deletes the home folder or the whole disk"] = None
+        if name == "find" and self.finds_all_of_home(rest):
+            self.reasons["deletes the home folder or the whole disk"] = None
         if name in _POWERSHELLS and any(re.fullmatch(r"-(?:e|ec|en[a-z]*)", word) for word in options):
             self.reasons["decodes hidden code and runs it"] = None
         if _INTERPRETER.fullmatch(name):
@@ -847,6 +864,17 @@ class _HookCommand:
                             or call and _CODE_SOURCE.search(code, call.end())):
                         self.reasons["runs code that it downloads or decodes"] = None
                     break
+
+    def finds_all_of_home(self, rest: list[str]) -> bool:
+        """`find ~ -delete`, but not `find ~ -name .DS_Store -delete`."""
+        action = next((index for index, word in enumerate(rest) if word == "-delete" or word in ("-exec", "-execdir")
+                       and _program_name("".join(rest[index + 1:index + 2])) == "rm"), None)
+        if action is None:
+            return False
+        words = [word for word in rest[:action] if word not in ("-H", "-L", "-P")]
+        first = next((index for index, word in enumerate(words) if word.startswith(("-", "!", "("))), len(words))
+        return (all(word in _FIND_WHOLE for word in words[first:] if word.startswith(("-", "!", "(")))
+                and any(_HOME_OR_ROOT.fullmatch(word) or self.at_home and _WHOLE_FOLDER.fullmatch(word) for word in words[:first] or ["."]))
 
     def sends_key(self, commands: list[list[str]], nested: list[list[str]]) -> None:
         senders = [words for words in commands if _program_name(words[0]) in _NETWORK]
@@ -864,13 +892,15 @@ class _HookCommand:
                     if not skip and not word.startswith("-"):
                         operands.append(word)
                     skip = word in ("-i", "-F", "-o", "-e", "-P", "-J")
-                if operands and re.match(r"[^/]*:", operands[-1]):
-                    sent += [word for word in operands[:-1] if not re.match(r"[^/]*:", word)]
+                if operands and _remote(operands[-1]):
+                    sent += [word for word in operands[:-1] if not _remote(word)]
                 continue
             for index, word in enumerate(words[1:], 1):
                 option, _, value = word.partition("=")
                 if _UPLOAD_OPTION.fullmatch(option):
                     sent += [value, *words[index + 1:index + 2]]
+                elif word.startswith("-T"):
+                    sent.append(word[2:])
                 elif "@" in word:
                     sent.append(word.partition("@")[2])
         if any(_key_file(word) for word in sent):
@@ -878,7 +908,7 @@ class _HookCommand:
 
     @staticmethod
     def pipes_decoded(commands: list[list[str]]) -> bool:
-        """`... | base64 -d | sh`: a decoder, and after it a program that runs its input."""
+        """`... | base64 -d | sh`: a decoder, and after it a program that runs its input. Also PowerShell's `iex (...)`."""
         decoded = False
         for words in commands:
             name = _program_name(words[0])
@@ -886,6 +916,8 @@ class _HookCommand:
                     word.startswith("-") and not _INLINE_OPTION.fullmatch(word) for word in words[1:]):
                 return True
             decoded = decoded or bool(_DECODE.search(" ".join(words)))
+            if decoded and _POWERSHELL_RUN.match(words[0]):
+                return True
         return False
 
     def runs_decoded_file(self, commands: list[list[str]]) -> None:
@@ -897,10 +929,9 @@ class _HookCommand:
                 self.reasons["decodes hidden code and runs it"] = None
             if _DECODE.search(" ".join(words)):
                 for index, word in enumerate(words):
-                    if re.fullmatch(r">>?", word) or word == "-o":
-                        written |= {following.removeprefix("./") for following in words[index + 1:index + 2]}
-                    elif word.startswith(">"):
-                        written.add(word.lstrip(">").removeprefix("./"))
+                    name = "" if word == "-o" else word.rpartition(">")[2] if ">" in word else None
+                    if name is not None:
+                        written |= {following.removeprefix("./") for following in ([name] if name else words[index + 1:index + 2])}
 
 
 class _Audit:

@@ -1733,6 +1733,18 @@ MUTANTS: tuple[Mutant, ...] = (
            ((PACKS, ("StandaloneTests.test_doctor_asks_only_for_the_files_that_this_program_writes",)),)),
     Mutant("standalone-doctor-forgets-the-guard", "agentsmith.py", "for relative in GUARD_RUNTIME_FILES if relative in paths]", "for relative in ()]",
            ((PACKS, ("StandaloneTests.test_doctor_asks_only_for_the_files_that_this_program_writes",)),)),
+    Mutant("audit-hook-windows-path-loses-its-folders", ARTIFACT, 'lambda path: re.sub(r"\\\\+", "/", path.group())', "lambda path: path.group()",
+           ((AUDIT, ("PluginTests.test_a_dangerous_windows_hook_command_fails",)),)),
+    Mutant("audit-hook-powershell-decode-and-run", ARTIFACT, "if decoded and _POWERSHELL_RUN.match(words[0]):", "if False:",
+           ((AUDIT, ("PluginTests.test_a_dangerous_windows_hook_command_fails",)),)),
+    Mutant("audit-hook-powershell-decode-to-a-file-refused", ARTIFACT, "if decoded and _POWERSHELL_RUN.match(words[0]):", "if decoded and '::' in words[0]:",
+           ((AUDIT, ("PluginTests.test_an_everyday_windows_hook_command_passes",)),)),
+    Mutant("audit-hook-drive-letter-is-a-host", ARTIFACT, "[^/:]{2,}:\", word, re.I)", "[^/:]+:\", word, re.I)",
+           ((AUDIT, ("PluginTests.test_a_dangerous_windows_hook_command_fails",)),)),
+    Mutant("audit-hook-find-home-delete", ARTIFACT, 'if name == "find" and self.finds_all_of_home(rest):', "if False:",
+           ((AUDIT, ("PluginTests.test_a_dangerous_hook_command_fails",)),)),
+    Mutant("audit-hook-find-by-name-refused", ARTIFACT, "all(word in _FIND_WHOLE for word in words[first:]", "all(True for word in words[first:]",
+           ((AUDIT, ("PluginTests.test_an_everyday_hook_command_passes",)),)),
 )
 
 
