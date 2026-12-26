@@ -19,6 +19,62 @@ been authorized, so the entries are kept here.
   direction: accept both versions, require `mcp.json` and `hooks.json` to name the version
   `plugin.json` names, and check hook commands like the hooks of a Claude plugin.
 
+- [x] 2026-12-26 — Found in review: the guard missed a file header with spaces in front of it in a Codex
+  patch. Codex trims the line before it reads it, so a patch with one harmless header and one indented
+  `*** Update File: .codex/config.toml` could change a file the guard protects, or a file outside the
+  project (reproduced with the patch program of Codex 0.180.0). Affected: Codex in v0.8.0, v0.9.0 and
+  v0.9.1. Fixed: the guard reads headers as Codex does. After an update header only the end of a line is
+  trimmed, so an indented header there is a line of the file and passes; anywhere else both ends are. A
+  patch with an unknown `***` line is refused (`scripts/test-guard.py`, vectors `codex-patch-*`).
+
+- [x] 2026-12-26 — Found in review: the guard did not read a Codex patch that runs through the shell.
+  `apply_patch '<patch>'`, `cat <<'EOF' | apply_patch` and `apply_patch <<'EOF' && echo done` could change
+  a protected file or a file outside the project. Affected: v0.8.0 to v0.9.1. Fixed: the shell check uses
+  the same patch reader as the tool, from the folder a `cd` leads to. It also finds the patch in a
+  variable, in a file the same command writes, and in `bash -c 'apply_patch "$0"' '<patch>'`
+  (`scripts/test-guard.py`, `tests/fixtures/guard/everyday.json`).
+
+- [x] 2026-12-26 — Found in review: the guard did not read a diff given to `patch` or `git apply`, so
+  `git apply <<'EOF'` with a diff on `.claude/settings.json` was allowed. Affected: v0.8.0 to v0.9.1.
+  Fixed: the names in `---`, `+++`, `diff --git`, `Index:`, rename and copy lines are checked, with `-p`,
+  `-d`, `--directory` and a file name given to `patch`. A second review found that a hunk header in front of
+  the diff still hid it, and that `--check --apply`, `--dir=` and a here-document after `( )`, `{ }` or `fi`
+  were not read; that was fixed before the release. After that, the reader was compared with Apple `patch`
+  2.0 and `git apply` in about 48,000 runs on random diffs, with such headers and mail text mixed in. About
+  20,000 runs changed a file. The reader missed a file in two of them, both with Apple `patch`: a stray hunk
+  header came first, and a damaged diff followed it. That case is still open. GNU `patch` was not run. The forms that still pass are in `hooks/README.md`.
+
+- [x] 2026-12-26 — Found in review: in Claude Code, a Grep with `glob: ".env"`, an Artifact upload
+  (`file_path`, `file_paths`) and a Projects upload (`local_path`) of a secret file were allowed, and so was
+  Artifact `out_dir` in a protected folder or outside the project. Affected: v0.8.0 to v0.9.1. Fixed: the
+  first three count as reads and `out_dir` as a write (field names from `sdk-tools.d.ts` of the Claude
+  Agent SDK, read 2026-12-26; vectors `claude-grep-glob-*`, `claude-artifact-*`, `claude-projects-*`).
+
+- [x] 2026-12-26 — Found while building the patch reader: the guard joined every line that ends in a
+  backslash with the next one, also in a comment, in single quotes and in a here-document with a quoted
+  delimiter, where the shell does not. The command after `# note \` or after a here-document whose last
+  line ends in a backslash was not checked. Affected: v0.8.0 to v0.9.1. Fixed: lines are joined where the
+  shell joins them (`tests/fixtures/guard/everyday.json`). With Windows line ends (backslash, CR, LF) the
+  shells of macOS and Linux do not join, but the source of Git Bash on Windows drops the CR, so such a
+  command is checked in both readings.
+
+- [x] 2026-12-26 — Found in the check for v0.9.1: `scripts/test-evaluate.py` failed now and then with
+  "Directory not empty: .git/objects". Git started its maintenance in the background after a commit and
+  still wrote while the test removed the trial repository. Fixed: `evaluate.py` turns `maintenance.auto`
+  and `gc.auto` off in the repositories it makes (`scripts/test-evaluate.py`).
+
+- [x] 2026-12-26 — Found in review: `find .claude -delete` and `find .claude -type f -exec rm {} +` were
+  allowed in Claude Code and Codex, while `rm -rf .claude` was blocked. The same held for `.codex` and
+  `.agentsmith`, for `find . -name settings.json -delete`, and after a `cd`. The words `\(`, `\)` and `\;` also
+  cut a find into separate commands, so what followed them was not read. Affected: v0.8.0 to v0.9.1. Fixed:
+  the guard works out whether the tests of a find can match a protected file. Compared with the find of
+  macOS on random commands in a throwaway folder; the misses were broad finds from the project folder, such as
+  `find . -type f -mtime +30 -delete`, which still pass (`hooks/README.md`). GNU find was not run.
+
+- [ ] 2026-12-26 — Found in review: in Codex, `write_stdin` types text into a shell that is already open,
+  and Codex sends no hook for it. A command given that way is not checked, in every version with the guard.
+  Not fixable in the guard: it needs a hook from Codex. `hooks/README.md` lists it with the forms that pass.
+
 - [ ] 2026-12-25 — Found in review: two forms of a write to a protected file that the guard allows, and one
   harmless form it blocks. (1) On Windows, a Git Bash drive path to a file that is protected only by its
   full path, such as `rm /d/cx/hooks.json` when `CODEX_HOME` is `D:\cx`; `rm D:/cx/hooks.json` is blocked.
