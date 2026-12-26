@@ -360,6 +360,13 @@ class MovedHomeTests(Fixture):
                 self.use(agent, self.old(agent))
                 self.ok("install", "--agent", agent, "--with-guard")
 
+    def test_two_spellings_the_system_calls_one_folder_are_the_same(self):
+        # Also on a file system that tells upper and lower case apart, where the test above is skipped.
+        one, two = Path("/home/user/.hermes"), Path("/home/user/.HERMES")
+        for same in (True, False):
+            with self.subTest(same=same), mock.patch("os.path.samefile", return_value=same):
+                self.assertIs(assistant_targets._same_folder(one, two), same)
+
     def test_a_deleted_folder_can_be_taken_out_of_the_record(self):
         shutil.rmtree(self.hermes)
         refused = self.refused("install", "--agent", "hermes", "--uninstall", says="create an empty folder")

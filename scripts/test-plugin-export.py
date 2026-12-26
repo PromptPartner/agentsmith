@@ -299,6 +299,12 @@ class RefusalTests(ExportTestCase):
 
 
 class ModuleTests(ExportTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        # A shell starts a background command with SIGINT ignored, and the export keeps an ignored signal ignored.
+        before = signal.signal(signal.SIGINT, signal.default_int_handler)
+        self.addCleanup(signal.signal, signal.SIGINT, before)
+
     def build(self) -> "plugin_export.Plugin":
         return plugin_export.build(packs.load(self.pack, origin="path", audit_module=artifact_audit), artifact_audit)
 

@@ -1416,7 +1416,7 @@ MUTANTS: tuple[Mutant, ...] = (
            ((ASSISTANTS, ('MovedHomeTests.test_a_workspace_that_is_gone_names_where_the_path_came_from',)),)),
     Mutant('assistant-other-spelling-called-moved', ASSISTANT, '    except OSError:\n        return False\n\n\ndef _as_recorded',
            '    except OSError:\n        return False\n    finally:\n        if one != two:\n            return False\n\n\ndef _as_recorded',
-           ((ASSISTANTS, ('MovedHomeTests.test_another_spelling_of_the_same_folder_is_not_a_move',)),)),
+           ((ASSISTANTS, ('MovedHomeTests.test_two_spellings_the_system_calls_one_folder_are_the_same',)),)),
     Mutant('assistant-missing-drive-unnamed', ASSISTANT, 'drive = "" if exists else',
            'drive = "" if True else',
            ((ASSISTANTS, ('MovedHomeTests.test_a_missing_drive_is_named_before_any_step',)),)),
