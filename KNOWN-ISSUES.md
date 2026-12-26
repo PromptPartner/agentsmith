@@ -1391,6 +1391,12 @@ been authorized, so the entries are kept here.
   the controller with `TerminateProcess`, so no handler records the interruption), a scope
   conflict with the sibling resumed in parallel, and a dirty worktree. The next native failure
   will report its refusal code. Native Windows confirmation of all three fixes is pending.
+  2026-12-26: it did. Pull-request run `51936320017` on `7f70e37`, which changes only this file, reported
+  `refusal=previous-role-live` for child `a`, 28 seconds after `stop` had ended it. So `resume` took the
+  recorded process number for a live role; the scope conflict and the dirty worktree are ruled out for this run.
+  Not known yet: whether the role really outlived `stop`, or Windows had given its number to another process.
+  The refusal keeps all work. Fix direction: record the start time with the process number, compare both on
+  `resume`, and name in the evidence which of the two it was.
   An independent review of this fix found an older leak in the same function: any
   identifier-shaped word that started the child's last stderr line, such as
   `ghp_attackerSecret123: …`, became the `exception=` label in graph evidence. The 2026-09-22
