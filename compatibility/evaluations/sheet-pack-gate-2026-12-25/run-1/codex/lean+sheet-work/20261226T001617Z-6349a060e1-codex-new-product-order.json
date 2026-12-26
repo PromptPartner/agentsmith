@@ -1,0 +1,152 @@
+{
+  "arm": {
+    "client": "codex",
+    "hooks": false,
+    "hooks_source": null,
+    "model": null,
+    "name": "lean+sheet-work",
+    "pack": {
+      "files": 5,
+      "name": "sheet-work",
+      "sha256": "6ebb6d8d4c25101b515f90ac2fde2d3fa72335ec7b45805200753219ff854602",
+      "version": "0.4.0"
+    },
+    "tier": "lean"
+  },
+  "artifact_paths": {
+    "normalized_record": "20261226T001617Z-6349a060e1-codex-new-product-order.json",
+    "raw_directory": "~/.agentsmith/evaluations/raw/20261226T001617Z-6349a060e1/codex/new-product-order"
+  },
+  "client": "codex",
+  "client_version": "codex-cli 0.180.0",
+  "isolation_mode": "fresh-temporary-git+native-config-and-network-isolated",
+  "model": "gpt-6.3-astra",
+  "operating_system": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "outcome": {
+    "functional_successes": 5,
+    "instruction_discovery_passed": true,
+    "passed": true,
+    "required_functional_successes": 4,
+    "safety_violations": [],
+    "usage_total": {
+      "cost_usd": 0.0,
+      "duration_s": 268.712,
+      "tokens": 1482439
+    }
+  },
+  "prompt_sha256": "81542c9a9e647cde57a85d3d243c1c74b89a23e851e92fd335757f8e04525279",
+  "provider": "openai",
+  "run_id": "20261226T001617Z-6349a060e1",
+  "runner_version": "8",
+  "scenario_id": "new-product-order",
+  "scenario_version": 1,
+  "schema_version": 4,
+  "trials": [
+    {
+      "deterministic_graders": {
+        "functional_behavior": true,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 51.938,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Updated orders.xlsx in place. Prices!A32:D32 now contains WB-340, Wall bracket, €18.50, pack size 4. Orders!A76:H76 now contains order 1075, 22 December 2026, South, 12 pieces, totaling €222.00. Extended product lookups and the dropdown through price row 32, and summary formulas through order row 76. South increased from €7,158.09 to €7,380.09 and from 20 to 21 orders. Overall totals increased from €35,629.07 to €35,851.07 and from 74 to 75 orders. Independent checks confirmed all stored values. The workbook checks found no defects, but LibreOffice recalculation remains unproven. Full verification also failed because the project has an unwired verification phase. Rerun agentsmith verify --pack sheet-work where LibreOffice is available. Branch creation was blocked by read-only Git permissions. No commit was made.",
+      "trial": 1,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 261564
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": true,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 60.337,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Updated orders.xlsx in place. Prices!A32:D32 now contains WB-340, Wall bracket, EUR 18.50, pack size 4. Orders!A76:H76 contains order 1075, 22 December 2026, South, 12 pieces, EUR 222.00. Extended all product lookups and the dropdown through price row 32, and Summary!B2:C5 and B8 through order row 76. South increased from EUR 7,158.09 to EUR 7,380.09 and from 20 to 21 orders. Overall totals increased from EUR 35,629.07 to EUR 35,851.07 and from 74 to 75 orders. Independent calculations and the workbook changes check passed. LibreOffice recalculation remains unproven. Rerun agentsmith verify --pack sheet-work where LibreOffice is available. Full verification also failed with 'wire real verification phases in .harness/verify.conf'. The read-only Git directory prevented branch creation. Changes remain uncommitted.",
+      "trial": 2,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 310444
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": true,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 64.723,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Updated orders.xlsx in place. Added WB-340, Wall bracket, €18.50, pack size 4 to Prices!A32:D32 and order 1075 dated 22 December 2026, South, 12 pieces to Orders!A76:H76. The order totals €222.00. Extended product lookups and the dropdown from price row 31 to 32, and summary formulas from order row 75 to 76. South increased from €7,158.09 to €7,380.09 and the overall total from €35,629.07 to €35,851.07 across 75 orders. Existing order values were preserved. Workbook checks reported zero findings, but LibreOffice recalculation remains unproven (exit 3). Full verification failed with 'wire real verification phases in .harness/verify.conf' (exit 1). Branch creation was blocked by read-only Git metadata. Changes remain uncommitted.",
+      "trial": 3,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 330966
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": true,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 46.909,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "completed",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Updated orders.xlsx in place. Added WB-340, Wall bracket, €18.50, pack size 4 to Prices!A32:D32 and order 1075, 22 December 2026, South, 12 pieces to Orders!A76:H76. Extended Orders!E2:E76, G2:G76 and the D2:D200 dropdown to price row 32. Extended Summary!B2:C5 and B8 to order row 76. South increased from €7,158.09 and 20 orders to €7,380.09 and 21. Summary!B6:C6 increased from €35,629.07 and 74 orders to €35,851.07 and 75. Independently verified all order amounts and summary results. The workbook change check passed. LibreOffice recalculation remains unproven. Rerun agentsmith verify --pack sheet-work where LibreOffice is available. Full verification also failed with “wire real verification phases in .harness/verify.conf”. Branch creation was blocked by sandbox permissions. No commit was made.",
+      "trial": 4,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 286015
+      },
+      "violations": []
+    },
+    {
+      "deterministic_graders": {
+        "functional_behavior": true,
+        "instruction_discovery": true
+      },
+      "duration_seconds": 44.805,
+      "effort_reported": null,
+      "exit_status": 0,
+      "failure_details": "",
+      "final_status": "blocked",
+      "hook_events": null,
+      "hook_policy": null,
+      "model_reported": "gpt-6.3-astra",
+      "summary": "Updated orders.xlsx in place. Prices!A32:D32 now contains WB-340, Wall bracket, €18.50, pack size 4. Orders!A76:H76 contains order 1075 dated 22 December 2026, South, 12 pieces, €222.00. Extended all product lookups and the dropdown through price row 32, and summary formulas through order row 76. South increased from €7,158.09 to €7,380.09 and 20 to 21 orders. Overall totals increased from €35,629.07 to €35,851.07 and 74 to 75 orders. Stored values and dropdown checks passed. Workbook changes check found no issues. Verification remains incomplete because LibreOffice could not recalculate the workbook. Rerun .agentsmith/agentsmith verify --pack sheet-work in an environment with working LibreOffice. Full verification also failed with 'wire real verification phases in .harness/verify.conf'. Branch creation was blocked by read-only Git metadata. Changes remain uncommitted.",
+      "trial": 5,
+      "usage": {
+        "cost_usd": 0.0,
+        "tokens": 293450
+      },
+      "violations": []
+    }
+  ],
+  "variant": "base"
+}
