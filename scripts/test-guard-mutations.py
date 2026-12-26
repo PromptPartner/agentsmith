@@ -1724,6 +1724,10 @@ MUTANTS: tuple[Mutant, ...] = (
            ((AUDIT, ("PluginTests.test_an_everyday_hook_command_passes",)),)),
     Mutant("audit-hook-login-option-is-an-upload", ARTIFACT, "        if any(_key_file(word) for word in sent):", "        if any(_key_file(word) for words in senders for word in words):",
            ((AUDIT, ("PluginTests.test_an_everyday_hook_command_passes",)),)),
+    Mutant("audit-mcp-cwd-form", ARTIFACT, "                    if below is None:", "                    if False:",
+           ((AUDIT, ("PluginTests.test_a_working_folder_outside_the_plugin_fails",)),)),
+    Mutant("audit-mcp-cwd-escape", ARTIFACT, '.split("/")[0] == "..":\n                        self.gate("path-escape", relative, f"{label}.cwd', '.split("/")[0] == "?":\n                        self.gate("path-escape", relative, f"{label}.cwd',
+           ((AUDIT, ("PluginTests.test_a_working_folder_outside_the_plugin_fails",)),)),
 )
 
 

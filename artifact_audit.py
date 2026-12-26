@@ -1401,6 +1401,13 @@ class _Audit:
             if kind == "stdio":
                 allowed = {"type", "command", "args", "env", "cwd"}
                 self.check_agent_command("mcp-config", relative, label, entry.get("command"))
+                if "cwd" in entry:
+                    cwd = entry["cwd"]
+                    below = re.fullmatch(r"(?s)(?:\./|\$\{PLUGIN_(?:ROOT|DATA)\}(?:/|$))(.*)", cwd) if isinstance(cwd, str) else None
+                    if below is None:
+                        bad(f"{label}.cwd must be a ./ path, or start with ${{PLUGIN_ROOT}} or ${{PLUGIN_DATA}}")
+                    elif os.path.normpath(below[1].replace("\\", "/")).replace(os.sep, "/").split("/")[0] == "..":
+                        self.gate("path-escape", relative, f"{label}.cwd leaves the plugin folder")
                 env = entry.get("env", {})
                 if isinstance(env, dict) and {"PLUGIN_ROOT", "PLUGIN_DATA"} & set(env):
                     bad(f"{label}.env must not set PLUGIN_ROOT or PLUGIN_DATA")

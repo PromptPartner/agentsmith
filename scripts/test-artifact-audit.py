@@ -593,6 +593,19 @@ class PluginTests(TempCase):
             with self.subTest(command=command):
                 self.assertEqual(self.hook_checks(command), set())
 
+    def test_a_working_folder_outside_the_plugin_fails(self):
+        for version, schema in (("1.0.0", AP_MCP), ("1.1.0", AP_MCP_1_1)):
+            for cwd, check in (("./data", None), ("${PLUGIN_ROOT}", None), ("${PLUGIN_ROOT}/a/../b", None), ("${PLUGIN_DATA}/x", None),
+                               ("data", "mcp-config"), ("/tmp", "mcp-config"), ("${HOME}", "mcp-config"), ("", "mcp-config"),
+                               ("${PLUGIN_ROOT}x", "mcp-config"), (1, "mcp-config"), ("C:\\x", "mcp-config"),
+                               ("./..", "path-escape"), ("${PLUGIN_ROOT}/../x", "path-escape"), ("${PLUGIN_DATA}/a/../../x", "path-escape"),
+                               ("./a\\..\\..\\x", "path-escape")):
+                with self.subTest(version=version, cwd=cwd):
+                    self.fresh()
+                    path = write(self.root, "mcp.json", json.dumps(
+                        {"$schema": schema, "mcpServers": {"x": {"type": "stdio", "command": "node", "cwd": cwd}}}))
+                    self.assertEqual(gating(artifact_audit.audit("mcp", path)), {check} if check else set())
+
     def test_a_1_1_mcp_file_alone_is_checked_against_its_own_version(self):
         for schema in (AP_MCP, AP_MCP_1_1):
             with self.subTest(schema=schema):
