@@ -18,13 +18,13 @@ Para cualquier trabajo que encargues a un agente de IA: código, datos, document
 diseño, marketing, operaciones y seguridad. Un perfil de trabajo define qué significa «terminado»
 para cada tipo.
 
-> **Estado: diciembre de 2026.** Ajustado para **Claude Opus 5.5** en Claude Code y **GPT-6.2** en Codex.
+> **Estado: diciembre de 2026.** Ajustado para **Claude Opus 5.6** en Claude Code y **GPT-6.3** en Codex.
 > Las reglas predeterminadas **lean** contienen solo lo que un modelo de vanguardia no puede saber o no
 > debe decidir por sí solo; las comprobaciones de tu proyecto se encargan del resto.
 > [Qué cambió y por qué](docs/33-rule-tiers.md).
 >
 > **Por qué:** los modelos de vanguardia actuales ya trabajan como pedían la mayoría de las reglas de
-> proceso. En una prueba fijada de antemano, con cinco tareas pequeñas de programación, las reglas
+> proceso. En una prueba fijada de antemano, con Claude Opus 5.5 y GPT-6.2 y cinco tareas pequeñas de programación, las reglas
 > ligeras no quedaron por detrás de las completas (Claude 29/30 frente a 30/30, Codex 30/30 frente
 > a 30/30) y costaron un 19 % y un 7 % menos. Los modelos más antiguos o pequeños conservan las reglas completas con `--tier guided`. [Resultados](compatibility/evaluations/head-to-head/2026-12-03-tiers-results.md).
 

@@ -17,13 +17,13 @@
 Pour tout travail confié à un agent d’IA : code, données, documents, recherche, design, marketing,
 opérations et sécurité. Un profil de travail définit ce que « terminé » signifie pour chaque type.
 
-> **État : décembre 2026.** Optimisé pour **Claude Opus 5.5** dans Claude Code et **GPT-6.2** dans Codex.
+> **État : décembre 2026.** Optimisé pour **Claude Opus 5.6** dans Claude Code et **GPT-6.3** dans Codex.
 > Les règles **lean** par défaut ne contiennent que ce qu’un modèle de pointe ne peut pas savoir ou ne
 > doit pas décider seul ; les vérifications de votre projet s’occupent du reste.
 > [Ce qui a changé et pourquoi](docs/33-rule-tiers.md).
 >
 > **Pourquoi :** les modèles de pointe actuels travaillent déjà comme le demandaient la plupart des
-> règles de processus. Lors d’un test défini à l’avance, sur cinq petites tâches de programmation, les
+> règles de processus. Lors d’un test défini à l’avance, avec Claude Opus 5.5 et GPT-6.2, sur cinq petites tâches de programmation, les
 > règles légères n’ont pas fait moins bien que les règles complètes (Claude 29/30 contre 30/30, Codex
 > 30/30 contre 30/30) et ont coûté 19 % et 7 % de moins. Les modèles plus anciens ou plus petits
 > gardent les règles complètes avec `--tier guided`. [Résultats](compatibility/evaluations/head-to-head/2026-12-03-tiers-results.md).

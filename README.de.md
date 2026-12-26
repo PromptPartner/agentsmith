@@ -17,13 +17,13 @@
 Für jede Arbeit, die du einem KI-Agenten übergibst: Code, Daten, Dokumente, Recherche, Design,
 Marketing, Betrieb und Sicherheit. Ein Arbeitsprofil legt fest, was „fertig“ für jede Art bedeutet.
 
-> **Stand: Dezember 2026.** Abgestimmt auf **Claude Opus 5.5** in Claude Code und **GPT-6.2** in Codex.
+> **Stand: Dezember 2026.** Abgestimmt auf **Claude Opus 5.6** in Claude Code und **GPT-6.3** in Codex.
 > Die schlanken Standardregeln (**lean**) enthalten nur, was ein aktuelles Spitzenmodell nicht wissen
 > kann oder nicht allein entscheiden darf; die Prüfungen deines Projekts erzwingen den Rest.
 > [Was sich geändert hat und warum](docs/33-rule-tiers.md).
 >
 > **Warum:** Aktuelle Spitzenmodelle arbeiten bereits so, wie es die meisten Prozessregeln verlangten.
-> In einem vorab festgelegten Test mit fünf kleinen Programmieraufgaben lagen die schlanken Regeln
+> In einem vorab festgelegten Test mit Claude Opus 5.5 und GPT-6.2 und fünf kleinen Programmieraufgaben lagen die schlanken Regeln
 > nicht hinter den vollständigen (Claude 29/30 gegenüber 30/30, Codex 30/30 gegenüber 30/30) und
 > kosteten 19 % bzw. 7 % weniger. Ältere oder kleinere Modelle behalten mit `--tier guided` die vollständigen Regeln. [Ergebnisse](compatibility/evaluations/head-to-head/2026-12-03-tiers-results.md).
 

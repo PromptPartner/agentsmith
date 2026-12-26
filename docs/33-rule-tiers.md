@@ -1,7 +1,7 @@
 # Rule tiers: lean and guided
 
 **State: December 2026.** AgentSmith installs the **lean** rules by default. They are tuned for
-the frontier models of December 2026: Claude Opus 5.5 in Claude Code and GPT-6.2 in Codex. The
+the frontier models of December 2026: Claude Opus 5.6 in Claude Code and GPT-6.3 in Codex. The
 **guided** tier keeps the full process rules for models that measurably need them.
 
 ## Why the rules got smaller
