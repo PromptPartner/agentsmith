@@ -1434,7 +1434,7 @@ class _Audit:
                 self.check_agent_command("mcp-config", relative, label, entry.get("command"))
                 if "cwd" in entry:
                     cwd = entry["cwd"]
-                    below = re.fullmatch(r"(?s)(?:\./|\$\{PLUGIN_(?:ROOT|DATA)\}(?:/|$))(.*)", cwd) if isinstance(cwd, str) else None
+                    below = re.fullmatch(r"(?s)(?:\./|\$\{PLUGIN_(?:ROOT|DATA)\}(?:/|\Z))(.*)", cwd) if isinstance(cwd, str) else None
                     if below is None:
                         bad(f"{label}.cwd must be a ./ path, or start with ${{PLUGIN_ROOT}} or ${{PLUGIN_DATA}}")
                     elif os.path.normpath(below[1].replace("\\", "/")).replace(os.sep, "/").split("/")[0] == "..":

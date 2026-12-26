@@ -1745,6 +1745,8 @@ MUTANTS: tuple[Mutant, ...] = (
            ((AUDIT, ("PluginTests.test_a_dangerous_hook_command_fails",)),)),
     Mutant("audit-hook-find-by-name-refused", ARTIFACT, "all(word in _FIND_WHOLE for word in words[first:]", "all(True for word in words[first:]",
            ((AUDIT, ("PluginTests.test_an_everyday_hook_command_passes",)),)),
+    Mutant("audit-mcp-cwd-line-break", ARTIFACT, "(?:/|\\Z))(.*)", "(?:/|$))(.*)",
+           ((AUDIT, ("PluginTests.test_a_working_folder_outside_the_plugin_fails",)),)),
 )
 
 

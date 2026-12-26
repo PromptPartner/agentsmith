@@ -632,7 +632,7 @@ class PluginTests(TempCase):
         for version, schema in (("1.0.0", AP_MCP), ("1.1.0", AP_MCP_1_1)):
             for cwd, check in (("./data", None), ("${PLUGIN_ROOT}", None), ("${PLUGIN_ROOT}/a/../b", None), ("${PLUGIN_DATA}/x", None),
                                ("data", "mcp-config"), ("/tmp", "mcp-config"), ("${HOME}", "mcp-config"), ("", "mcp-config"),
-                               ("${PLUGIN_ROOT}x", "mcp-config"), (1, "mcp-config"), ("C:\\x", "mcp-config"),
+                               ("${PLUGIN_ROOT}x", "mcp-config"), ("${PLUGIN_ROOT}\n", "mcp-config"), (1, "mcp-config"), ("C:\\x", "mcp-config"),
                                ("./..", "path-escape"), ("${PLUGIN_ROOT}/../x", "path-escape"), ("${PLUGIN_DATA}/a/../../x", "path-escape"),
                                ("./a\\..\\..\\x", "path-escape")):
                 with self.subTest(version=version, cwd=cwd):
