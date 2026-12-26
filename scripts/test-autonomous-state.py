@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import signal
 import subprocess
+import sys
 import shutil
 import shlex
 import tempfile
@@ -1435,6 +1436,230 @@ class AutonomousStateTests(unittest.TestCase):
             subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
             subprocess.run(["git", "-C", str(repo), "commit", "-qm", "candidate"], check=True)
             CONTROLLER.validate_verification_changes(repo, base, "HEAD", {})
+
+    def test_configuration_that_decides_what_the_tests_run_is_protected(self) -> None:
+        # Found 2026-12-26 on 0.11.0: existing test files were protected, but a maker could make
+        # `npm test` run `true`, or add a pytest.ini or a conftest.py that skips the existing tests.
+        files = {
+            "package.json": '{"scripts": {"test": "node --test"}, "dependencies": {"a": "1"}}\n',
+            "web/package.json": '{"scripts": {"test": "vitest run"}}\n',
+            "pyproject.toml": '[project]\nname = "x"\nversion = "1"\n[tool.pytest.ini_options]\naddopts = "-q"\n',
+            "Makefile": "test:\n\tpytest\n", "scripts/ci.sh": "pytest\n", "tools/check.py": "raise SystemExit(1)\n",
+            "bin/test": "pytest\n", "vitest.config.ts": "export default {}\n", "src/app.py": "x = 1\n",
+            "src/deploy.sh": "true\n", "tests/test_app.py": "def test_x(): pass\n",
+            ".harness/verify.conf": "ci :: bash scripts/ci.sh\ncheck :: MODE=1 python3 -B tools/check.py && ./bin/test\n",
+        }
+        refused = {
+            "npm test script": {"package.json": '{"scripts": {"test": "true"}, "dependencies": {"a": "1"}}\n'},
+            "npm pretest script": {"package.json": '{"scripts": {"test": "node --test", "pretest": "rm -r tests"}, "dependencies": {"a": "1"}}\n'},
+            "jest settings": {"package.json": '{"scripts": {"test": "node --test"}, "dependencies": {"a": "1"}, "jest": {"testMatch": []}}\n'},
+            "broken json": {"package.json": "{\n"},
+            "nested npm script": {"web/package.json": '{"scripts": {"test": "true"}}\n'},
+            "deleted package.json": {"web/package.json": None},
+            "pytest options": {"pyproject.toml": files["pyproject.toml"].replace("-q", "-k nothing")},
+            "pytest plugin": {"pyproject.toml": files["pyproject.toml"] + '[project.entry-points.pytest11]\nx = "x"\n'},
+            "Makefile": {"Makefile": "test:\n\ttrue\n"},
+            "makefile that wins": {"GNUmakefile": "test:\n\ttrue\n"},
+            "script the verify command runs": {"scripts/ci.sh": "true\n"},
+            "program the verify command runs": {"tools/check.py": "\n"},
+            "executable the verify command runs": {"bin/test": "true\n"},
+            "runner configuration": {"vitest.config.ts": "export default {test: {include: []}}\n"},
+            "new pytest.ini": {"pytest.ini": "[pytest]\naddopts = -k nothing\n"},
+            "new conftest.py": {"tests/conftest.py": "collect_ignore_glob = ['*']\n"},
+            "new jest configuration": {"jest.config.js": "module.exports = {}\n"},
+        }
+        allowed = {
+            "source": {"src/app.py": "x = 2\n", "src/deploy.sh": "false\n"},
+            "npm dependency": {"package.json": '{"scripts": {"test": "node --test"}, "dependencies": {"a": "1", "b": "2"}, "version": "2"}\n'},
+            "python dependency": {"pyproject.toml": files["pyproject.toml"].replace('version = "1"', 'version = "2"\ndependencies = ["attrs"]')},
+            "new package": {"api/package.json": '{"scripts": {"test": "node --test"}}\n', "api/pytest.ini": "[pytest]\n",
+                            "api/tests/conftest.py": "x = 1\n", "api/Makefile": "all:\n"},
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary).resolve()
+            base = self.committed_fixture(repo, files)
+            verify = {"command": "npm test"}
+
+            def judge(edits: dict[str, str | None], restore: bool = False, **settings: object) -> None:
+                subprocess.run(["git", "-C", str(repo), "reset", "-q", "--hard", base], check=True)
+                for name, text in edits.items():
+                    path = repo / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.unlink() if text is None else path.write_text(text, encoding="utf-8")
+                subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+                subprocess.run(["git", "-C", str(repo), "commit", "-qm", "candidate"], check=True)
+                if restore:
+                    subprocess.run(["git", "-C", str(repo), "revert", "--no-edit", "HEAD"], check=True, capture_output=True)
+                CONTROLLER.validate_verification_changes(repo, base, "HEAD", {"verify": {**verify, **settings}})
+
+            for label, edits in refused.items():
+                with self.subTest(refused=label):
+                    with self.assertRaisesRegex(CONTROLLER.RunError, "protected verification inputs") as caught:
+                        judge(edits)
+                    self.assertIn(next(iter(edits)), str(caught.exception))
+                    self.assertIn("verify.editable_config", str(caught.exception))
+                with self.subTest(refused_in_history=label), self.assertRaises(CONTROLLER.RunError):
+                    judge(edits, restore=True)
+                with self.subTest(operator_allows=label):
+                    judge(edits, editable_config=list(edits))
+            for label, edits in allowed.items():
+                with self.subTest(allowed=label):
+                    judge(edits)
+            with self.subTest("the exception never opens a test, the policy or a listed path"):
+                for edits, extra in (({"tests/test_app.py": "\n"}, []), ({".harness/verify.conf": "x :: true\n"}, []),
+                                     ({"Makefile": "\n"}, ["Makefile"])):
+                    with self.assertRaises(CONTROLLER.RunError):
+                        judge(edits, editable_config=["**"], protected_paths=extra)
+            with self.subTest("a wrong setting stops the run"), self.assertRaisesRegex(CONTROLLER.RunError, "editable_config"):
+                judge(allowed["source"], editable_config="Makefile")
+
+    def test_a_project_without_tests_may_add_its_first_test_configuration(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary).resolve()
+            base = self.committed_fixture(repo, {"src/app.py": "x = 1\n"})
+            for name, text in (("package.json", '{"scripts": {"test": "node --test"}}\n'), ("Makefile", "test:\n\tpytest\n"),
+                               ("pytest.ini", "[pytest]\n"), ("tests/conftest.py", "x = 1\n"),
+                               ("pyproject.toml", "[tool.pytest.ini_options]\n"), ("tests/test_app.py", "x = 1\n")):
+                (repo / name).parent.mkdir(exist_ok=True)
+                (repo / name).write_text(text, encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-qm", "candidate"], check=True)
+            CONTROLLER.validate_verification_changes(repo, base, "HEAD", {"verify": {"command": "npm test"}})
+
+    def test_both_roles_are_told_about_test_configuration(self) -> None:
+        manifest = json.loads((ROOT / "templates/autonomous-run.json").read_text(encoding="utf-8"))
+        manifest.update(spec_path="docs/specs/task.md", implementation_ticket="IMP-1")
+        state = {"run_id": "prompt", "base_head": "a" * 40, "codex_tokens_used": 0}
+        self.assertIn("decides which tests run", CONTROLLER.role_prompt(state, manifest, "maker"))
+        self.assertNotIn("operator allowed", CONTROLLER.role_prompt(state, manifest, "checker", verify_output="exit=0"))
+        manifest["verify"]["editable_config"] = ["Makefile"]
+        for role in ("maker", "checker"):
+            self.assertIn('operator allowed changes to test configuration matching ["Makefile"]',
+                          CONTROLLER.role_prompt(state, manifest, role, verify_output="exit=0"))
+
+    def judge_configuration(self, files: dict[str, str], edits: dict[str, str], command: str = "npm test",
+                            links: dict[str, str] | None = None) -> str | None:
+        """The controller's refusal of one candidate commit, or None when it is allowed."""
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary).resolve()
+            for name, target in (links or {}).items():
+                (repo / name).parent.mkdir(parents=True, exist_ok=True)
+                (repo / name).symlink_to(target)
+            base = self.committed_fixture(repo, files)
+            for name, text in edits.items():
+                (repo / name).parent.mkdir(parents=True, exist_ok=True)
+                (repo / name).write_text(text, encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-qm", "candidate"], check=True)
+            try:
+                CONTROLLER.validate_verification_changes(repo, base, "HEAD", {"verify": {"command": command}})
+            except CONTROLLER.RunError as exc:
+                return str(exc)
+            return None
+
+    def test_programs_of_the_verify_command_are_found_in_common_forms(self) -> None:
+        baseline = {"scripts/ci.sh", "tools/check.py", "tools/ci/__main__.py", "ci.mk", "ci/unit.ini", "src/app.py",
+                    "out/report.xlsx", "src/note.txt", "vendor", "src/index.ts", "scripts/my ci.sh", "bin/test"}
+        shell, check = {"scripts/ci.sh"}, {"tools/check.py"}
+        for command, expected in {
+            "bash -euo pipefail scripts/ci.sh": shell, "bash -o pipefail ./scripts/ci.sh": shell,
+            "timeout 600 bash scripts/ci.sh": shell, "env CI=1 bash scripts/ci.sh": shell, "! bash scripts/ci.sh": shell,
+            "if bash scripts/ci.sh; then echo ok; fi": shell, "bash -c 'set -e; scripts/ci.sh'": shell,
+            'bash "$PWD/scripts/ci.sh"': shell, "bash scripts/ci.sh -c fast": shell, "CI=1 scripts/ci.sh": shell,
+            "uv run tools/check.py": check, "poetry run python tools/check.py": check,
+            "python3 -W error tools/check.py": check, "python3 -m tools.check": check,
+            "python3 tools/check.py -m fast": check, "python3 tools/ci": {"tools/ci/__main__.py"},
+            "python3 -m tools.ci": {"tools/ci/__main__.py"}, "make -f ci.mk test": {"ci.mk"},
+            "pytest -c ci/unit.ini": {"ci/unit.ini"}, "bash vendor/ci.sh": {"vendor"},
+            # What a command checks is the work itself, so it stays editable.
+            "python3 -m py_compile src/app.py tools/check.py": set(), "ruff check src/app.py": set(),
+            "agentsmith check xlsx out/report.xlsx": set(), "test -f src/note.txt && npm test": set(),
+            "python3 tools/check.py src/app.py": check,
+            ".venv/bin/ruff check src/app.py && pytest": set(), "python3 -m pyflakes src/app.py": set(),
+            "npx esbuild src/index.ts --bundle": set(), "node --check src/index.ts": set(), "bash -n scripts/ci.sh": set(),
+            "rm -f src/app.py && pytest": set(), "! grep -q x src/app.py": set(), "if [ -f src/app.py ]; then pytest; fi": set(),
+            "git diff --exit-code src/app.py": set(), "sed -n 1p src/app.py": set(),
+            "npx jest --config=ci/unit.ini": {"ci/unit.ini"}, 'bash "scripts/my ci.sh"': {"scripts/my ci.sh"},
+            "./bin/test && npm test": {"bin/test"}, "bash -e scripts/ci.sh -n": shell,
+            "bash scripts/ci.sh test": shell, "bash scripts/ci.sh ruff": shell,
+        }.items():
+            with self.subTest(command=command):
+                self.assertEqual(CONTROLLER.verify_programs(command, baseline), expected)
+        with mock.patch.object(CONTROLLER.sys, "platform", "win32"):
+            for command in (r"scripts\ci.sh", r"powershell -File scripts\ci.sh", r".\scripts\ci.sh fast"):
+                with self.subTest(windows=command):
+                    self.assertEqual(CONTROLLER.verify_programs(command, baseline), shell)
+        self.assertEqual(CONTROLLER.verify_programs("python3 app/check.py", {"app", "src/check.py", "src/core.py"},
+                                                    {"app": "src"}), {"app", "src/check.py"})
+
+    def test_test_configuration_bypasses_found_in_review_are_refused(self) -> None:
+        test = {"tests/test_app.py": "x = 1\n"}
+        script = '[project]\nname = "x"\n[project.scripts]\ncheck = "app.checks:main"\n'
+        for label, files, edits, command, links in (
+            ("console script the command runs", {**test, "pyproject.toml": script},
+             {"pyproject.toml": script.replace("checks", "noop")}, "uv run check", {}),
+            ("console script that hides pytest", {**test, "pyproject.toml": script},
+             {"pyproject.toml": script + 'pytest = "x:main"\n'}, "uv run pytest", {}),
+            ("poetry script", {**test, "pyproject.toml": '[tool.poetry.scripts]\ncheck = "a:b"\n'},
+             {"pyproject.toml": '[tool.poetry.scripts]\ncheck = "a:c"\n'}, "poetry run check", {}),
+            ("jest default folder", {"src/__tests__/sum.js": "1\n"}, {"jest.config.js": "x\n"}, "npm test", {}),
+            ("existing jest test", {"src/__tests__/sum.js": "1\n"}, {"src/__tests__/sum.js": "2\n"}, "npm test", {}),
+            ("django tests", {"app/tests.py": "1\n"}, {"pytest.ini": "x\n"}, "pytest", {}),
+            ("jasmine tests", {"spec/aSpec.js": "1\n"}, {".mocharc.json": "{}\n"}, "npm test", {}),
+            ("task dist file", {"Taskfile.dist.yml": "a\n"}, {"Taskfile.dist.yml": "b\n"}, "task test", {}),
+            ("taskfile read first", {"Taskfile.dist.yml": "a\n"}, {"Taskfile.yml": "b\n"}, "task test", {}),
+            ("nextest filter", {"tests/a.rs": "1\n"}, {".config/nextest.toml": "x\n"}, "cargo nextest run", {}),
+            ("cargo runner", {"tests/a.rs": "1\n"}, {".cargo/config.toml": "x\n"}, "cargo test", {}),
+            ("tests inside rust source", {"Cargo.toml": '[package]\nname = "a"\n', "src/lib.rs": "1\n"},
+             {"Cargo.toml": '[package]\nname = "a"\n[lib]\ntest = false\n'}, "cargo test", {}),
+            ("runner for tests inside rust source", {"Cargo.toml": '[package]\nname = "a"\n'},
+             {".cargo/config.toml": "x\n"}, "cargo test", {}),
+            ("named package file", {**test, "pyproject.toml": "[tool.bandit]\nskips = []\n"},
+             {"pyproject.toml": '[tool.bandit]\nskips = ["B1"]\n'}, "bandit -c pyproject.toml -r src", {}),
+            ("npm shell", {"a.test.js": "1\n"}, {".npmrc": "script-shell=/usr/bin/true\n"}, "npm test", {}),
+            ("named jest configuration", {"jest.unit.config.js": "a\n"}, {"jest.unit.config.js": "b\n"}, "npm test", {}),
+        ) + (() if sys.platform == "win32" else (
+            ("linked script", {"ci/run.sh": "a\n"}, {"ci/run.sh": "b\n"}, "bash scripts/ci.sh", {"scripts/ci.sh": "../ci/run.sh"}),
+            ("linked folder", {"ci/run.sh": "a\n"}, {"ci/run.sh": "b\n"}, "bash scripts/run.sh", {"scripts": "ci"}),
+            ("linked configuration", {"cfg/unit.cfg": "a\n"}, {"cfg/unit.cfg": "b\n"}, "pytest", {"pytest.ini": "cfg/unit.cfg"}),
+        )):
+            with self.subTest(label):
+                self.assertIn("protected verification inputs", self.judge_configuration(files, edits, command, links) or "allowed")
+
+    def test_ordinary_work_on_package_files_is_allowed(self) -> None:
+        test = {"tests/test_app.py": "x = 1\n"}
+        dev = '{"scripts": {"dev": "vite"%s}}\n'
+        for label, files, edits in (
+            ("first npm test", {"package.json": dev % ""}, {"package.json": dev % ', "test": "vitest run"', "src/a.test.js": "1\n"}),
+            ("first pytest settings", {"pyproject.toml": '[project]\nname = "x"\n'},
+             {"pyproject.toml": '[project]\nname = "x"\n[tool.pytest.ini_options]\naddopts = "-q"\n', "tests/test_a.py": "x\n"}),
+            ("placeholder is no test", {"tests/.gitkeep": "", "tests/__init__.py": ""}, {"pytest.ini": "[pytest]\n"}),
+            ("new console script", {**test, "pyproject.toml": '[project.scripts]\na = "a:b"\n'},
+             {"pyproject.toml": '[project.scripts]\na = "a:c"\nb = "b:b"\n'}),
+            ("cargo workspace dependency", {**test, "Cargo.toml": '[workspace]\nmembers = ["a"]\n'},
+             {"Cargo.toml": '[workspace]\nmembers = ["a"]\n[workspace.dependencies]\nx = "1"\n'}),
+            ("cargo target dependency", {**test, "Cargo.toml": '[package]\nname = "a"\n'},
+             {"Cargo.toml": '[package]\nname = "a"\n[target.\'cfg(unix)\'.dependencies]\nx = "1"\n'}),
+            ("npm overrides", {**test, "package.json": '{"scripts": {}}\n'},
+             {"package.json": '{"scripts": {}, "overrides": {"a": "1"}, "packageManager": "pnpm@9.0.0"}\n'}),
+            ("byte order mark", {**test, "package.json": '\ufeff{"scripts": {"test": "x"}}\n'},
+             {"package.json": '\ufeff{"scripts": {"test": "x"}, "dependencies": {"a": "1"}}\n'}),
+            ("pdm dependency", {**test, "pyproject.toml": "[tool.pdm]\n"},
+             {"pyproject.toml": '[tool.pdm.dev-dependencies]\ntest = ["attrs"]\n'}),
+            ("justfile beside a Makefile", {**test, "Makefile": "a\n"}, {"justfile": "b\n"}),
+        ):
+            with self.subTest(label):
+                self.assertIsNone(self.judge_configuration(files, edits))
+        with self.subTest("a named package file keeps its dependencies open"):
+            self.assertIsNone(self.judge_configuration(
+                {**test, "pyproject.toml": '[project]\nname = "x"\n'},
+                {"pyproject.toml": '[project]\nname = "x"\ndependencies = ["attrs"]\n'}, "pytest -c pyproject.toml"))
+        if sys.platform != "win32":
+            with self.subTest("a linked folder protects only the script"):
+                self.assertIsNone(self.judge_configuration({"src/check.py": "1\n", "src/core.py": "1\n"}, {"src/core.py": "2\n"},
+                                                           "python3 app/check.py", {"app": "src"}))
+        with self.subTest("without tests, an existing script still cannot change"):
+            self.assertIn("package.json", self.judge_configuration({"package.json": dev % ""}, {"package.json": '{"scripts": {"dev": "x"}}\n'}) or "")
 
     def committed_fixture(self, repo: Path, files: dict[str, str]) -> str:
         subprocess.run(["git", "init", "-q", str(repo)], check=True)

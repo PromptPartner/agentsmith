@@ -113,6 +113,35 @@ may be added. Include additional project acceptance inputs
 as globs in `verify.protected_paths` in the reviewed manifest. Protected changes require separate
 operator review outside this run; the controller has no self-approval override.
 
+Files that decide which tests run are protected too, because a changed one can make the verify command
+pass without the existing tests:
+
+- the scripts and settings in `package.json`, `composer.json`, `pyproject.toml` and `Cargo.toml`. A run may
+  still change the dependencies, the version and the description in these files. It may also add a command
+  to `[project.scripts]`, unless the verify command names that command;
+- a `Makefile`, `justfile`, `Taskfile.yml` or `Rakefile`;
+- `conftest.py`, `pytest.ini`, `tox.ini`, `setup.cfg`, `noxfile.py`, `.npmrc`, `.cargo/config.toml`,
+  `nextest.toml`, and the configuration of Jest, Vitest, Vite, Playwright, Cypress, Karma, Mocha, AVA, RSpec,
+  PHPUnit, Deno, Bun, Turborepo and Nx;
+- a script or a configuration file that `verify.command` or `.harness/verify.conf` names, such as
+  `scripts/ci.sh` in `bash scripts/ci.sh`. Through a symbolic link, the file behind it is protected as well.
+
+A new file from this list counts when it takes effect for existing tests: `pytest.ini` next to an existing
+`tests/` folder does, and the same file in a new package does not. A project without tests can add its first
+test setup, also as a new script or section in an existing `package.json` or `pyproject.toml`. It cannot
+change a script that is already there, or an existing `Makefile`. A Rust package always counts as tested,
+because its unit tests are inside the source files.
+
+If a task needs such a change, list the file in `verify.editable_config`, an array of globs in the reviewed
+manifest. Both roles are then told that you allowed it. This setting never opens an existing test, the
+verify policy or a path in `verify.protected_paths`. A `conftest.py` that already exists inside a test
+folder counts as an existing test.
+
+The list is not complete. A test runner whose configuration has another name is not protected. The
+controller does not follow a chain either: a file that `scripts/ci.sh` or an npm script starts in turn is
+not protected, and a script named after a `cd` in the same command is not found. List such files in
+`verify.protected_paths`.
+
 Agent instructions are protected in the same way, because the checker runs in a worktree at the
 candidate commit and its client loads them from there. A maker that edits them would write
 instructions for its own judge. The rule covers a file named `AGENTS.md`, `AGENTS.override.md`,

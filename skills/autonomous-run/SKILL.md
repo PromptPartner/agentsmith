@@ -105,7 +105,11 @@ instructions at any depth (`AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAU
 them from the candidate; if a task needs one changed, the operator commits that change first. A moved
 file counts as two changed paths, the old one and the new one; both must be inside the allowed
 scope. Every commit in the candidate's history counts, not only the end-to-end diff:
-a path added and later removed still refuses the run. Add custom acceptance inputs via `verify.protected_paths`; changing
+a path added and later removed still refuses the run. Files that decide which tests run are protected as
+well: test scripts and settings in `package.json` or `pyproject.toml` (dependencies stay editable), a
+`Makefile`, `pytest.ini`, `conftest.py`, a test runner's configuration, and a script that the verify command
+starts. If the task needs one changed, ask the operator to list it in `verify.editable_config` before the
+start. Add custom acceptance inputs via `verify.protected_paths`; changing
 protected inputs requires separate operator review outside this run. New regression tests remain
 allowed. Both roles receive trusted-path write restrictions through their native policies; Codex uses a
 strict named filesystem profile, and Claude combines Bash denyWrite with file-tool Edit denials.

@@ -1634,6 +1634,7 @@ def validate_manifest(manifest: dict[str, Any], repo: Path) -> tuple[Path, str]:
     verify_config = manifest["verify"]
     if not isinstance(verify_config, dict) or not isinstance(verify_config.get("command"), str) or not verify_config["command"].strip():
         raise RunError("verify.command must name a required verification command")
+    editable_configuration(manifest)  # a wrong value stops here, before a maker spends anything
     refused = verify_command_problem(verify_config["command"])
     if refused:
         raise RunError(refused)
@@ -1923,7 +1924,47 @@ VERIFICATION_POLICY_PATHS = (
 )
 BASELINE_TEST_PATHS = ("test_*.py", "*_test.py", "tests/**", "test/**",
                        "**/tests/**", "**/test/**", "**/test_*.py", "**/*_test.py",
-                       "*.test.*", "*.spec.*", "*_test.go", "*_spec.rb", "scripts/test-*")
+                       "*.test.*", "*.spec.*", "*_test.go", "*_spec.rb", "scripts/test-*",
+                       "__tests__/**", "**/__tests__/**", "tests.py", "**/tests.py")
+# Files that decide which tests run. A changed one can make the verify command pass without the
+# existing tests. A new one counts where existing tests are below it: it takes effect for them.
+TEST_CONFIGURATION_FILES = (
+    "conftest.py", "pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml", "tox.ini", "setup.cfg", "noxfile.py",
+    "jest*.config.*", "vitest*.config.*", "vitest.workspace.*", "vite.config.*", "playwright*.config.*",
+    "cypress.config.*", "karma.conf.*", "ava.config.*", ".mocharc*", ".rspec", "phpunit.xml*", "deno.json*", "bunfig.toml",
+    "turbo.json", "nx.json", ".npmrc", "nextest.toml")
+# A new one of these counts only beside an existing one of the same tool: `make` reads GNUmakefile
+# before Makefile, and never reads a justfile.
+TASK_FILES = (("gnumakefile", "makefile"), ("justfile", ".justfile"),
+              ("taskfile.y*ml", "taskfile.dist.y*ml"), ("rakefile", "rakefile.rb"))
+# These also hold dependencies, which a run may add. Every other section is protected.
+SECTIONED_FILES: dict[str, tuple[str, ...]] = {
+    "package.json": ("name", "version", "description", "keywords", "homepage", "bugs", "license", "author", "contributors",
+                     "repository", "files", "main", "module", "types", "bin", "exports", "dependencies", "devDependencies",
+                     "peerDependencies", "optionalDependencies", "peerDependenciesMeta", "dependenciesMeta", "overrides",
+                     "resolutions", "packageManager"),
+    "composer.json": ("name", "version", "description", "keywords", "license", "authors", "require", "require-dev"),
+    "pyproject.toml": ("project", "build-system", "dependency-groups", "tool.uv", "tool.poetry", "tool.pdm.dev-dependencies"),
+    "cargo.toml": ("package", "dependencies", "dev-dependencies", "build-dependencies", "features", "workspace.dependencies"),
+}
+# Sections inside the free ones that still decide what runs.
+PROTECTED_SECTIONS = {"pyproject.toml": ("project.entry-points", "tool.poetry.plugins"),
+                      "cargo.toml": ("package.autotests",)}
+# Commands a package defines. One counts only when the verify command names it: a CLI may add others.
+COMMAND_SECTIONS = {"pyproject.toml": ("project.scripts", "project.gui-scripts", "tool.poetry.scripts")}
+# Folders and files that hold tests but also other things: enough to know that a project has tests.
+TEST_PLACES = ("spec/**", "**/spec/**")
+SCRIPT_SUFFIXES = frozenset({"", ".sh", ".bash", ".zsh", ".ps1", ".cmd", ".bat", ".py", ".js", ".mjs", ".cjs", ".ts", ".mts",
+                             ".rb", ".pl", ".php", ".mk"})
+# These read the files they name; those files are the work, not the check.
+FILE_READERS = frozenset({"py_compile", "compileall", "ruff", "black", "isort", "flake8", "pylint", "mypy", "pyright", "eslint",
+                          "prettier", "biome", "tsc", "shellcheck", "shfmt", "rubocop", "markdownlint", "cspell", "esbuild", "tsup", "pyflakes", "pycodestyle", "doctest"})
+# The same for these, but only as the command itself: `test` is also a common argument.
+SHELL_READERS = frozenset({"test", "[", "cat", "grep", "diff", "cmp", "ls", "wc", "head", "tail", "rm", "sed", "chmod", "git"})
+SHELL_WORDS = frozenset({"!", "if", "elif", "while", "until", "then", "else", "do", "time", "exec"})
+# These options make the program only read the file.
+READING_OPTIONS = {"node": "--check", "bash": "-n", "sh": "-n", "zsh": "-n", "php": "-l", "deno": "check", "ruby": "-c"}
+CONFIGURATION_OPTIONS = frozenset({"-f", "-c", "--file", "--config", "--makefile", "--config-file", "--rcfile"})
 # Instructions and configuration that Claude Code, Codex and other agent clients load from the
 # checkout, including `.mcp.json`, which can start an MCP server inside the checker's client. The checker runs in a worktree at the candidate commit, so a maker that edits these
 # writes instructions for its own judge. They count at any depth: Claude Code loads a nested
@@ -1992,6 +2033,182 @@ def link_reason(path: str, protected: dict[str, str], links: list[dict[str, str 
     return None
 
 
+def editable_configuration(manifest: dict[str, Any]) -> list[str]:
+    """Test configuration that the operator lets this run change, as globs in the manifest."""
+    editable = manifest.get("verify", {}).get("editable_config", [])
+    if not isinstance(editable, list) or any(not isinstance(path, str) or not path for path in editable):
+        raise RunError("verify.editable_config must be an array of nonempty path globs")
+    return editable
+
+
+def matches_name(path: str, names: Iterable[str]) -> bool:
+    return any(fnmatch.fnmatchcase(posixpath.basename(path).casefold(), name) for name in names)
+
+
+def verify_programs(command: str, baseline: set[str], links: dict[str, str | None] | None = None) -> set[str]:
+    """Repository files that a verify command names as its program or its configuration, such as
+    `scripts/ci.sh` in `bash scripts/ci.sh`. A file that such a program starts is not followed."""
+    def known(word: str) -> set[str]:
+        path = posixpath.normpath(re.sub(r"^\$(?:PWD|\{PWD\})/", "", word))
+        for candidate in (path, f"{path}/__main__.py"):
+            if candidate in baseline:
+                return {candidate}
+        # Git lists nothing below a submodule or a linked folder, only the folder itself.
+        parent = posixpath.dirname(path)
+        while parent and parent != "/" and parent not in baseline:
+            parent = posixpath.dirname(parent)
+        if parent not in baseline:
+            return set()
+        target = (links or {}).get(parent)
+        return {parent, posixpath.normpath(posixpath.join(target, posixpath.relpath(path, parent)))} if target else {parent}
+
+    found: set[str] = set()
+    for part in re.findall(r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|[^;&|()\n'"]|['"])+""", command):
+        if sys.platform == "win32":
+            part = part.replace("\\", "/")
+        try:
+            words = shlex.split(part)
+        except ValueError:
+            words = part.split()
+        while words and (words[0] in SHELL_WORDS or re.match(r"\w+=", words[0])):
+            words.pop(0)
+        if words and words[0] in (*SHELL_READERS, "[["):
+            continue
+        words = [piece for word in words for piece in (word.split("=", 1) if re.match(r"--[\w-]+=", word) else [word])]
+        program: set[str] = set()
+        reads, before = False, ""
+        for word in words:
+            path = known(word)
+            reads = reads or (not path and posixpath.basename(word) in FILE_READERS) or (
+                not program and READING_OPTIONS.get(posixpath.basename(before)) == word)
+            if re.search(r"\s", word) and not path:
+                if word != command:
+                    found |= verify_programs(word, baseline, links)
+            elif before == "-m" and not program:
+                module = word.replace(".", "/")
+                program = {name for name in (f"{module}.py", f"{module}/__main__.py") if name in baseline}
+            elif before in CONFIGURATION_OPTIONS and path:
+                found |= path
+            elif not program and not reads and posixpath.splitext(word)[1].lower() in SCRIPT_SUFFIXES:
+                program = path
+            before = word
+        found |= program
+    return found
+
+
+def protected_sections(name: str, text: str | None, command: str) -> dict[str, Any] | None:
+    """What a package file says apart from its dependencies and description; None if unreadable."""
+    if text is None:
+        return {}
+    try:
+        if name.endswith(".json"):
+            data = json.loads(text)
+        else:
+            import tomllib
+            data = tomllib.loads(text)
+    except (ValueError, RecursionError, ImportError):
+        return None
+    if not isinstance(data, dict):
+        return None
+
+    def take(section: str) -> Any:
+        *parents, last = section.split(".")
+        table: Any = data
+        for parent in parents:
+            table = table.get(parent) if isinstance(table, dict) else None
+        return table.pop(last, None) if isinstance(table, dict) else None
+
+    kept = {section: value for section in PROTECTED_SECTIONS.get(name, ()) if (value := take(section)) is not None}
+    for section in COMMAND_SECTIONS.get(name, ()):
+        commands = take(section)
+        for key, value in (commands.items() if isinstance(commands, dict) else ()):
+            if re.search(rf"(?<![\w.-]){re.escape(key)}(?![\w-])", command):
+                kept[f"{section}.{key}"] = value
+    for section in SECTIONED_FILES[name]:
+        take(section)
+    if name == "cargo.toml" and isinstance(data.get("target"), dict):
+        for table in data["target"].values():
+            for section in ("dependencies", "dev-dependencies", "build-dependencies"):
+                table.pop(section, None) if isinstance(table, dict) else None
+
+    def filled(value: Any) -> Any:
+        # An empty table says nothing: `[tool]` is left behind when only `[tool.uv]` was in it.
+        if not isinstance(value, dict):
+            return value
+        return {key: item for key, raw in value.items() if (item := filled(raw)) != {}}
+
+    try:
+        return filled({**data, **kept})
+    except RecursionError:
+        return None
+
+
+def only_adds(before: Any, after: Any) -> bool:
+    if isinstance(before, dict) and isinstance(after, dict):
+        return all(key in after and only_adds(value, after[key]) for key, value in before.items())
+    return before == after
+
+
+def test_configuration_changes(worktree: Path, base: str, commits: list[str], touched: Iterable[str],
+                               baseline: set[str], links: dict[str, str | None], command: str) -> set[str]:
+    """The touched paths that decide which tests the verify command runs."""
+    def read(commit: str, path: str) -> str | None:
+        shown = subprocess.run(["git", "show", f"{commit}:{path}"], cwd=worktree, capture_output=True, check=False)
+        return shown.stdout.decode("utf-8-sig", errors="surrogateescape") if shown.returncode == 0 else None
+
+    commands = [command] + [line.partition("::")[2] for line in (read(base, ".harness/verify.conf") or "").splitlines()
+                            if not line.lstrip().startswith("#")]
+    programs: set[str] = set()
+    for text in commands:
+        programs |= verify_programs(text, baseline, links)
+    # A link to a script or a configuration makes its target one as well.
+    reached = [path for path in links if path in programs or matches_name(path, TEST_CONFIGURATION_FILES)
+               or posixpath.basename(path).casefold() in SECTIONED_FILES
+               or any(matches_name(path, family) for family in TASK_FILES)]
+    targets: set[str] = set()
+    while reached:
+        target = links.get(reached.pop())
+        if target and target not in targets:
+            targets.add(target)
+            reached.append(target)
+    tested = [path for path in baseline if posixpath.basename(path) not in {".gitkeep", ".keep", "__init__.py"}
+              and any(fnmatch.fnmatchcase(path, pattern) for pattern in (*BASELINE_TEST_PATHS, *TEST_PLACES))]
+    above_tests = {""}
+    for path in tested:
+        while path := posixpath.dirname(path):
+            above_tests.add(path)
+    changed = set()
+    for path in touched:
+        name, folder, old = posixpath.basename(path).casefold(), posixpath.dirname(path), path in baseline
+        # Cargo and nextest read their settings from a hidden folder beside the package.
+        cargo = path.casefold().endswith((".cargo/config.toml", ".cargo/config"))
+        place = posixpath.dirname(folder) if cargo or posixpath.basename(folder) == ".config" else folder
+        # Rust keeps unit tests inside its source files, so a package counts as tested.
+        rust = (cargo or name == "nextest.toml") and any(
+            posixpath.dirname(other) == place and posixpath.basename(other).casefold() == "cargo.toml" for other in baseline)
+        effective = old or rust or (bool(tested) and place in above_tests)
+        family = next((names for names in TASK_FILES if matches_name(path, names)), None)
+        # A named package file is still judged section by section below.
+        named = path in programs or any(path == target for target in targets)
+        if ((named and name not in SECTIONED_FILES) or (effective and (cargo or matches_name(path, TEST_CONFIGURATION_FILES)))):
+            changed.add(path)
+        elif family:
+            if old or any(posixpath.dirname(other) == folder and matches_name(other, family) for other in baseline):
+                changed.add(path)
+        elif name in SECTIONED_FILES and (old or (effective and name == "pyproject.toml")):
+            before = protected_sections(name, read(base, path), "\n".join(commands))
+            for commit in commits:
+                text = read(commit, path)
+                after = protected_sections(name, text, "\n".join(commands))
+                # A project without tests may add its first test setup, but not change what is there.
+                same = before is not None and after is not None and (
+                    after == before or (not tested and name != "cargo.toml" and only_adds(before, after)))
+                if not same or (old and text is None):
+                    changed.add(path)
+                    break
+    return changed
+
+
 def validate_verification_changes(worktree: Path, base: str, head: str,
                                   manifest: dict[str, Any]) -> None:
     """Reject policy edits, agent-instruction edits, and edits/deletions of the approved
@@ -1999,6 +2216,7 @@ def validate_verification_changes(worktree: Path, base: str, head: str,
     extra = manifest.get("verify", {}).get("protected_paths", [])
     if not isinstance(extra, list) or any(not isinstance(path, str) or not path for path in extra):
         raise RunError("verify.protected_paths must be an array of nonempty path globs")
+    editable = editable_configuration(manifest)
     baseline = set(git_paths(worktree, "ls-tree", "-r", "--name-only", base))
     # A symbolic link such as AGENTS.md -> src/rules.txt makes its target an instruction file too,
     # in the base, in the candidate and in every commit between; adding, moving or removing a link
@@ -2013,8 +2231,11 @@ def validate_verification_changes(worktree: Path, base: str, head: str,
     touched = {path: None for path in git_paths(worktree, "diff", "--name-only", "--no-renames", base, head)}
     for path, commit in history_paths(worktree, base, head).items():
         touched.setdefault(path, commit)
+    configuration = test_configuration_changes(worktree, base, [*commits, head], touched, baseline, versions[0],
+                                               str(manifest.get("verify", {}).get("command", "")))
     protected = []
     instructions = []
+    configured = []
     for path, commit in touched.items():
         shown = path if commit is None else f"{path} (commit {commit[:12]})"
         patterns = (*VERIFICATION_POLICY_PATHS, *extra)
@@ -2027,9 +2248,13 @@ def validate_verification_changes(worktree: Path, base: str, head: str,
             instructions.append(through_link if commit is None else f"{through_link} (commit {commit[:12]})")
         elif path == manifest.get("spec_path") or any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns):
             protected.append(shown)
-    if protected or instructions:
+        elif path in configuration and not any(fnmatch.fnmatchcase(path, pattern) for pattern in editable):
+            configured.append(shown)
+    if protected or instructions or configured:
         detail = ([shown_paths(protected)] if protected else []) + (
-            ["agent instructions: " + shown_paths(instructions)] if instructions else [])
+            ["agent instructions: " + shown_paths(instructions)] if instructions else []) + (
+            ["test configuration: " + shown_paths(configured) + " (if the task needs this change, the operator "
+             "lists the file in verify.editable_config of a new manifest)"] if configured else [])
         raise RunError("maker changed protected verification inputs; separate operator review required: "
                        + "; ".join(detail), reason="protected")
 
@@ -3494,6 +3719,10 @@ A moved file counts twice: list the old path and the new path.
         # Serialised with the graph's other runs on this folder: the number is free after them.
         common += (f"Numbered files: the next free number in {reserved['directory']}/ is {reserved['number']}. "
                    "A file this run adds there takes that number (then the ones after it), never one in use.\n")
+    editable = editable_configuration(manifest)
+    if editable:
+        common += (f"The operator allowed changes to test configuration matching {json.dumps(editable)}. "
+                   "Such a change must not make the verify command run fewer or weaker checks.\n")
     if role == "maker":
         feedback = f"\nThe prior checker rejected the attempt:\n{json.dumps(prior, indent=2)}\n" if prior else ""
         codex_maker = manifest["roles"]["maker"]["runtime"] == "codex"
@@ -3511,7 +3740,9 @@ A moved file counts twice: list the old path and the new path.
         protected = (f" or any path matching {json.dumps(extra)}" if extra else "")
         return common + goal + f"""Test files that already exist at {base[:12]} are read-only verification inputs: put new tests in new files.
 Editing, moving or deleting an existing test file, the accepted spec, an agent-instruction file{protected}
-escalates the run for operator review.
+escalates the run for operator review. So does a change to a file that decides which tests run: test scripts
+and settings in package.json or pyproject.toml, a Makefile, pytest.ini, conftest.py, a test runner's configuration
+or a script that the verify command starts. Adding a dependency is allowed.
 Implement the smallest complete change, run {manifest['verify']['command']},
 and make atomic local commits only. Leave the worktree clean. HEAD must advance beyond {base}.
 Use status completed or blocked; do not mark your own work accepted.
