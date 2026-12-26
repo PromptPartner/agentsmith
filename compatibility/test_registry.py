@@ -132,6 +132,22 @@ class RegistryContractTest(unittest.TestCase):
             self.registry["groups"],
         )
 
+    def test_personal_assistants_are_registered_apart_from_the_coding_agents(self) -> None:
+        cli = load_cli()
+        assistants = self.registry["assistants"]
+        self.assertEqual([item["id"] for item in assistants], list(cli.ASSISTANT_IDS))
+        self.assertFalse(set(cli.ASSISTANT_IDS) & EXPECTED_IDS)
+        self.assertNotIn(cli.ASSISTANT_GROUP, self.registry["groups"])
+        required = set(self.schema["$defs"]["agent"]["required"])
+        for item in assistants:
+            with self.subTest(assistant=item["id"]):
+                self.assertEqual(set(item), required)
+                self.assertEqual(item["certification"], "pending")
+                observed = [entry for entry in item["evidence"] if entry["type"] == "observed"]
+                self.assertEqual(len(observed), 1)
+                self.assertIn("stub model", observed[0]["scope"])
+                self.assertTrue(observed[0]["client_version"] and observed[0]["verified_at"])
+
     def test_no_fixture_only_target_is_certified(self) -> None:
         for agent in self.registry["agents"]:
             if {entry["type"] for entry in agent["evidence"]} == {"fixture"}:

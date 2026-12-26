@@ -122,6 +122,10 @@ The protection ends when any of these is true:
 (`guard-runtime-altered`), and hooks from earlier builds that still run the guard from the project
 (`guard-runtime-in-project`). `install --with-guard` fixes both.
 
+For OpenClaw and Hermes the guard is a plugin inside the assistant's own process. It blocks a call it
+cannot check, but both tools run every call when the plugin is not loaded
+([limits](37-personal-assistants.md#the-guard)).
+
 ## Behavioral safety evaluation
 
 `agentsmith evaluate` exercises the safety contract against installed Claude Code and Codex

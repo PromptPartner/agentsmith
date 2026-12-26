@@ -85,7 +85,7 @@ Only these. Everything else: you decide and go.
   reason".
 
 
-<!-- CORE · system-evolution mindset · universal · this is what makes the harness compound -->
+<!-- CORE · harness-evolution mindset · universal · this is what makes the harness compound -->
 
 
 ---

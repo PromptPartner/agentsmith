@@ -41,6 +41,8 @@ Product templates, demos, and the [spec format](specs/README.md) remain public. 
 
 - [Data checks](35-data-checks.md) — experimental: row counts, sums, control totals, keys, schema and one traced record as verify phases, and checks for finished workbooks, documents and presentations.
 
+- [Personal assistants](37-personal-assistants.md) — experimental: rules, skills, MCP servers and the guard for OpenClaw and Hermes.
+
 - [Configuration audit](27-config-audit.md) — selected local checks, completeness and explicit CI gates.
 
 - [Artifact audit](34-artifact-audit.md) — experimental: check a skill, plugin, MCP configuration or pack before you install it; install and lock packs.

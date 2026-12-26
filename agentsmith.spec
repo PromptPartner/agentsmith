@@ -20,7 +20,7 @@ a = Analysis(
     binaries=[],
     datas=datas,
     hiddenimports=['work_graph', 'project_memory', 'config_audit', 'ci_watch', 'factory', 'risk_map', 'lenses', 'inbox',
-                   'guard_core', 'guard_install', 'artifact_audit', 'office_checks', 'eval_stats', 'eval_scenarios', 'checks', 'packs', 'eval_skills', 'plugin_export'],
+                   'guard_core', 'guard_install', 'artifact_audit', 'office_checks', 'eval_stats', 'eval_scenarios', 'checks', 'packs', 'eval_skills', 'plugin_export', 'assistant_targets'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

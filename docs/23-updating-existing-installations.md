@@ -8,9 +8,17 @@ the existing installation, and keep planning separate from applying.
 
 The current stable release is `v0.10.0`.
 
-`v0.10.0` adds `agentsmith check docx`, `agentsmith check pptx` and `agentsmith export plugin`. A pack can
-now mark a check as not proven: `agentsmith verify` then ends with exit 3. An update installs no pack and
-changes no rule text.
+`v0.10.0` adds `agentsmith check docx`, `agentsmith check pptx`, `agentsmith export plugin` and an experimental
+install for [OpenClaw and Hermes](37-personal-assistants.md). An update installs no pack and changes no rule;
+one comment in the rules file has a new wording. Three things behave differently:
+- a check of a pack can say that it could not prove its result. `agentsmith verify` then ends with exit 3 when
+  nothing failed;
+- a token limit for Codex in `autonomous-run` and `evaluate` counts each token once. Before, cached input
+  counted twice, so a run with the same limit can now go on for longer. Lower the limit if you want the old
+  spending;
+- the tool-call guard in Claude Code and Codex blocks two more reads, after you run its install command again
+  as described below: a wildcard that reaches a file with credentials (`cat ~/.aws/*`, `cat ~/.config/gh/*`,
+  `cat ~/.openclaw/*`), and a `find` that hands such a file to a reader (`find ~/.ssh -type f -exec cat {} +`).
 
 `v0.9.2` is a patch release for the tool-call guard (`--with-guard`). These changes to a protected file or a
 file outside the project passed the guard in `v0.8.0` to `v0.9.1`, and are blocked now:

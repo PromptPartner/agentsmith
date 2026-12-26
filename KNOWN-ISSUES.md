@@ -100,21 +100,30 @@ been authorized, so the entries are kept here.
   had the same placeholder in the data pack gate of 2026-12-23 (see the note in its results). Fixed: the
   pack's phases run first and are reported, the run still ends as failed, and the install says so.
 
-- [ ] 2026-12-25 — `test_parallel_roots_and_dependent_checkpoint` failed once on Windows in CI (PR #125,
-  run `51837058848`, job "work-graph lifecycle"). The graph controller process ended with exit code
-  3221225477 (0xC0000005, a Windows access violation) while the third child was at `checking`, after that
-  child's verifier had passed. No Python error was printed, so the cause is unknown. The commit changed
-  two documentation files only; the same job had passed on the commit before it. The line "Failed to
-  find real location of ... python.exe" also appears for the children that passed, so it does not
-  explain the crash by itself. The job turns on Python's crash trace, but this step's environment
-  dropped the setting. It now keeps it (`environment()` in `scripts/work-graph-release-evidence.py`), so
-  a second crash leaves a stack trace. Still open until the cause is known.
+- [ ] 2026-12-26 — Found in review: for OpenClaw and Hermes, `find ~/.hermes -type f -exec tee {} \;` is
+  allowed, although `tee` empties or overwrites every file that find names. The check of `find -exec` knows a
+  list of programs that write, and `tee` is not on it. Fix direction: add `tee` to that list in
+  `guard_core.py`, and test it against everyday commands that end in `| tee log.txt`.
 
-- [ ] 2026-12-25 — Found while reading the Agent Plugins 1.1.0 specification: `agentsmith audit
-  plugin` knows only version 1.0.0, so it reports a valid 1.1.0 plugin as failing ("$schema must be
-  .../1.0.0/plugin.schema.json") and does not look at the `hooks.json` that 1.1.0 adds. Fix
-  direction: accept both versions, require `mcp.json` and `hooks.json` to name the version
-  `plugin.json` names, and check hook commands like the hooks of a Claude plugin.
+- [ ] 2026-12-26 — Found in review: `find . ! -name '.env*' -exec grep x {} +` is blocked, although it leaves
+  the `.env` files out. The cause is the one of `find . -name .env -print` below: the guard takes the `.` for
+  the shell command that reads a script. `find src ! -name '.env*' -exec grep x {} +` passes. Fix direction:
+  the same as for that entry.
+
+- [ ] 2026-12-26 — Found in a run with OpenClaw 2026.12.20: the install refuses a new workspace and says "Start
+  OpenClaw once". After `openclaw setup --baseline` and one `openclaw agent --local` run the workspace still
+  has no `AGENTS.md`, so the install refuses again. Fix direction: find out which start writes the first
+  files, and name that one in the message.
+
+- [x] 2026-12-26 — Found in review: after `mv ~/.hermes ~/new-hermes`, the error of install and doctor named
+  steps that left the plugin and the config block in the new folder, and a new install failed there. An
+  uninstall with the old path ended with exit code 0 although it had removed nothing in the new folder, and
+  `agentsmith doctor --agent openclaw --strict` said that all was well while neither guard protected the
+  new folder. OpenClaw had the same defect. Not in a release. Fixed: install and uninstall stop and print
+  the commands in the order that works, and doctor warns for both assistants
+  (`scripts/test-assistants.py`, `MovedHomeTests`). A second review found that the set-up of OpenClaw writes
+  its workspace as a full path, so the last command still failed after a move. The steps now name the
+  settings in `openclaw.json` to change.
 
 - [x] 2026-12-26 — Found in review: the guard missed a file header with spaces in front of it in a Codex
   patch. Codex trims the line before it reads it, so a patch with one harmless header and one indented
@@ -171,6 +180,23 @@ been authorized, so the entries are kept here.
 - [ ] 2026-12-26 — Found in review: in Codex, `write_stdin` types text into a shell that is already open,
   and Codex sends no hook for it. A command given that way is not checked, in every version with the guard.
   Not fixable in the guard: it needs a hook from Codex. `hooks/README.md` lists it with the forms that pass.
+
+- [ ] 2026-12-25 — `test_parallel_roots_and_dependent_checkpoint` failed once on Windows in CI (PR #125,
+  run `51837058848`, job "work-graph lifecycle"). The graph controller process ended with exit code
+  3221225477 (0xC0000005, a Windows access violation) while the third child was at `checking`, after that
+  child's verifier had passed. No Python error was printed, so the cause is unknown. The commit changed
+  two documentation files only; the same job had passed on the commit before it. The line "Failed to
+  find real location of ... python.exe" also appears for the children that passed, so it does not
+  explain the crash by itself. The job turns on Python's crash trace, but this step's environment
+  dropped the setting. It now keeps it (`environment()` in `scripts/work-graph-release-evidence.py`), so
+  a second crash leaves a stack trace. Still open until the cause is known.
+
+- [ ] 2026-12-25 — Found while reading the Agent Plugins 1.1.0 specification: `agentsmith audit
+  plugin` knows only version 1.0.0, so it reports a valid 1.1.0 plugin as failing ("$schema must be
+  .../1.0.0/plugin.schema.json") and does not look at the `hooks.json` that 1.1.0 adds. Fix
+  direction: accept both versions, require `mcp.json` and `hooks.json` to name the version
+  `plugin.json` names, and check hook commands like the hooks of a Claude plugin.
+
 
 - [ ] 2026-12-25 — Found in review: two forms of a write to a protected file that the guard allows, and one
   harmless form it blocks. (1) On Windows, a Git Bash drive path to a file that is protected only by its
@@ -308,6 +334,41 @@ been authorized, so the entries are kept here.
   installs AgentSmith, and an install now writes 90 runtime files instead of 36, because the copy
   holds the bundled rules, profiles and skills. Fixed: this call may take 240 seconds
   (`scripts/test-evaluate.py`).
+
+- [x] 2026-12-25 — Found in the real Hermes 1.1.1 run: Hermes replaces a whole `AGENTS.md` with a
+  "blocked" note when an HTML comment in it holds the word "system", "secret", "hidden", "ignore" or
+  "override". A comment in `core/60-evolving-the-harness.md` held "system", so Hermes read none of the
+  rules in a project that was installed for coding agents. Fixed: the comment is reworded, and a test
+  installs every profile in both tiers and looks for such a comment (`scripts/test-assistants.py`,
+  `test_no_project_install_trips_that_filter`). A project keeps the old comment until its next
+  install.
+
+- [ ] 2026-12-25 — Found while writing guard vectors for the assistants: `secret-exposure` blocks a read
+  of a file in `~/.ssh/`, but not a search over the folder itself (`grep -r x ~/.ssh`, `rg x ~/.aws`, or
+  Claude Code's `Grep` tool with that folder as its path). All clients are affected. Hermes's
+  `search_files` and OpenClaw's search tools are judged as a read of the files below the folder since
+  2026-12-26. Fix direction: treat a recursive read in a shell command, and in `Grep`, the same way.
+
+- [ ] 2026-12-26 — Found in review: an archive of a folder that holds secrets passes the guard
+  (`tar czf x.tgz ~/.hermes`), while `cp -R ~/.hermes x` is blocked. Fix direction: read the operands of
+  `tar`, `zip` and similar tools as folders that are copied.
+
+- [x] 2026-12-26 — Found in the merge of v0.9.2: `find ~/.hermes -type f -exec cp {} /tmp \;` passed, and so did
+  `find ~/.ssh -type f -exec cat {} +` in every client since v0.8.0. Fixed: a `find` that hands its files to a
+  reader (`-exec`, `-execdir`, `-ok`, `-okdir`) counts as a read of each secret file its tests can match
+  (`scripts/test-guard.py`). A broad `find` from a folder above, such as `find . -type f -exec grep -l x {} +`,
+  passes and can reach a `.env` file there.
+
+- [ ] 2026-12-26 — Found while testing that fix: `find . -name .env -print` is blocked although it prints only
+  names, because the guard takes the `.` for the shell command that reads a script. `find src -name .env -print`
+  passes. v0.8.0 to v0.9.2 do the same. Fix direction: drop that reading when a `find` stands in front, and
+  first cover `find . -name .env | xargs cat`, which is blocked only by this.
+
+- [ ] 2026-12-25 — Known limits of the OpenClaw and Hermes support (experimental): both tools run every
+  call when the guard plugin is not loaded, and doctor reads files, so it cannot see that; `update` and
+  `status` do not cover the assistants; one OpenClaw workspace is managed at a time; only macOS was
+  tried with the real tools. Fix direction: have the plugin write a "loaded" note that doctor can read,
+  and add the assistants to the update plan.
 
 - [x] 2026-12-23 — Found in the review of packs: `install --without-pack` leaves the empty
   `.agents/`, `.agents/skills/` and `.claude/skills/` folders that the pack install created. Fixed:

@@ -1,4 +1,4 @@
-<!-- CORE · system-evolution mindset · universal · this is what makes the harness compound -->
+<!-- CORE · harness-evolution mindset · universal · this is what makes the harness compound -->
 <!-- guided -->
 ## Evolving the Harness (the System-Evolution Mindset)
 

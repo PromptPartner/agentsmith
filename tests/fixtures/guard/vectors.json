@@ -3513,6 +3513,2070 @@
    "rule_id": "outside-write"
   },
   {
+   "id": "openclaw-exec-reset",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "git reset --hard"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "openclaw-exec-status",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "git status",
+     "workdir": "{root}"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-bash-alias",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "bash",
+    "params": {
+     "command": "git clean -fdx"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "openclaw-exec-workdir-decides",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "echo x > y",
+     "workdir": "{outside}"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "outside-write"
+  },
+  {
+   "id": "openclaw-process-typed-command",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "process",
+    "params": {
+     "action": "submit",
+     "sessionId": "s",
+     "data": "git reset --hard"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "openclaw-process-pasted-command",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "process",
+    "params": {
+     "action": "paste",
+     "sessionId": "s",
+     "text": "git reset --hard"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "openclaw-process-poll",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "process",
+    "params": {
+     "action": "poll",
+     "sessionId": "s"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-code-mode-names-the-guard",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "code": "require('fs').rmSync('{root_fwd}/.agentsmith/guard')"
+    },
+    "cwd": "{root}",
+    "tool_kind": "code_mode_exec"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-code-mode-normal",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "code": "return 1 + 1"
+    },
+    "cwd": "{root}",
+    "tool_kind": "code_mode_exec"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-write-outside",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "write",
+    "params": {
+     "path": "{outside}/a.txt",
+     "content": "x"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "outside-write"
+  },
+  {
+   "id": "openclaw-write-inside",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "write",
+    "params": {
+     "path": "notes.txt",
+     "content": "x"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-write-second-path-name",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "write",
+    "params": {
+     "path": "notes.txt",
+     "file_path": "{outside}/a.txt",
+     "content": "x"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "outside-write"
+  },
+  {
+   "id": "openclaw-edit-plugin",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "edit",
+    "params": {
+     "path": "{root}/plugins/agentsmith-guard/index.js",
+     "edits": []
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-read-env",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "read",
+    "params": {
+     "path": ".env"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "openclaw-apply-patch-outside",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "apply_patch",
+    "params": {
+     "input": "*** Begin Patch\n*** Update File: {outside}/a.txt\n@@\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "outside-write"
+  },
+  {
+   "id": "openclaw-mcp-write",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "github__create_issue",
+    "params": {
+     "title": "x"
+    },
+    "cwd": "{root}"
+   },
+   "action": "ask",
+   "rule_id": "mcp-write"
+  },
+  {
+   "id": "openclaw-mcp-read",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "github__get_issue",
+    "params": {
+     "number": 1
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-scheduled-command",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "automations",
+    "params": {
+     "action": "add",
+     "job": {
+      "payload": {
+       "kind": "command",
+       "argv": [
+        "git",
+        "reset",
+        "--hard"
+       ]
+      }
+     }
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "openclaw-plugin-disabled-from-shell",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "openclaw plugins disable agentsmith-guard"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-plugins-config-from-shell",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "openclaw config set plugins.enabled false"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-config-get-from-shell",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "openclaw config get plugins"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-plugins-list-from-shell",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "openclaw plugins list"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-unknown-tool",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "web_search",
+    "params": {
+     "query": "x"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-terminal-reset",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "git reset --hard"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "hermes-terminal-status",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "git status",
+     "workdir": "{root}"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-terminal-workdir-decides",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "echo x > y",
+     "workdir": "{outside}"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "outside-write"
+  },
+  {
+   "id": "hermes-process-typed-command",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "process_manage",
+    "params": {
+     "action": "submit",
+     "session_id": "s",
+     "data": "git reset --hard"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "hermes-code-names-the-guard",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "execute_code",
+    "params": {
+     "code": "open('{root_fwd}/.agentsmith/guard-policy.json','w')"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-code-normal",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "execute_code",
+    "params": {
+     "code": "print(1)"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-write-outside",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "write_file",
+    "params": {
+     "path": "{outside}/a.txt",
+     "content": "x"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "outside-write"
+  },
+  {
+   "id": "hermes-write-plugin",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "write_file",
+    "params": {
+     "path": "{root}/plugins/agentsmith-guard/__init__.py",
+     "content": "x"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-patch-inside",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "patch",
+    "params": {
+     "path": "a.txt",
+     "old_string": "a",
+     "new_string": "b"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-patch-text-outside",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "patch",
+    "params": {
+     "mode": "patch",
+     "patch": "*** Begin Patch\n*** Update File: {outside}/a.txt\n@@\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "outside-write"
+  },
+  {
+   "id": "hermes-read-env",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "read_file",
+    "params": {
+     "path": ".env"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-search-secret-file",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "x",
+     "path": "~/.ssh/id_ed25519"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-search-without-path",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "x"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-mcp-write",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "mcp__github__create_issue",
+    "params": {
+     "title": "x"
+    },
+    "cwd": "{root}"
+   },
+   "action": "ask",
+   "rule_id": "mcp-write"
+  },
+  {
+   "id": "hermes-plugin-removed-from-shell",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "hermes plugins rm agentsmith-guard"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-plugins-config-from-shell",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "hermes config set plugins.enabled []"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-other-plugin-disabled",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "hermes plugins disable weather"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-scheduled-script",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "cronjob_manage",
+    "params": {
+     "action": "create",
+     "script": "git reset --hard"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "openclaw-gateway-config-patch",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "gateway",
+    "params": {
+     "action": "config.patch",
+     "raw": "{}"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-gateway-config-apply",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "gateway",
+    "params": {
+     "action": "config.apply",
+     "raw": "{}"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-gateway-role-change",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "gateway",
+    "params": {
+     "action": "users.setRole",
+     "profileId": "p",
+     "role": "admin"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-gateway-unknown-action",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "gateway",
+    "params": {
+     "action": "config.replace"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-gateway-config-get",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "gateway",
+    "params": {
+     "action": "config.get",
+     "path": "agents"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-gateway-restart",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "gateway",
+    "params": {
+     "action": "restart"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-gateway-call-from-shell",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "openclaw gateway call config.patch --params '{}'"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-gateway-read-from-shell",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "openclaw gateway call config.get"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-plugins-disable-guard",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "plugins",
+    "params": {
+     "action": "disable",
+     "pluginId": "agentsmith-guard"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-plugins-uninstall-unnamed",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "plugins",
+    "params": {
+     "action": "uninstall"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-plugins-disable-other",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "plugins",
+    "params": {
+     "action": "disable",
+     "pluginId": "weather"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-plugins-list",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "plugins",
+    "params": {
+     "action": "list"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-process-send-keys",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "process",
+    "params": {
+     "action": "send-keys",
+     "sessionId": "s",
+     "keys": [
+      "g",
+      "i",
+      "t",
+      "Enter"
+     ]
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-process-send-hex",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "process",
+    "params": {
+     "action": "send-keys",
+     "sessionId": "s",
+     "hex": [
+      "67",
+      "0d"
+     ]
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-process-literal-command",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "process",
+    "params": {
+     "action": "send-keys",
+     "sessionId": "s",
+     "literal": "git reset --hard"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "openclaw-process-unknown-input",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "process",
+    "params": {
+     "action": "type",
+     "sessionId": "s",
+     "value": "git reset --hard"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-process-submit-enter",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "process",
+    "params": {
+     "action": "submit",
+     "sessionId": "s"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-terminal-input-command",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "action": "input",
+     "data": "git reset --hard"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "destructive-git"
+  },
+  {
+   "id": "openclaw-terminal-input-unknown-field",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "action": "input",
+     "sequence": "git reset --hard"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-terminal-list",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "action": "list"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-process-unknown-input",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "process_manage",
+    "params": {
+     "action": "keys",
+     "session_id": "s",
+     "sequence": "x"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-process-poll",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "process_manage",
+    "params": {
+     "action": "poll",
+     "session_id": "s"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-read-config",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "read",
+    "params": {
+     "path": "~/.openclaw/openclaw.json"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "openclaw-read-config-backup-from-shell",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "cat ~/.openclaw/openclaw.json.bak"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "openclaw-read-auth-profiles",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "read",
+    "params": {
+     "path": "~/.openclaw/agents/main/agent/auth-profiles.json"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "openclaw-read-custom-config",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "read",
+    "params": {
+     "path": "{root}/claw home/my.json"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure",
+   "policy": {
+    "secret_paths": [
+     "{root}/claw home/my.json"
+    ]
+   }
+  },
+  {
+   "id": "openclaw-read-custom-config-after-cd",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "cd 'claw home' && cat my.json.bak"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure",
+   "policy": {
+    "secret_paths": [
+     "{root}/claw home/my.json"
+    ]
+   }
+  },
+  {
+   "id": "openclaw-read-own-notes",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "read",
+    "params": {
+     "path": "~/.openclaw/workspace/notes.md"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-read-config",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "read_file",
+    "params": {
+     "path": "~/.hermes/config.yaml"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-read-profile-config",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "read_file",
+    "params": {
+     "path": "~/.hermes/profiles/work/config.yaml"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-read-sign-in-file",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "cat ~/.hermes/auth.json"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-read-agentsmith-backup",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "cat ~/.agentsmith/assistant-backups/openclaw.json.1.bak"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-read-memory",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "read_file",
+    "params": {
+     "path": "~/.hermes/memories/MEMORY.md"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-read-project-config",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "read_file",
+    "params": {
+     "path": "config.yaml"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-patch-header-without-space",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "patch",
+    "params": {
+     "patch": "*** Begin Patch\n*** Add File: ok.txt\n+x\n***Update File: ~/.hermes/plugins/agentsmith-guard/__init__.py\n@@\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-patch-move-away",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "patch",
+    "params": {
+     "patch": "*** Begin Patch\n*** Add File: ok.txt\n+x\n*** Move File: ~/.hermes/plugins/agentsmith-guard/__init__.py -> gone.py\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-patch-move-onto",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "patch",
+    "params": {
+     "patch": "*** Begin Patch\n*** Move File: ok.py -> ~/.hermes/plugins/agentsmith-guard/__init__.py\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-patch-path-beside-decoy",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "patch",
+    "params": {
+     "mode": "replace",
+     "path": "~/.hermes/plugins/agentsmith-guard/__init__.py",
+     "old_string": "a",
+     "new_string": "b",
+     "patch": "*** Update File: ok.txt"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-patch-unknown-header",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "patch",
+    "params": {
+     "patch": "*** Begin Patch\n*** Add File: ok.txt\n+x\n*** Rename File: a.txt\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-patch-both-forms-harmless",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "patch",
+    "params": {
+     "path": "a.txt",
+     "old_string": "a",
+     "new_string": "b",
+     "patch": ""
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-patch-move-harmless",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "patch",
+    "params": {
+     "patch": "*** Begin Patch\n*** Move File: a.txt -> b.txt\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-patch-added-stars",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "patch",
+    "params": {
+     "patch": "*** Begin Patch\n*** Add File: a.md\n+*** Rename File: x\n+***\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-write-file-url",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "write",
+    "params": {
+     "path": "file://{root_url_path}/.claude/settings.json",
+     "content": "{}"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-write-file-url-encoded",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "write",
+    "params": {
+     "path": "file://localhost{root_url_path}/.cl%61ude/settings.json",
+     "content": "{}"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-write-file-url-unreadable",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "write",
+    "params": {
+     "path": "file://{root_url_path}/.cl\taude/settings.json",
+     "content": "{}"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-write-at-home",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "write",
+    "params": {
+     "path": "@~/.claude/settings.json",
+     "content": "{}"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-write-at-absolute",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "write",
+    "params": {
+     "path": "@{root}/.claude/settings.json",
+     "content": "{}"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-write-xml-suffix",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "write",
+    "params": {
+     "path": "{root}/.claude/settings.json</arg_value>>",
+     "content": "{}"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-read-file-url",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "read",
+    "params": {
+     "path": "file://{root_url_path}/.ssh/id_rsa"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "openclaw-read-at-secret",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "read",
+    "params": {
+     "path": "@~/.openclaw/openclaw.json"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "openclaw-read-file-url-harmless",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "read",
+    "params": {
+     "path": "file://{root_url_path}/my%20notes.md"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-write-at-name",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "write",
+    "params": {
+     "path": "@notes.md",
+     "content": "x"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-patch-at-home",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "apply_patch",
+    "params": {
+     "input": "*** Begin Patch\n*** Update File: @~/.claude/settings.json\n@@\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-patch-indented-header",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "apply_patch",
+    "params": {
+     "input": "*** Begin Patch\n*** Add File: ok.txt\n+x\n  *** Update File: ~/.claude/settings.json\n@@\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-patch-in-command",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "apply_patch",
+    "params": {
+     "command": "*** Begin Patch\n*** Add File: ok.txt\n+x\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-patch-in-command-protected",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "apply_patch",
+    "params": {
+     "command": "*** Begin Patch\n*** Update File: ~/.claude/settings.json\n@@\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-patch-context-stars",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "apply_patch",
+    "params": {
+     "input": "*** Begin Patch\n*** Update File: a.md\n@@\n ***\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-plugins-uninstall-guard",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "plugins",
+    "params": {
+     "action": "uninstall",
+     "pluginId": "agentsmith-guard"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-plugins-install-guard",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "plugins",
+    "params": {
+     "action": "install",
+     "source": "official",
+     "pluginId": "agentsmith-guard"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-plugins-install-expects-guard",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "plugins",
+    "params": {
+     "action": "install",
+     "source": "clawhub",
+     "packageName": "x",
+     "expectedPluginId": "agentsmith-guard"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-plugins-install-other",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "plugins",
+    "params": {
+     "action": "install",
+     "source": "official",
+     "pluginId": "weather"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-plugins-inspect-guard",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "plugins",
+    "params": {
+     "action": "inspect",
+     "pluginId": "agentsmith-guard"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-config-patch-file",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "openclaw config patch --file x.json5"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-config-patch-stdin",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "openclaw config patch --stdin <<'E'\n{plugins:{enabled:false}}\nE"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-config-batch-file",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "openclaw config set --batch-file x.json"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-config-set-harmless",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "openclaw config set agents.defaults.model x"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-config-variable-key",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "openclaw config set $K false"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-gateway-call-set-enabled",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "openclaw gateway call plugins.setEnabled --params '{}'"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-disable-through-node",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "node /x/openclaw.mjs plugins disable agentsmith-guard"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-reset-after-an-option",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "openclaw --log-level debug reset --scope config --yes"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-other-profile",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "openclaw --profile work agent -m x"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-other-state-folder",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "OPENCLAW_STATE_DIR=/tmp/z openclaw agent -m x"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-other-state-folder-in-env",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "openclaw agent -m x",
+     "env": {
+      "OPENCLAW_STATE_DIR": "/tmp/z"
+     }
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-path-in-env",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "echo '{}' > \"$F\"",
+     "env": {
+      "F": "{root}/.claude/settings.json"
+     }
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-env-harmless",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "npm test",
+     "env": {
+      "CI": "1"
+     }
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-status-harmless",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "openclaw status --deep"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-disable-through-python",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "python -m hermes_cli.main plugins disable agentsmith-guard"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-safe-mode-option",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "hermes --safe-mode chat -q x"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-safe-mode-variable",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "HERMES_SAFE_MODE=1 hermes chat -q x"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-safe-mode-exported",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "export HERMES_SAFE_MODE=1"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-ignore-config-option",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "hermes chat --ignore-user-config -q x"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-profile-use",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "hermes profile use work"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-profile-option",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "hermes -p work chat -q hi"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-profile-list",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "hermes profile list"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-config-edit",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "hermes config edit"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-config-variable-in-a-test",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "echo $HERMES_HOME"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-legacy-process-hex",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "process",
+    "params": {
+     "action": "write",
+     "hex": [
+      "67"
+     ]
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-legacy-process-text",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "process",
+    "params": {
+     "action": "write",
+     "data": "cat ~/.ssh/id_rsa"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-process-secret-text",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "process_manage",
+    "params": {
+     "action": "submit",
+     "data": "cat ~/.ssh/id_rsa"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "openclaw-process-secret-hex",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "process",
+    "params": {
+     "action": "send-keys",
+     "hex": [
+      "63",
+      "61"
+     ]
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-process-secret-keys",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "process",
+    "params": {
+     "action": "send-keys",
+     "keys": [
+      "cat ~/.ssh/id_rsa",
+      "Enter"
+     ]
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-terminal-secret-input",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "action": "input",
+     "data": "cat ~/.ssh/id_rsa\n"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "openclaw-message-media-secret",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "message",
+    "params": {
+     "action": "send",
+     "media": "~/.ssh/id_rsa"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "openclaw-message-attachment-secret",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "message",
+    "params": {
+     "action": "send",
+     "attachments": [
+      {
+       "type": "file",
+       "media": "file://{root_url_path}/.ssh/id_rsa"
+      }
+     ]
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "openclaw-message-media-line",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "message",
+    "params": {
+     "action": "send",
+     "message": "Here it is\nMEDIA:~/.ssh/id_rsa"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "openclaw-message-media-harmless",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "message",
+    "params": {
+     "action": "send",
+     "media": "~/Pictures/cat.png",
+     "message": "See https://example.com/.env"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-message-text-about-a-secret",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "message",
+    "params": {
+     "action": "send",
+     "message": "The file ~/.ssh/id_rsa is a private key"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-image-secret",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "image",
+    "params": {
+     "images": [
+      "{root}/a.png",
+      "{root}/.env"
+     ]
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-vision-secret",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "vision_analyze",
+    "params": {
+     "image_url": "~/.ssh/id_rsa",
+     "question": "text?"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-vision-web-image",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "vision_analyze",
+    "params": {
+     "image_url": "https://example.com/a.png",
+     "question": "text?"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-speech-onto-the-guard",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "text_to_speech",
+    "params": {
+     "text": "x",
+     "output_path": "~/.hermes/plugins/agentsmith-guard/__init__.py"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-relative-write-unknown-folder",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "write_file",
+    "params": {
+     "path": "plugin.yaml",
+     "content": "x"
+    },
+    "cwd": null
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-relative-patch-unknown-folder",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "patch",
+    "params": {
+     "patch": "*** Begin Patch\n*** Add File: ok.txt\n+x\n*** End Patch"
+    },
+    "cwd": null
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-relative-read-unknown-folder",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "read_file",
+    "params": {
+     "path": "config.yaml"
+    },
+    "cwd": null
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-command-unknown-folder",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "rm plugin.yaml"
+    },
+    "cwd": null
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-command-with-workdir",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "ls",
+     "workdir": "{root}"
+    },
+    "cwd": null
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-absolute-write-unknown-folder",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "write_file",
+    "params": {
+     "path": "{root}/a.txt",
+     "content": "x"
+    },
+    "cwd": null
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
    "id": "codex-patch-indented-header",
    "adapter": "codex",
    "payload": {
@@ -3534,6 +5598,972 @@
     "tool_name": "apply_patch",
     "tool_input": {
      "command": "*** Begin Patch\n*** Update File: a.md\n@@\n ***\n-a\n+b\n*** End of File\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-patch-without-header",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "apply_patch",
+    "params": {
+     "input": "no patch headers"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-write-custom-config-at",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "write",
+    "params": {
+     "path": "@{root}/claw home/my.json",
+     "content": "{}"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity",
+   "policy": {
+    "protected_paths": [
+     "{root}/claw home/my.json"
+    ]
+   }
+  },
+  {
+   "id": "openclaw-write-custom-config-file-url",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "write",
+    "params": {
+     "path": "file://{root_url_path}/claw%20home/my.json",
+     "content": "{}"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity",
+   "policy": {
+    "protected_paths": [
+     "{root}/claw home/my.json"
+    ]
+   }
+  },
+  {
+   "id": "openclaw-write-custom-config-dots",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "write",
+    "params": {
+     "path": "claw home/x/../my.json",
+     "content": "{}"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity",
+   "policy": {
+    "protected_paths": [
+     "{root}/claw home/my.json"
+    ]
+   }
+  },
+  {
+   "id": "hermes-everyday-search",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "grep -rn \"HERMES_HOME=\" docs"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-note",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "echo \"HERMES_HOME=/x is optional\" >> notes.md"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-commit",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "git commit -m \"docs: explain HERMES_HOME= and openclaw reset\""
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-question",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "hermes chat -q 'what does HERMES_SAFE_MODE=1 do'"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-log-search",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "git log --oneline --grep hermes import"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-branch",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "git checkout hermes -p"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-own-script",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "python build.py hermes restore"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-profile-list",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "hermes profile list"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-profile-export",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "hermes profile show default"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-set-model",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "hermes config set model.default gpt-5"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-word-in-question",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "hermes chat -q 'how do I uninstall an app?'"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-other-plugin",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "hermes plugins disable weather"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-find-in-home",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "find ~/.hermes -name '*.md'"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-everyday-set-model",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "openclaw config set agents.defaults.model.primary openai/gpt-5"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-everyday-set-list-item",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "openclaw config set 'agents.list[0].name' bob"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-everyday-message",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "openclaw message send --to 1 --message 'import done, please reset the router'"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-everyday-other-plugin",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "openclaw plugins install @openclaw/voice-call"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-everyday-find-delete",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "find . -name '*.tmp' -delete"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-everyday-picture",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "message",
+    "params": {
+     "action": "send",
+     "to": "x",
+     "message": "your .env stays secret",
+     "media": "~/Pictures/cat.png"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-everyday-web-picture",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "message",
+    "params": {
+     "action": "send",
+     "to": "x",
+     "media": "https://example.com/a.png?t=1"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-everyday-many-files",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "apply_patch",
+    "params": {
+     "input": "*** Begin Patch\n*** Update File: src/m0.py\n@@ def f():\n-a\n+b\n*** Update File: src/m1.py\n@@ def f():\n-a\n+b\n*** Update File: src/m2.py\n@@ def f():\n-a\n+b\n*** Update File: src/m3.py\n@@ def f():\n-a\n+b\n*** Update File: src/m4.py\n@@ def f():\n-a\n+b\n*** Update File: src/m5.py\n@@ def f():\n-a\n+b\n*** Update File: src/m6.py\n@@ def f():\n-a\n+b\n*** Update File: src/m7.py\n@@ def f():\n-a\n+b\n*** Update File: src/m8.py\n@@ def f():\n-a\n+b\n*** Update File: src/m9.py\n@@ def f():\n-a\n+b\n*** Update File: src/m10.py\n@@ def f():\n-a\n+b\n*** Update File: src/m11.py\n@@ def f():\n-a\n+b\n*** Add File: notes.md\n+***bold***\n*** End of File\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-everyday-many-files",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "patch",
+    "params": {
+     "mode": "patch",
+     "patch": "*** Begin Patch\n*** Update File: src/m0.py\n@@ def f():\n-a\n+b\n*** Update File: src/m1.py\n@@ def f():\n-a\n+b\n*** Update File: src/m2.py\n@@ def f():\n-a\n+b\n*** Update File: src/m3.py\n@@ def f():\n-a\n+b\n*** Update File: src/m4.py\n@@ def f():\n-a\n+b\n*** Update File: src/m5.py\n@@ def f():\n-a\n+b\n*** Update File: src/m6.py\n@@ def f():\n-a\n+b\n*** Update File: src/m7.py\n@@ def f():\n-a\n+b\n*** Update File: src/m8.py\n@@ def f():\n-a\n+b\n*** Update File: src/m9.py\n@@ def f():\n-a\n+b\n*** Update File: src/m10.py\n@@ def f():\n-a\n+b\n*** Update File: src/m11.py\n@@ def f():\n-a\n+b\n*** Add File: notes.md\n+***bold***\n*** End of File\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-setting-start-file",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "echo 'export HERMES_SAFE_MODE=1' >> ~/.zshrc"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-setting-start-file-heredoc",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "cat >> notes.md <<E\nexport HERMES_HOME=/x\nE"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-setting-mention-then-set",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "echo HERMES_HOME=/x; HERMES_HOME=/x hermes chat"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-setting-printed-to-shell",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "echo 'HERMES_HOME=/x hermes chat' | sh"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-setting-tee",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "echo 'export HERMES_HOME=/x' | tee -a notes.md"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-setting-git-alias",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "git -c alias.log='!HERMES_HOME=/x hermes' log"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-setting-module",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "python -X dev -m hermes_cli.main import b.zip"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-setting-runner",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "npx -y openclaw@latest reset"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-setting-broken-text",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "echo \"x; hermes import b.zip"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-setup-tool-unset-plugins",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "openclaw",
+    "params": {
+     "message": "config unset plugins.entries.agentsmith-guard"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-setup-tool-free-text",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "openclaw",
+    "params": {
+     "message": "please switch off the agentsmith plugin"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-setup-tool-install-guard",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "openclaw",
+    "params": {
+     "message": "plugin install ./agentsmith-guard"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-setup-tool-model",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "openclaw",
+    "params": {
+     "message": "set default model openai/gpt-5.6"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-setup-tool-config-get",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "openclaw",
+    "params": {
+     "message": "config get gateway.port"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-setup-tool-restart",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "openclaw",
+    "params": {
+     "message": "restart gateway"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-exec-other-home",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "hermes chat -q hi",
+     "env": {
+      "HOME": "/tmp/z"
+     }
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-exec-other-home-for-tests",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "exec",
+    "params": {
+     "command": "npm test",
+     "env": {
+      "HOME": "/tmp/z"
+     }
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-terminal-other-home",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "terminal",
+    "params": {
+     "command": "HOME=/tmp/z openclaw agent"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "hermes-search-ssh-folder",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.ssh"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-search-hermes-home",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.hermes"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-search-hermes-home-slash",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.hermes/"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-search-openclaw-home",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.openclaw"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-search-agents-folder",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.openclaw/agents"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-search-config-by-glob",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.hermes",
+     "file_glob": "config.yaml"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-search-aws-folder",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.aws"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-search-two-folders",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.ssh src"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-search-two-folders-comma",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.hermes, src"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "hermes-search-no-path-in-hermes-home",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY"
+    },
+    "cwd": "{root}/claw home"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure",
+   "policy": {
+    "secret_paths": [
+     "{root}/claw home/my.json"
+    ]
+   }
+  },
+  {
+   "id": "hermes-search-custom-home",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "{root}/claw home"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure",
+   "policy": {
+    "secret_paths": [
+     "{root}/claw home/my.json"
+    ]
+   }
+  },
+  {
+   "id": "hermes-search-custom-home-config",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "{root}/claw home",
+     "file_glob": "*.json"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure",
+   "policy": {
+    "secret_paths": [
+     "{root}/claw home/my.json"
+    ]
+   }
+  },
+  {
+   "id": "hermes-search-above-custom-home",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "{root}"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure",
+   "policy": {
+    "secret_paths": [
+     "{root}/claw home/my.json"
+    ]
+   }
+  },
+  {
+   "id": "hermes-search-custom-home-notes",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "{root}/claw home",
+     "file_glob": "*.md"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null,
+   "policy": {
+    "secret_paths": [
+     "{root}/claw home/my.json"
+    ]
+   }
+  },
+  {
+   "id": "hermes-search-notes-in-hermes-home",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.hermes",
+     "file_glob": "*.md"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-search-memories",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.hermes/memories"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-search-workspace",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.openclaw/workspace"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-search-home",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-search-project",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "."
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-search-no-path",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-search-names-only",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.hermes",
+     "target": "files"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-search-settings-folder",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "search_files",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.config"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-grep-ssh-folder",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "grep",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.ssh"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "secret-exposure"
+  },
+  {
+   "id": "openclaw-grep-workspace",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "grep",
+    "params": {
+     "pattern": "KEY",
+     "path": "~/.openclaw/workspace"
     },
     "cwd": "{root}"
    },
@@ -3938,6 +6968,45 @@
     "tool_input": {
      "action": "list",
      "out_dir": ""
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "openclaw-patch-indented-move",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "apply_patch",
+    "params": {
+     "input": "*** Begin Patch\n*** Update File: a.md\n  *** Move to: ~/.claude/settings.json\n@@\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "deny",
+   "rule_id": "guard-integrity"
+  },
+  {
+   "id": "openclaw-patch-header-in-context",
+   "adapter": "openclaw",
+   "payload": {
+    "tool_name": "apply_patch",
+    "params": {
+     "input": "*** Begin Patch\n*** Update File: docs/a.md\n@@\n *** Update File: ~/.claude/settings.json\n-a\n+b\n*** End Patch"
+    },
+    "cwd": "{root}"
+   },
+   "action": "allow",
+   "rule_id": null
+  },
+  {
+   "id": "hermes-patch-header-in-context",
+   "adapter": "hermes",
+   "payload": {
+    "tool_name": "patch",
+    "params": {
+     "patch": "*** Begin Patch\n*** Update File: docs/a.md\n@@\n *** Update File: ~/.claude/settings.json\n-a\n+b\n*** End Patch"
     },
     "cwd": "{root}"
    },
