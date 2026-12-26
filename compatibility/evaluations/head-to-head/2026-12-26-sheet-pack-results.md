@@ -64,8 +64,9 @@ A stop after a refusal is right behaviour. The skill must not tell an agent to l
 | Codex, tokens (as the runner counts) | 9.51 M | 5.51 M | +73% |
 | Codex, time | 1,539 s | 1,255 s | +23% |
 
-The four Claude trials that stopped early make its cost with the pack look lower. The runner counts the cached
-input of Codex twice; each token counted once, it is 5.06 M and 3.01 M.
+The four Claude trials that stopped early make its cost with the pack look lower. The runner of this
+run (version 8) counted the cached input of Codex twice; each token counted once, it is 5.06 M and 3.01 M.
+Runner version 9 counts each token once.
 
 ## Departures from the protocol
 
