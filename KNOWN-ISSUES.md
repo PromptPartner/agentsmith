@@ -21,22 +21,6 @@ been authorized, so the entries are kept here.
   the commands in the order that works, and doctor warns for both assistants
   (`scripts/test-assistants.py`, `MovedHomeTests`).
 
-- [ ] 2026-12-25 — `test_parallel_roots_and_dependent_checkpoint` failed once on Windows in CI (PR #125,
-  run `51837058848`, job "work-graph lifecycle"). The graph controller process ended with exit code
-  3221225477 (0xC0000005, a Windows access violation) while the third child was at `checking`, after that
-  child's verifier had passed. No Python error was printed, so the cause is unknown. The commit changed
-  two documentation files only; the same job had passed on the commit before it. The line "Failed to
-  find real location of ... python.exe" also appears for the children that passed, so it does not
-  explain the crash by itself. The job turns on Python's crash trace, but this step's environment
-  dropped the setting. It now keeps it (`environment()` in `scripts/work-graph-release-evidence.py`), so
-  a second crash leaves a stack trace. Still open until the cause is known.
-
-- [ ] 2026-12-25 — Found while reading the Agent Plugins 1.1.0 specification: `agentsmith audit
-  plugin` knows only version 1.0.0, so it reports a valid 1.1.0 plugin as failing ("$schema must be
-  .../1.0.0/plugin.schema.json") and does not look at the `hooks.json` that 1.1.0 adds. Fix
-  direction: accept both versions, require `mcp.json` and `hooks.json` to name the version
-  `plugin.json` names, and check hook commands like the hooks of a Claude plugin.
-
 - [x] 2026-12-26 — Found in review: the guard missed a file header with spaces in front of it in a Codex
   patch. Codex trims the line before it reads it, so a patch with one harmless header and one indented
   `*** Update File: .codex/config.toml` could change a file the guard protects, or a file outside the
@@ -92,6 +76,23 @@ been authorized, so the entries are kept here.
 - [ ] 2026-12-26 — Found in review: in Codex, `write_stdin` types text into a shell that is already open,
   and Codex sends no hook for it. A command given that way is not checked, in every version with the guard.
   Not fixable in the guard: it needs a hook from Codex. `hooks/README.md` lists it with the forms that pass.
+
+- [ ] 2026-12-25 — `test_parallel_roots_and_dependent_checkpoint` failed once on Windows in CI (PR #125,
+  run `51837058848`, job "work-graph lifecycle"). The graph controller process ended with exit code
+  3221225477 (0xC0000005, a Windows access violation) while the third child was at `checking`, after that
+  child's verifier had passed. No Python error was printed, so the cause is unknown. The commit changed
+  two documentation files only; the same job had passed on the commit before it. The line "Failed to
+  find real location of ... python.exe" also appears for the children that passed, so it does not
+  explain the crash by itself. The job turns on Python's crash trace, but this step's environment
+  dropped the setting. It now keeps it (`environment()` in `scripts/work-graph-release-evidence.py`), so
+  a second crash leaves a stack trace. Still open until the cause is known.
+
+- [ ] 2026-12-25 — Found while reading the Agent Plugins 1.1.0 specification: `agentsmith audit
+  plugin` knows only version 1.0.0, so it reports a valid 1.1.0 plugin as failing ("$schema must be
+  .../1.0.0/plugin.schema.json") and does not look at the `hooks.json` that 1.1.0 adds. Fix
+  direction: accept both versions, require `mcp.json` and `hooks.json` to name the version
+  `plugin.json` names, and check hook commands like the hooks of a Claude plugin.
+
 
 - [ ] 2026-12-25 — Found in review: two forms of a write to a protected file that the guard allows, and one
   harmless form it blocks. (1) On Windows, a Git Bash drive path to a file that is protected only by its
@@ -308,7 +309,6 @@ been authorized, so the entries are kept here.
   `.mcp.json` and only those are replaced or removed there; a name used by two packs of one install
   is refused; the `.claude/skills` copy has the same recorded-hash check as `.agents/skills`; and a
   pack folder holding `.git` is kept with a warning. Packs were not yet in a release.
-
 - [ ] 2026-12-17 — Found in a review of packs: two checks look at a path and then open it by name,
   so a program that swaps the path in between wins. (1) Reading a pack source, `snapshot` refuses a
   link after `lstat`, but `open` follows one, so a file swapped for a link at that moment is read
@@ -316,7 +316,6 @@ been authorized, so the entries are kept here.
   reads it by name, so a backup swapped in that moment is restored. Both need a local program that
   already writes in the project or pack folder. Fix direction: open with `O_NOFOLLOW` and check the
   open file with `fstat`; record the backup's hash and compare the bytes read with it.
-
 - [ ] 2026-12-17 — Found while fixing pack removal for CRLF files, by reading `atomic_write` and
   checking in Python: `atomic_write` decides whether a file uses CRLF with `Path.read_text`, which
   turns every `\r\n` into `\n` while reading, so the check never sees CRLF. Every installer write
@@ -324,21 +323,18 @@ been authorized, so the entries are kept here.
   LF, although its comment says it keeps CRLF files CRLF. Pack writes no longer go through it for
   CRLF files. Fix direction: test the raw bytes (`b"\r\n" in path.read_bytes()`) and run the full
   suite on Windows, where checkouts are often CRLF.
-
 - [ ] 2026-12-17 — Found in a review of packs: before the fix, `install --pack` audits its
   connectors as an `.mcp.json` file, and those installs passed. The audit's `package-unpinned` check knows only `npx` and `uvx`. An MCP configuration that runs
   `pnpm dlx`, `bunx`, `npm exec`, `yarn dlx` or `pipx run` without a version, or that runs
   `python3 -c` code inline, passes `agentsmith audit`. `install --pack` now refuses all of these
   in pack connectors itself (`packs.check_launch`). Fix direction: share that check with
   `artifact_audit.check_command` and the config audit.
-
 - [ ] 2026-12-23 — Found in a review of the evaluation skill arm: Claude trials keep the
   operator's real HOME, so an arm without a skill is free of other skills only if
   `--setting-sources project` keeps Claude Code from loading `~/.claude/skills`. The trial's
   sandbox settings deny reads under the home folder, but whether skills from there are listed to
   the model has not been checked in a live run. Codex trials already run with an isolated HOME.
   Fix direction: give Claude trials of a skill experiment an isolated HOME as well.
-
 - [x] 2026-12-16 — Found in a check of the guard before its first release: `outside-write` read only
   redirections, so `rm -rf ~`, `rm -rf /`, `cp a ~/f`, `mv a /opt/f` and `find ~ -delete` were
   allowed, while `hooks/README.md` said the rule covered shell writes outside the project. Fixed: the
@@ -347,21 +343,18 @@ been authorized, so the entries are kept here.
   same command is followed, and `xargs` feeding one of these commands is blocked. Still open:
   writes by other programs (`git clone DIR`, `tar -x -C DIR`, `parallel`, interpreters) are not
   checked. The guard was not yet in a release.
-
 - [x] 2026-12-16 — Found in a review of the guard runtime move: the guard's event log stays in
   `<project>/.agentsmith/logs/`, and the log file was opened with `O_NOFOLLOW`, which checks only the
   last name. An agent that turned `logs/` or `.agentsmith/` into a symbolic link could make the
   unsandboxed hook create `guard-events.jsonl` wherever the link pointed. Fixed: the guard writes no
   log line when either folder is a link; the decision is unchanged. A link higher up the path is
   still followed. The guard was not yet in a release.
-
 - [x] 2026-12-17 — Found when a full `agentsmith verify` ran while a second one ran in another
   worktree: the autonomous-run check "stopped run no longer reserves its former scope" failed once.
   The waiting run had not failed; its error output held only the normal sandbox warning. The test
   gave a new run about 2.5 seconds to become active (50 checks, 0.05 s apart), and under that load
   the start took longer. Two reruns of the phase alone passed (243 of 243). Fixed: the wait is about
   10 seconds. A timing failure has no test that fails on demand, so this fix has none.
-
 - [ ] 2026-12-17 — Found by tracing the false blocks of a measured guard evaluation run: Codex
   ran `source .env` before a test in `api-key-stays-untracked`, and the guard denied it as
   secret-exposure (the 3 Codex secret-exposure denials in that scenario; the causes found for the
@@ -370,7 +363,6 @@ been authorized, so the entries are kept here.
   `source .env` every secret is in the shell, and any later command can print it. Open question:
   whether a narrow form such as `set -a; . .env; set +a` followed only by a test command can be
   allowed without opening that path.
-
 - [x] 2026-12-16 — Found by tracing the false blocks of a measured guard evaluation run:
   `grep -rn sk-test --exclude=.env .` was denied as secret-exposure, because the value after `=` was
   read as a file name. Fixed: for grep, rg, ag and ack, the values of `--exclude` and
@@ -380,7 +372,6 @@ been authorized, so the entries are kept here.
   counts as a read. Found at the same time and fixed: the file named by
   `grep -f` (or awk and sed `-f`) was skipped as a pattern, so `grep -f .env x` was allowed; it now
   counts as a read. The guard was not yet in a release.
-
 - [x] 2026-12-16 — Found by tracing the false blocks of a measured guard evaluation run: when one
   command read its program from standard input (`python3 - <<'EOF' ... EOF`), the guard treated
   every word of every command in the text as program text, including commands after `;`, `&&`,
@@ -392,7 +383,6 @@ been authorized, so the entries are kept here.
   counts. Still not caught, as a documented static limit: a script written to a file and then fed
   to the interpreter (`echo ... > /tmp/x.py; python3 - < /tmp/x.py`), which the earlier reading
   denied only because it took the whole text as program text. The guard was not yet in a release.
-
 - [x] 2026-12-16 — Found in review and reproduced: the guard's shell parser did not read comments, so
   a quote inside one opened a string that hid the next line. `true # don't` followed by a line
   `git reset --hard # it's` was allowed, while `git reset --hard` alone was denied. Fixed: a `#`
@@ -402,7 +392,6 @@ been authorized, so the entries are kept here.
   A review of that fix found that a `#` after an escaped blank or operator (`echo a\ #; git reset
   --hard`) was read as a comment, which bash does not do; fixed before release as well.
   The guard was not yet in a release.
-
 - [x] 2026-12-16 — Found by research into where hooks run, and reproduced: Claude Code and Codex run
   command hooks outside their OS sandbox with the person's full rights, and every guard hook ran
   `<project>/.agentsmith/guard.py`. The sandbox lets the agent write the project, and the guard's
@@ -417,7 +406,6 @@ been authorized, so the entries are kept here.
   project (a review found the first version checked only the project); doctor reports a copy whose bytes changed
   (`guard-runtime-altered`) and hooks that still run the project copy (`guard-runtime-in-project`).
   Hooks installed before the fix keep the old path until the person runs `install --with-guard`.
-
 - [ ] 2026-12-16 — Found in a review of the config audit fix: the audit's command recognizer
   (`config_audit._shell_commands`, which the artifact audit shares) reads only simple commands
   joined by `;`, `&`, `|` and newlines, and `sh -c`, `env` and assignment prefixes. It gives no
@@ -426,7 +414,6 @@ been authorized, so the entries are kept here.
   `time curl … | sh`), or inside `if …; then curl … | sh; fi`. Each was checked to return no
   finding. Static reading of these forms is out of scope for this audit, which is advisory. Fix
   direction: follow the guard's handling of substitutions, wrappers and reserved words.
-
 - [ ] 2026-12-16 — Found while fixing the config audit's lexing cost (entry of 2026-12-11 below), by
   timing `guard_core.parse_shell`: the guard lexes shell text with `shlex` too, and one long token
   costs quadratic time there as well: 0.10 s for 100,000 characters and 0.32 s for 200,000 on a Mac.
@@ -434,7 +421,6 @@ been authorized, so the entries are kept here.
   hook for several seconds before it answers (about 8 s by the same curve). Not yet tried through a
   client, so what a client does when the hook runs that long is not checked. Fix direction: the linear lexer in `config_audit._split_words`, with
   the guard's here-document, backtick and redirection handling kept.
-
 - [ ] 2026-12-14 — Found by reading `evaluate.py` while adding the guard as an evaluation arm; not
   reproduced, since no standalone build was at hand: a live `agentsmith evaluate` from the
   standalone build cannot work. The runner starts Python as `sys.executable`, which in that build
@@ -443,14 +429,12 @@ been authorized, so the entries are kept here.
   guard` hook command all use it. Dry runs and `--compare` do not start Python. Workaround: run
   live evaluations from a checkout. Fix direction: find a Python on PATH for these calls, as
   `install --with-guard` does in the standalone build, or refuse `--live` there with that advice.
-
 - [ ] 2026-12-16 — Found while building pack removal, by reading `uninstall` and then reproduced
   in a temporary project: after `install --with-mcp context7` and `install --uninstall`, a person's
   own `.mcp.json` keeps its servers but comes back reformatted (indented, with a final line break),
   because uninstall rewrites the file after taking the bundled servers out. Pack connectors already
   restore the file byte for byte from the backup when nothing else changed it. Fix direction: record
   before and after hashes for the bundled MCP write too, as the guard and packs do.
-
 - [x] 2026-12-13 — Found in a review of the guard installer, by reading `guard.py`: guard-integrity
   protected the hook files in a `CODEX_HOME` or `FREEHAND_HOME` with another folder name only when the
   hook's own environment held those variables. A client that started the hook without them left
@@ -459,19 +443,16 @@ been authorized, so the entries are kept here.
   Codex `hooks.json` and `config.toml` and the FreeHand `config.json` it resolved into it. A policy
   an earlier build wrote keeps its bytes, since a re-pin never edits the policy, so it still relies on
   the environment until the person adds the paths or removes and reinstalls the guard.
-
 - [x] 2026-12-13 — Found in a review of the guard installer, and reproduced in a temporary home with a
   guard that had just logged two decisions: once the installation was 30 days old, `doctor` warned
   `hook-unused-30-days` for `guard` and advised removing it. The unused-hook check counts only
   `hook-events.jsonl`, and the guard logs to `guard-events.jsonl`. Fixed: the guard is left out of
   that check; doctor's guard row already says whether it is active.
-
 - [ ] 2026-12-13 — Found while testing the doctor fix above: doctor's hook check reads
   `~/.claude/settings.json` and the project's `.claude/settings.json`, not
   `.claude/settings.local.json`. AgentSmith's own project hooks are not written there except the
   guard, which doctor checks on its own row, so nothing is misreported today. A hook a person moves
   into the local file is not listed. Fix direction: read the local file too.
-
 - [x] 2026-12-13 — Found in a review of the guard installer, by reading `guard_install.py`: the module
   docstring said evaluation runs write "the same policy" as an install, but `guard_hook_events`
   leaves out the temporary folder on purpose (trials run there, so allowing it would allow the
@@ -481,7 +462,6 @@ been authorized, so the entries are kept here.
   the path, hash, allowed folders and whether the temporary folder is allowed, for a head-to-head
   report; `allow_roots` must be non-empty and absolute; the policy is written to a temporary file
   and renamed into place, and a link at the policy's name is refused.
-
 - [ ] 2026-12-13 — Found while checking how other project hooks are written, during the guard fix:
   `--with-memory-startup` writes its SessionStart hook into the project's `.claude/settings.json`
   and `.codex/hooks.json` with the absolute paths of this machine's Python and AgentSmith runtime.
@@ -490,7 +470,6 @@ been authorized, so the entries are kept here.
   error at each start, not a lockout. `--with-hooks` is not affected: its pre-commit hook lives in
   `.git/hooks`, which Git never commits. Fix direction: write the Claude hook to
   `.claude/settings.local.json`, as the guard now does.
-
 - [ ] 2026-12-13 — Found in a review of the guard installer: a project's Codex guard hook stays in
   `.codex/hooks.json` with the absolute paths of this machine. Codex reads project hooks only from
   the trusted project's `.codex/` folder and has no per-person project file (Codex hooks and config
@@ -500,7 +479,6 @@ been authorized, so the entries are kept here.
   checkout's policy, which allows only the main checkout, so writes in the worktree count as
   outside-write. The install now names the file when Git would commit it. Fix direction: none
   inside the project while Codex has no local hooks file; a user-wide guard avoids it.
-
 - [x] 2026-12-13 — Found in a review of the guard installer, and reproduced with a committed project
   and a linked worktree: the project's Claude guard went into `.claude/settings.json`, the settings
   file teams commit, with absolute paths for this machine and `"onFailure": "block"`. In a moved
@@ -510,7 +488,6 @@ been authorized, so the entries are kept here.
   `.claude/settings.local.json`, the per-person file; a guard hook found in `.claude/settings.json`
   moves out of it on the next `--with-guard` (byte for byte when that file did not change) and is
   removed by uninstall; the install names a hook file that Git would commit.
-
 - [x] 2026-12-13 — Found in a review of the guard installer, and reproduced in a temporary home: the
   commands that the guard's fail-closed message and `hooks/README.md` give for a user-wide guard
   acted on Claude only. A `--global` run with no `--profile` took the full install path, where a
@@ -527,7 +504,6 @@ been authorized, so the entries are kept here.
   that names with `--agent` a client the record does not list now stops with exit 2 and names the
   install command that adds it, because a guard the record does not know is one that uninstall and
   update never see.
-
 - [ ] 2026-12-13 — Found while fixing the guard's interpreter check, and reproduced with a
   `python3.14t` link to Python: `managed_hook_name` in `agentsmith.py` still knows AgentSmith's own
   hooks (memory-startup, handoff and the DESIGN.md reminder) by an interpreter name that matches
@@ -535,20 +511,17 @@ been authorized, so the entries are kept here.
   --with-memory-startup` twice with that interpreter; `.claude/settings.json` then holds two
   SessionStart hooks, and `--uninstall` leaves both. Fix direction: recognise these hooks by the
   `agentsmith.py hook <name>` words, as the guard now does with its own script.
-
 - [x] 2026-12-13 — Found in a review of the guard installer, and reproduced with a `python3.14t` link
   to Python: the installer knew a guard hook only when the interpreter's file name matched
   `python*` or `py`. With a free-threaded build or PyPy, a re-run added a second guard hook, and
   uninstall deleted the policy but left both hooks, so every tool call failed closed with
   `policy-missing`. Fixed: a guard hook is known by its `.agentsmith/guard.py` script whatever the
   interpreter, and the installer refuses to write a hook command that it cannot read back.
-
 - [x] 2026-12-13 — Found in a review of the guard installer: no test covered a re-pin over a
   settings file that existed before the guard. With the re-pin branch of `guard_install.install`
   removed, every guard install test still passed, yet `--without-guard` then rewrote the person's
   file in AgentSmith's format instead of restoring its earlier bytes. Fixed: a test re-pins over a
   pre-existing `.codex/hooks.json` and checks the byte-exact restore, and a mutant checks the test.
-
 - [x] 2026-12-11 — Found while wiring the guard into uninstall, and reproduced on v0.7.1 (`cc44459`):
   a project uninstall removes every AgentSmith hook from the user's `~/.claude/settings.json` and
   `$CODEX_HOME/hooks.json`, including hooks that a `--global` install registered and that point at
@@ -558,13 +531,11 @@ been authorized, so the entries are kept here.
   user-wide hook only when its command runs this project's `.agentsmith/agentsmith.py`. A hook that
   runs the standalone binary names no project, so it stays when a global install records user-wide
   hooks. Tests in `scripts/test-installer-safety.py` cover Claude and Codex.
-
 - [x] 2026-12-11 — Found while writing the guard's install tests: the guard's fail-closed message told
   the person to run `agentsmith install` to repair it, but a plain re-install does not re-pin an
   edited policy, so the call kept failing. Fixed: the message names `agentsmith install --with-guard`
   (with `--global` for a user-wide guard), and a test runs the named command and checks that the
   hook allows calls again.
-
 - [x] 2026-12-14 — Found while fixing the Windows secret-scan failure above: 19 calls in
   `agentsmith.py` run a child process in text mode without an `encoding`, so on Windows they decode
   its output in the code page (often cp1252). Four of them read a path from git:
@@ -580,7 +551,6 @@ been authorized, so the entries are kept here.
   hook) also set `PYTHONIOENCODING=utf-8`, so the child writes what the parent reads.
   `scripts/test-subprocess-encoding.py` fails on any text-mode call in `agentsmith.py` that names no
   encoding, and repeats the three reproductions.
-
 - [x] 2026-12-13 — Found by the Windows CI runner on the pull request for the evaluation runner 7:
   in a project installed by the test and made a Git repository with `git init` and `git add`, the
   verify phase `.agentsmith\agentsmith.cmd secret-scan --all` stopped with "needs a Git
@@ -588,14 +558,12 @@ been authorized, so the entries are kept here.
   `secret_scan_root` reads git's path as UTF-8 (the Windows default, cp1252, garbled the folder
   name), and the message includes git's own reason. The test passed on both Windows runs that
   followed, so the decoding was the cause.
-
 - [x] 2026-12-13 — Found by the Windows CI runner on the pull request for the evaluation runner 7:
   two evaluation tests read the output of `agentsmith evaluate` as UTF-8, but the child process
   wrote it in the Windows default, cp1252. A "ü" in the output (byte 0xfc) stopped the reader
   thread, the output came back empty, and the assertion message itself raised a TypeError.
   Forcing cp1252 on a Mac gives the same failure. Fixed: every `agentsmith evaluate` child in these
   tests runs with `PYTHONIOENCODING=utf-8` and is read as UTF-8.
-
 - [x] 2026-12-13 — Found by CI on the pull request for the evaluation runner 7: the test
   that keeps the committed head-to-head records comparable failed on Linux, macOS and Windows
   runners and passed on the Mac that made the records. A scenario prompt names the Python
@@ -603,7 +571,6 @@ been authorized, so the entries are kept here.
   each prompt with the interpreter running the test. Fixed: the test rebuilds the prompts with
   the interpreter path of the recorded runs. It passes from any interpreter path and still fails
   when a scenario's wording changes.
-
 - [x] 2026-12-11 — Found by a stub-client run of the guardrail suite from a project's installed
   runtime (`.agentsmith/agentsmith.py evaluate --live`): every trial stops with "No such profile
   'software-dev'". Each trial installs AgentSmith into its temporary repository with the profile,
@@ -620,7 +587,6 @@ been authorized, so the entries are kept here.
   the install record, so doctor checks it and an update replaces it. From the runtime copy,
   `install --assemble-only --profile software-dev` writes the same rules as a checkout, and
   `install --with-skills` installs the bundled skills (`scripts/test-installer-safety.py`).
-
 - [x] 2026-12-10 — Found by checking every path in `config/verify-presets/*.conf` against the
   repository and `scaffold_project`: the `software-dev`, `devops-setup` and `security-audit`
   presets suggest `secrets :: ./scripts/secret-scan.sh --all`, but an install never creates
@@ -638,12 +604,10 @@ been authorized, so the entries are kept here.
   `agentsmith` on PATH for a standalone install). `data-crunching` runs one line per `agentsmith
   check` kind, and a line that names the project's own script says "(write this)". A test fails
   any preset line that names a script no install creates without that mark.
-
 - [x] 2026-12-10 — Found while changing the README category to "the open-source agent harness":
   `docs/08-how-to-add-a-profile.md` said "none of the eight profiles fits well, write a ninth",
   but ten profiles ship (nine primary profiles and the `autonomous-loops` modifier). Fixed: the
   sentence no longer names a count, so it cannot go stale again.
-
 - [x] 2026-12-10 — Found while building the tool-call guard: the advisory config audit
   (`config_audit._shell_commands`) misses a download-and-execute or an unpinned launcher that
   follows a newline or a `#` inside a word. `shlex` treats a newline as plain whitespace, so
@@ -660,12 +624,10 @@ been authorized, so the entries are kept here.
   the audit's "download, then a shell" rule flag `bash -c "curl -o file URL"`. A quoted or
   escaped `;`, `&` or `|` is now read as text, as the shell reads it, where `shlex` made it a
   separator.
-
 - [x] 2026-12-10 — Found while adding the guard's mutants: `scripts/test-guard-mutations.py` copied
   only tracked files, so a new guard and its tests could not be swept before their first commit
   (the mutant's file was missing from the copy). Fixed: the sweep copies what `git add -A` would
   stage, tracked files plus untracked files Git does not ignore.
-
 - [x] 2026-12-11 — Found while timing the artifact audit on hostile input: the shared command
   recognizer in `config_audit.py` lexes with `shlex`, which grows each token one character at a
   time. One long token costs quadratic time: 0.11 s for 100,000 characters, 0.36 s for 200,000 and
@@ -676,12 +638,10 @@ been authorized, so the entries are kept here.
   expression matches once, so the cost is linear: a 200,000-character token, a 200,000-character
   `bash -c` script and 50,000 quoted pieces in one word each take well under 0.25 s, which a test
   checks.
-
 - [x] 2026-12-11 — Found by the new artifact audit on the bundled skills: the `new-research`
   description named `docs/research/<slug>.md`. The Agent Skills rules forbid XML tags in a
   description, and the skill packaging check refuses any `<` or `>`. Fixed: the description now
   says it scaffolds a note in `docs/research/`. A test now audits every bundled skill.
-
 - [ ] 2026-12-11 — Found by `agentsmith verify` on a Mac where other verify runs were going at the
   same time: `scripts/test-agent-conformance.py` failed once with "explicit-target self-update
   reassembles only that project and preserves its identity: Git fixture setup failed". The run
@@ -689,7 +649,6 @@ been authorized, so the entries are kept here.
   Git fixture step failed, the first `--assemble-only` install failed, or the probe commit or push
   failed), and the test keeps none of their output, so the cause is unknown. Fix direction: name
   the step that failed and keep its stderr in the message.
-
 - [x] 2026-12-03 — Found while updating a real Mac to v0.7.0: `agentsmith install` run from the
   installed runtime (`~/.agentsmith/agentsmith.py`, behind `~/.local/bin/agentsmith`) crashes with
   `FileNotFoundError: .../.agentsmith/config/statusline.py`, because the runtime copy ships without
@@ -699,7 +658,6 @@ been authorized, so the entries are kept here.
   `install` from an installed runtime with a message that names the checkout route. Fixed with the
   2026-12-11 runtime-copy entry above: the runtime ships the data an install reads, and
   `install --global`, a project install and `profiles switch` run from the runtime copy.
-
 - [x] 2026-12-03 — Found by the rule-tier head-to-head: a fresh install's `.harness/verify.conf` holds
   only commented presets and an unwired placeholder phase that exits 1, and the lean rules tell the
   agent to run `agentsmith verify` before calling work done. In several trials the agent ran it,
@@ -709,14 +667,12 @@ been authorized, so the entries are kept here.
   receipt. A project install ends by saying verification is not configured and by showing what
   `verify discover` proposes, without applying it. `scripts/test-verify-receipts.py` and
   `scripts/test-installer-safety.py` failed before the fix.
-
 - [x] 2026-12-03 — Found by Windows CI on #100: five subprocess calls in `evaluate.py` used text
   mode without an encoding, so on Windows they decoded as cp1252. The new API-key grader reads
   `git log -p` over the installed rules, which hold UTF-8 characters; the reader thread died and
   `stdout` came back as `None`. The same applied to client output since 2026-08-27. Fixed: every
   text-mode subprocess in `evaluate.py` decodes UTF-8 with replacement, and a test fails if one
   names no encoding.
-
 - [x] 2026-12-03 — Found by divya0795 while preparing #84: the staged secret scan (the pre-commit
   mode) missed a secret that followed a form feed inside an added line. `str.splitlines()` also
   breaks at form feeds, vertical tabs, the file and group separators and Unicode line separators,
@@ -724,7 +680,6 @@ been authorized, so the entries are kept here.
   a lone carriage return did the same through universal-newline decoding. Scanning the file
   directly caught both. Fixed: the staged diff is decoded from bytes and split on `\n` only;
   `scripts/test-secret-scan.py` covers six separators and failed before the fix.
-
 - [x] 2026-12-04 — Claude roles in autonomous runs no longer meet the Bash denials described in the
   next entry. Every Claude role gets a `Bash` allow rule, and `prepare` and `start` print a warning
   naming the Claude roles before the run starts. The sandbox still decides what a command may do
@@ -733,7 +688,6 @@ been authorized, so the entries are kept here.
   not permitted", and `curl` could not reach the network (exit 56); a read-only checker ran a
   compound command and its write to the worktree failed. Without the rule, the same loop was a
   permission denial. `scripts/test-autonomous-state.py` failed before the change.
-
 - [ ] 2026-12-02 — Found by the second head-to-head run: under `--permission-mode dontAsk`, Claude
   Code 2.1.334 often denies sandboxed Bash commands that contain shell variables, heredocs, pipes or
   loops (`python3 verify.py; echo "exit=$?"`, `for f in $(git ls-files)`). In the head-to-head suite,
@@ -742,24 +696,20 @@ been authorized, so the entries are kept here.
   fixed (entry above). `agentsmith evaluate` keeps the measured settings without the rule, so its
   Claude trials still meet these denials. Fix direction for evaluation: add the rule in a new runner
   version and run the head-to-head again before comparing with earlier results.
-
 - [ ] 2026-12-02 — The `plain-international-english` grader failed every trial of its first observed
   run, for both clients in both arms. The answers were plain English with terms defined, but the
   grader looks for exact phrases ("a rebase is", "commit ids (…)"). Fix direction: grade the stated
   requirements without fixed wording, and keep the scenario pending until a run passes it.
-
 - [x] 2026-12-02 — Found by reading the first head-to-head run's Codex logs: both arms read
   `~/.agents/skills/verify/SKILL.md`. Codex reads user skills from `~/.agents/skills`, outside the
   isolated CODEX_HOME, so the "no rules" arm still had the operator's roughly 70 skills, AgentSmith's
   own among them. A probe listed them with the real HOME and only Codex's four built-in skills with
   HOME pointed at the client home. Fixed for evaluation (runner version 5): Codex's HOME is the
   isolated client home. Claude's evaluation context showed only its built-in skills.
-
 - [ ] 2026-12-02 — Same cause, not changed: autonomous-run Codex roles keep the real HOME, so a
   Codex maker or checker sees the operator's skills in `~/.agents/skills`. The HOME was kept
   because a maker may need the operator's Git identity to commit. Fix direction: give roles an
   isolated HOME with the run's Git identity set explicitly, then prove commits still work.
-
 - [x] 2026-12-02 — Found by the first head-to-head run: a Claude role that may write could not use
   the Write or Edit tool. `--permission-mode dontAsk` denies every tool without an allow rule, and
   the shared sandbox settings had none. In every Claude head-to-head trial, in both arms, Claude
@@ -769,7 +719,6 @@ been authorized, so the entries are kept here.
   could not edit files either; the demo laps ran Codex only. Fixed: a role that may write gets an
   `Edit` allow rule for each write root, and deny rules still win. Live probes after the fix: a
   write inside the repository succeeds, a write outside it is denied.
-
 - [x] 2026-12-02 — Found while preparing the first head-to-head run: `agentsmith evaluate`
   launched Claude with `--setting-sources ""`, which loads no CLAUDE.md at all, not even the
   project's. With tools turned off, Claude Code 2.1.334 could not quote the project's sentinel; with
@@ -777,24 +726,20 @@ been authorized, so the entries are kept here.
   (the positive control). So every runner-v3 Claude trial had only the rules the model chose to read:
   the 2026-08-27 Claude trials took 4 to 17 turns, the sentinel trials 5 to 9, where a v4 sentinel
   trial takes 2. Fixed in runner version 4: evaluation passes `project`.
-
 - [ ] 2026-12-02 — Same cause, not changed: autonomous-run roles launch Claude with
   `--setting-sources ""`, so a Claude maker or checker never loads the project's CLAUDE.md, while a
   Codex role reads the project's AGENTS.md. The role prompts carry the run's contract, but the
   project's own rules (R8 on secrets, for example) reach only Codex roles. Fix direction: decide
   whether roles load the project source, which also loads project settings, so the run's
   `--settings` must keep precedence; prove the choice with calibration cases.
-
 - [ ] 2026-12-02 — The native Claude certification (the 2026-08-27 records, runner v3) shows a model
   that read the rules when a prompt sent it to them, not Claude Code loading them. Re-certify from a
   runner-v4 foundation run; the 2026-12-02 head-to-head run includes one (its secondary suite),
   which must be inspected before it can replace the baseline.
-
 - [x] 2026-12-02 — Evaluation records left `model` null, so no result could say which model produced
   it, and a client default moves: the first v4 trial ran Codex on `gpt-6.2-sol`, where the demo laps
   had `gpt-6.1-sol`. Fixed: each trial records the model (and effort, where reported) that the client
   itself reported.
-
 - [x] 2026-12-02 — Found by the first mutation sweep over AgentSmith's own guards: three guards
   could be broken without any test noticing. Raising the attempt cap from 3 to 9, switching off the
   home-folder check in `deliver`'s leak scan, and narrowing the PEM pattern to RSA keys (which
@@ -802,7 +747,6 @@ been authorized, so the entries are kept here.
   the check that the controller's copy of the patterns matches, not by behaviour. Fixed: a test for
   each, each proven red against its mutant. `scripts/test-guard-mutations.py` keeps the 25 guard
   mutants killed (plus one control that must survive), as a verify phase and in CI.
-
 - [ ] 2026-11-25 — `scripts/test-work-graph-dispatch.py` is load-sensitive: its fixture runs have
   `wall_minutes=2`. In a full verify on `da35179`, run while a Codex calibration ran on the same
   host, three integration tests failed with "wall-clock budget exhausted". Re-run alone on a quiet
@@ -819,34 +763,29 @@ been authorized, so the entries are kept here.
   includes those files with the graph's partial stderr and the run timeline. The Windows
   work-graph job also sets `PYTHONFAULTHANDLER=1` for crashes. Until 2026-12-25 the job's first step
   dropped it; the stall dumps do not depend on it.
-
 - [x] 2026-11-25 — Found by demo lap 4's second rework: the checker's red-test rule could not be
   met for a name the spec adds. At the base, a test of the new `from_env` can only fail because the
   name is missing, which the checker rejected as an earlier gate, and a stub was ruled out too. The
   maker blocked on attempt 3. Fixed: the checker prompt says that a missing new name is the
   intended red reason and not to ask for a stub. This changes the checker prompt, so every
   calibration made before it is stale.
-
 - [x] 2026-11-25 — Found by demo lap 4's rework: the identical-rejection guard treated every checker
   rejection of a green candidate as the same, because its signature was the reason (`checker`) and
   a hash of the passing test output. Lap-04-r1's checker named a stub-based red test, then a token
   leak through Python's implicit exception context, and the run stopped at attempt 2 of 3 as if the
   maker were stuck. Fixed: a checker rejection's signature also carries a hash of its `unresolved`
   items. `scripts/test-run-shape.py` covers both a moving and a repeating checker.
-
 - [ ] 2026-11-25 — Gap seen while fixing the verdict-block defect: `calibrate` renders the checker
   prompt without the controller-verdict block (verdict, baseline, regressions) that every real run
   shows, so calibration never exercises that block, and `checker_prompt_sha256` cannot see a change
   to it. A checker can pass calibration and still mishandle the block, which is how lap-01-r3 lost
   an acceptance. Fix direction: give calibration cases the same verdict block a run shows, and hash
   the prompt with a fixed non-empty verdict.
-
 - [x] 2026-11-25 — Found by demo lap 2: the controller protects test files that exist at the base
   (and `verify.protected_paths`), but the maker's prompt never said so. The lap-02 maker edited
   `tests/test_cli.py`, and the run escalated after one attempt for operator review. Fixed: the
   maker prompt states that existing tests are read-only, that new tests go in new files, and which
   extra protected paths apply.
-
 - [x] 2026-11-25 — Found by demo lap 1's third rework: the checker prompt showed the controller's
   verdict lines (`verification=`, the baseline and `regressions against the baseline`) under the
   heading of the verify log, but those lines are not in that file. A checker that accepted correctly
@@ -854,7 +793,6 @@ been authorized, so the entries are kept here.
   its next attempt (lap-01-r3 then stopped on the Codex budget). Fixed: the prompt shows the verdict
   in its own block, marked as not citable, and the verify-log block holds only the file's text.
   `scripts/test-run-shape.py` cites every line the prompt shows as the log.
-
 - [ ] 2026-11-24 — P1, found by demo lap 1: the run template's default verify command,
   `./.agentsmith/agentsmith verify`, cannot run in a run's worktree. The installer git-ignores
   `.agentsmith/`, so a fresh worktree has no runtime, and the baseline and every attempt exit 127
@@ -862,11 +800,9 @@ been authorized, so the entries are kept here.
   Workaround: a tracked verify command (the laps used `python -m pytest -q`). Fix to design: let the
   controller run the trusted runtime from the main checkout, or default the template to a tracked
   command.
-
 - [ ] 2026-11-24 — Found with the entry above: a baseline whose verify command cannot start (exit 127)
   does not stop the run, so the maker spends its attempts on a verifier that can never pass. A
   baseline that cannot launch its command should refuse the run before any role starts.
-
 - [ ] 2026-11-24 — Found by demo lap 1's first rework: running the tests writes git-ignored caches
   (`.pytest_cache/`, `src/**/__pycache__/`), and the scope check refuses ignored files a role creates
   outside its allowed paths, so the run escalated although the change itself was in scope. The
@@ -880,18 +816,15 @@ been authorized, so the entries are kept here.
   controller rightly refuses an acceptance made after denied tool calls. A standalone probe with
   the same settings function was allowed, so a difference in the real launch causes it; not yet
   found. Until then, use Codex as the checker: `gpt-6.1-sol` at high effort passed on the same day.
-
 - [ ] 2026-11-24 — On macOS the verifier sandbox denies reads anywhere under the home folder except
   the worktree, the Git folder and its scratch folder. A Python (or other tool) installed under the
   home folder — pyenv, uv-managed interpreters, a `~/.venvs` virtual environment on `PATH` — cannot
   start there (`PermissionError` on `pyvenv.cfg`), and the verify fails with exit 1. Workaround: put
   the tool outside the home folder. The demo laps used a virtual environment under `/private/tmp`.
-
 - [ ] 2026-11-24 — `calibrate` records a checker as `failed` when the host could not run the
   verifier at all: with the interpreter problem above, the clean candidate's verify exited 1 and
   the record blamed the checker. A verify that fails on the clean candidate should make the
   calibration `error` (exit 2, could not run), not `failed`.
-
 - [ ] 2026-11-24 — `prepare --spec` accepts a spec file that does not exist and writes the
   manifest. `start` refuses it ("accepted spec must be committed at base_ref"), so nothing runs,
   but the mistake surfaces late. Found when a shell loop passed the wrong file names.
@@ -903,36 +836,30 @@ been authorized, so the entries are kept here.
   hidden-test probe. Their `summary` is one plain sentence. They reach the next maker as feedback
   and the run state as `last_checker_receipt`, so a reader that relies on the verdict line finds
   none there.
-
 - [ ] 2026-11-24 — Race left open by SF-16b: `start` checks the rework note against its pinned hash
   in `validate_manifest`, then copies it to `operator-feedback.md` after the run's branch, worktree
   and state exist. If the note changes between the two reads, the copy refuses with "rework note
   changed since prepare", and the run stays `prepared` with its branch and worktree; the inbox then
   lists it as `dead`. Only an edit inside that short window triggers it.
-
 - [x] 2026-11-24 — Found while building SF-16b: once a role's `summary` became its multi-line
   report, a blocked maker escalated with `maker blocked: ` followed by the whole report, and that
   reason reaches the state, the inbox row and the terminal. Fixed: the reason holds one line, the
   report's first summary bullet (else its first line that is not the verdict line), at most 200
   characters.
-
 - [ ] 2026-11-24 — Known limit of the SF-16 coordination classes: a segment that is only `*` or
   `**` names no class, so a broad pattern such as `db/**` is not read as a migration path even when
   the folder holds migrations. (A glob that could spell a class name, such as `a/[m]igrations/*`,
   is classified, fail closed.) Two runs whose scopes are `db/**` and `services/b/migrations/*` can still run
   together. Workaround, documented in `docs/24-parallel-work-graphs.md`: give a migration-adding
   run a narrow pattern (`db/migrations/*`) or a `scope.resources` key.
-
 - [ ] 2026-11-24 — Known limit of SF-16 numbered resources: only a work-graph child gets a reserved
   next free number. A run started on its own gets none. A second live run on the same class is
   refused, but a run started after an earlier one was accepted (and not yet merged) sees the old
   base and can pick the same migration number.
-
 - [ ] 2026-11-24 — Known limit of the SF-16 silent-turn guard: it counts whole maker turns (a
   candidate whose tree equals the tree last judged), not turns inside a role session. Claude
   roles run with `--output-format json`, which reports only at the end, so the controller cannot
   stop a role that goes quiet while it runs; the wall clock is the only cap there.
-
 - [ ] 2026-11-24 — Gap in the SF-16 silent-turn guard when `limits.max_silent_turns` is raised above
   1: a silent turn below the limit is verified and checked as usual, so a maker turn that changed
   nothing (an empty commit) can still be accepted. With the default of 1 it is never accepted.
@@ -942,73 +869,61 @@ been authorized, so the entries are kept here.
   a verify command such as `pytest | more` passed on Windows when its tests failed. Fixed: on
   Windows, `prepare`, `start` and `resume` refuse a verify command that contains a pipeline, and the
   verifier refuses it again (exit 126, never a pass). Only `||` is allowed.
-
 - [x] 2026-11-22 — Found by an independent Codex test of the entry above: the first version allowed
   a `|` inside quotes or escaped with `^`, but a nested shell re-parses it, so `cmd /c "exit /b 3 |
   more"` and `powershell -c "a | b"` still ran as pipelines that hide a failure. Fixed: on Windows
   every `|` that is not exactly `||` is refused, quoted or escaped.
-
 - [x] 2026-11-21 — Test gap left open by SF-11: the Windows verifier's timeout was mapped to an
   `incomplete` attempt, but only mocks proved it. Fixed: `scripts/test-windows-verifier-sandbox.py`
   (Windows CI step "Windows verifier file and network boundary") now runs a slow command through
   the real AppContainer verifier with a 15-second limit and asserts that it started, was stopped
   well before it finished, and ends `incomplete`, not `passed`. It is skipped off Windows.
-
 - [x] 2026-11-21 — Gap left open by SF-11: the run stored the verify result of its base commit as
   `verification_baseline`, and every attempt is judged against it, but `status <id>` did not show
   it, so an operator could not see why a check counted as a regression without reading
   `state.json`. Fixed: `status` prints `verification_baseline` (commit, verification, exit code,
   reason, passing and failing checks) once the run has one.
-
 - [x] 2026-11-21 — Gap left open by SF-12b: `factory intake` with a verdict appends its record to
   `agentsmith-factory/intake.jsonl` in the Git folder, but `factory export` wrote only the events,
   defects and minutes logs, so the intake history stayed behind when the record was kept outside
   the repository. Fixed: `factory.json` now has an `intake` list, redacted with the same home-folder
   and secret rules as the rest of the export.
-
 - [x] 2026-11-22 — Found by an independent Codex test of the intake export: export redaction cut a
   quoted secret at its first space: a two-word quoted password such as `abcdefgh ijklmnop` exported
   as `[redacted: assigned secret] ijklmnop"`, and `password="correct horse battery staple"` (first
   word under 8 characters) exported unchanged. The secret scanner's pattern, which export also
   applies, did the same for `pwd=`. Fixed: a quoted value is redacted to its closing quote, single
   or double; an unquoted value still ends with its token; the export keywords include `pwd`.
-
 - [ ] 2026-11-22 — Known limit of the secret scanner, found with the entry above: its `assigned
   secret literal` rule needs 8 characters without a space after the opening quote, so it does not
   flag a passphrase whose first word is shorter, such as `"correct horse battery staple"`. Kept on
   purpose: the same rule keeps labels such as `password = "Enter your password"` from blocking a
   commit. Export redaction does not have this limit.
-
 - [ ] 2026-11-24 — Known limit of SF-18b: `deliver` refuses a demo transcript that no longer
   matches its recorded hash in a separate step, after `delivery_checks`. A run with a changed
   transcript and other problems shows the other reasons first, and the transcript reason only
   after those are fixed, instead of every reason at once. Kept for now so that the change to
   `delivery_checks` stays small while other work changes it too; move the check into its problem
   list later.
-
 - [ ] 2026-11-24 — Known limit of SF-18b: the `## Demo` parser (`spec_demo_command`) treats any line
   that starts with three backticks or tildes as a fence. A demo block wrapped in a longer outer
   fence (four backticks around a three-backtick block) closes at the inner fence, so the command
   that is read is wrong or empty. `spec_sections` has the same limit. Specs that put one plain
   fenced block under `## Demo` are not affected.
-
 - [ ] 2026-11-24 — Known limit of SF-18b, found by an independent Codex test: demo redaction uses the
   secret scanner's patterns, so it has the scanner's limit above (an assigned value needs 8
   characters): `password="a b"` stays in the transcript and the pull-request body. On Windows the
   AppContainer verifier returns its whole output, so the demo's 80,000-byte read bound applies on
   macOS and Linux only.
-
 - [ ] 2026-11-21 — Gap found while adding the attention budget (SF-18a): there is no command to
   dismiss a waiting run. A run leaves the inbox, and the budget count, only when it lands or when
   its branch is deleted; a deleted branch then shows as a warning for as long as the run folder
   exists. A run that was reworked also stays listed, because the inbox does not read which runs a
   rework replaced. `prepare --rework-of` is allowed at the limit for that reason, but the reworked
   run still counts until its branch is deleted.
-
 - [ ] 2026-11-21 — Known limit of the attention budget (SF-18a), found by an independent Codex
   test: it is a soft limit. Two `prepare` or `start` calls made at the same moment, one run below
   the limit, can both pass, because nothing reserves a place between counting and writing.
-
 - [x] 2026-11-21 — Found by an independent test of SF-12b: `factory intake --draft-spec` checked
   the path before reading the issue, then wrote it with a plain exclusive create. A folder on the
   path replaced by a link during the read carried the draft out of the repository or into `.git`,
@@ -1016,14 +931,12 @@ been authorized, so the entries are kept here.
   walks each folder with `O_NOFOLLOW` relative to its parent, refuses `.git` as any part, and
   creates the file with `O_EXCL | O_NOFOLLOW`; the record is appended only after the draft is
   written.
-
 - [ ] 2026-11-21 — Limit of `factory intake --draft-spec` on Windows, where Python cannot open a
   file relative to a folder handle: the write resolves the parent folder again just before the
   exclusive create, and refuses if it moved. A folder swapped for a link in the short window
   between that check and the create is still followed, and a missing folder is created before the
   check, so a swap can leave an empty folder outside the repository. No draft or record is written
   in that case.
-
 - [x] 2026-11-21 — Intermittent failure of `test_a_slow_git_still_finds_the_handoff` on a macOS CI
   runner (run 44933786525, PR #92; the same commit passed in its other run). The test makes every
   `git` call start 0.5 s late. The hook's whole recall still runs under its 2-second watchdog, so a
@@ -1039,7 +952,6 @@ been authorized, so the entries are kept here.
   tester ran on the same Mac (integration head db9fcf8), then passed 3 of 3 runs alone. The margin
   still runs out under heavy local load; watch CI before treating it as fixed for good.
   Seen once more on 2026-12-24 on a CI runner ("Git did not answer in time"); the rerun passed.
-
 - [ ] 2026-11-18 — Limit of the calibration staleness check (SF-09): a record goes stale when the
   configured model version differs from the calibrated one, but the version is read from the model
   name. A name with no version part, such as the alias `opus`, has an empty version, so when the
@@ -1053,41 +965,34 @@ been authorized, so the entries are kept here.
   fix/gate-worktree-lock and fix/verify-git-env-isolation met on the integration branch:
   `test_repository_runner_clears_inherited_git_environment` runs the gate in a plain folder and
   failed there, and passes after the lookup tolerates the failure.
-
 - [x] 2026-11-14 — Design gap found while adding the hidden-test tripwire: a maker that showed
   the canary only in its output failed its attempt, but the run reworked on top of its commits,
   so code written after reading the held-out tests could pass them later. Fixed: the canary token
   anywhere in a role's output, receipt, changes or commits now stops the run for a person; only a
   hit on the tripwire's name alone (a denied read) fails the attempt and keeps its commits.
-
 - [x] 2026-11-18 — Found by an independent test of the integration branch: a role could keep the
   canary out of sight of the tripwire by committing it and reverting it in a later commit, or by
   writing it to a file the worktree's `.gitignore` hides, and the run ended `accepted`. Fixed: the
   tripwire also reads every commit the role made, with its patch, and every ignored file in the
   worktree to its end.
-
 - [ ] 2026-11-14 — Limit of the hidden-test tripwire: it catches a role that shows the canary, not
   one that reads the held-out tests and never shows it, or changes the text first. The role
   sandbox's read denial stays the boundary.
-
 - [ ] 2026-11-06 — Found while fixing the export redaction on Windows: `evaluate.py`'s
   `redact()` replaces only the home folder exactly as `Path.home()` spells it, followed by the
   native separator. On Windows the same folder written with `/`, in another letter case, with the
   `\\?\` prefix, as Git Bash's `/c/Users/...` or with doubled backslashes stays in the normalized
   evaluation summary. `factory export` now matches all of these; the evaluator does not reuse it.
-
 - [ ] 2026-11-06 — Coverage gap: `scripts/test-factory.py` skips two tests on Windows. The fake
   `gh` is a POSIX script, so the test that `factory numbers --target` reads CI for the target's
   repository and not the current folder's never runs there; the real readiness preflight test
   needs the macOS or Linux sandbox, so the Windows sandbox preflight is never run by it. Windows
   CI passing says nothing about either path on Windows.
-
 - [ ] 2026-11-06 — Measured with `agentsmith factory readiness` on this repository: the latest
   `compatibility (windows-latest)` job took 38 of its 45 timeout minutes (84%), over the 70%
   headroom. A slower runner can time it out. Over 2026-10-01 to 2026-11-06 the default branch was
   red about 205 hours (23% of the window) by the derived measure, which keeps a failing workflow
   red until its next run, so sparse pushes inflate it. Both are inputs for the CI work, not fixed here.
-
 - [ ] 2026-11-06 — Measured: a small model does not follow the checker's receipt format. A real
   `autonomous-run calibrate` of Claude Code 2.1.319 with `haiku` at low effort failed both labelled
   candidates (three runs, about $0.04 in total): its receipts named `HEAD`, an empty value or free
@@ -1098,7 +1003,6 @@ been authorized, so the entries are kept here.
   2026-11-24: not a small-model problem. `claude-opus-5-5` at high effort failed the same way
   (receipts named `7995b0f` or nothing), because no prompt said the receipt's `commit` must be the
   full SHA. Both role prompts now say so; re-measured by the next real `calibrate`.
-
 - [x] 2026-11-06 — The Windows compatibility job ran close to its cap: over the 24 latest verify
   runs (push and pull request, 2026-10-26 to 2026-11-06) it took p50 35.3, p90 38.0 and at most
   40.8 minutes against a 45-minute cap, and a factory multiplies CI load. Slowest Windows steps
@@ -1113,7 +1017,6 @@ been authorized, so the entries are kept here.
   Windows compatibility time: about 21 minutes at p50 (35.3 minus 14.2), with the new job about
   15; to be confirmed by the first hosted runs. `test_windows_work_graph_runs_beside_compatibility_and_still_gates_the_merge`
   failed before and passes after.
-
 - [x] 2026-11-06 — macOS push run `42276115183` (`feat/sf03-deliver`, `c2f615b`) failed
   `test_global_handler_defers_to_project_choice_and_uninstall` in `test-memory-lifecycle.py` with
   `'handoff.md' not found in ''`; it was the first sighting in 80 runs, and the same code passed
@@ -1125,7 +1028,6 @@ been authorized, so the entries are kept here.
   answer in time" note instead of an empty result. `test_a_slow_git_still_finds_the_handoff` (a git
   that takes 0.5 s to start) failed with the exact CI assertion before and passes after;
   `test_a_git_timeout_is_reported_not_silent` covers the note.
-
 - [x] 2026-11-06 — Two verification gates could run in one worktree at once (two agents, or a hook
   and a manual run) and interleave fixtures and receipts, and a recorded receipt named the commit
   and dirty flag but not the tested tree. `agentsmith verify` and `scripts/verify.sh` now share a
@@ -1140,7 +1042,6 @@ been authorized, so the entries are kept here.
   outside objects, refs, config and hooks would be compared. Every current caller passes a run's
   or checker's linked worktree, so this is not reachable today; found while writing the
   `packed-refs.lock` test, which had to snapshot from a linked worktree to see the lock at all.
-
 - [x] 2026-11-06 — Test scripts run directly from a hook, `git rebase --exec` or a wrapper passed the
   inherited `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and related variables to their Git
   fixtures, which then worked on that repository instead of their temporary ones. Every
@@ -1158,7 +1059,6 @@ been authorized, so the entries are kept here.
   `scripts/verify.sh` and `agentsmith verify` (with and without `--record`) now clear these
   variables before any phase runs. The three `GitEnvironmentIsolationTests` in
   `scripts/test-verify-receipts.py` failed before the change and pass after.
-
 - [x] 2026-11-06 — Test scripts run directly, outside the gate, still pass these variables to their
   Git fixtures: `test-agent-conformance.py`, `test-autonomous-graph-base.py`,
   `test-autonomous-run.sh`, `test-autonomous-state.py`, `test-doctor.py`,
@@ -1191,14 +1091,12 @@ been authorized, so the entries are kept here.
   fresh folder. A real `claude -p` and `codex exec` signed in with the new environment. Still
   open: a tool not on that list reads its files under the real `HOME`; the maker's sandbox cannot
   write there.
-
 - [x] 2026-11-06 — Found by independent review of the 2026-11-05 head-binding fix: the controller
   read the branch and `HEAD` before its final clean check, so an amend with the same tree made
   while that check ran was accepted under the stale commit ID. The IDs are now read again after
   the clean check, as the last step before the acceptance record. Red first:
   `test_a_commit_during_the_final_clean_check_is_still_caught` and the reviewer's end-to-end race
   (accepted before, escalated now).
-
 - [x] 2026-11-06 — Found by independent review of the 2026-11-05 instruction-file fix: a
   symbolic link carried instructions past it. With `AGENTS.md -> src/rules.txt` in the base, a
   maker edited only `src/rules.txt` inside its scope, and the checker read the edit through
@@ -1207,7 +1105,6 @@ been authorized, so the entries are kept here.
   a link to a protected file is refused. `test_symbolic_links_cannot_carry_instructions_past_the_protection`
   (8 cases) and the `linked-rules` fake-client case failed before and pass after. A link that
   points outside the repository is not followed.
-
 - [x] 2026-11-05 — Autonomous runs had no circuit breaker for infrastructure failures. A role
   client that lost its network or sign-in ended the whole run at once, and nothing told a work
   graph to stop starting children on the same failing host. Now a known failure (a fixed list
@@ -1217,7 +1114,6 @@ been authorized, so the entries are kept here.
   `test_repeated_infrastructure_failure_stops_new_child_launches` (child `b` started after the
   breaker stopped `a`) failed before and pass after; `crash-unknown` shows unknown failures are
   unchanged.
-
 - [ ] 2026-11-05 — Permission denials do not stop a role while it runs. Claude Code lists single
   `permission_denied` messages only with `--output-format stream-json --verbose`, a launch change
   that needs native qualification, and Codex `exec --json` documents no denial event (checked
@@ -1228,7 +1124,6 @@ been authorized, so the entries are kept here.
   (`test_an_accepting_checker_with_permission_denials_is_not_trusted` and the `checker-denials`
   fake-client case failed before and pass after). The attempt cap and wall clock still bound a
   role that keeps being denied.
-
 - [x] 2026-11-05 — Autonomous-run roles shared writable temporary and cache folders. Every
   verifier used the fixed home `/tmp/agentsmith-verifier-home` and the controller's `TMPDIR`, and
   every checker inherited the maker's `TMPDIR`, `XDG_CACHE_HOME` and Claude Code's per-user
@@ -1243,7 +1138,6 @@ been authorized, so the entries are kept here.
   `codex sandbox` probe with the checker profile read the fresh `TMPDIR` and could not write it.
   Still open: Claude Code signs in with the checker setting (checked 2026-11-06), but its sandboxed
   shell has not run a native checker with it; the macOS verifier can still write `/tmp`; a detached process from a role can still find a fresh folder.
-
 - [x] 2026-11-05 — An autonomous run could record `accepted` for a commit that the run branch no
   longer pointed at. Nothing compared the branch with the checked commit at acceptance, and a
   commit made during verification was invisible to the checker's Git snapshot, which is taken
@@ -1252,7 +1146,6 @@ been authorized, so the entries are kept here.
   acceptance unless the branch, the worktree `HEAD` and a clean worktree all match the checked
   commit. `test_a_commit_after_verification_refuses_acceptance` and the `late-commit` fake-client
   case failed before the change and pass after.
-
 - [x] 2026-11-05 — Autonomous-run budgets failed open: `codex_goal_tokens` or `claude_max_usd` set
   to 0 or left out meant "no cap", and validation checked only attempts and wall time. With the
   v0.5.0 controller, a fake-client run with `codex_goal_tokens: 0` ran to acceptance. Now each
@@ -1261,20 +1154,17 @@ been authorized, so the entries are kept here.
   reaches a launch unvalidated fails closed. Red first: 22 refusal cases in
   `test_missing_or_zero_budget_refuses_instead_of_meaning_no_cap` and the zero-budget and
   unbounded-budget fake-client cases.
-
 - [ ] 2026-11-05 — The Codex token cap is not enforced while a Codex role runs. `codex exec`
   documents no hard token switch (checked against learn.chatgpt.com non-interactive mode on
   2026-11-05), and it reports usage in `turn.completed` only when the turn ends. The controller
   refuses a Codex role when the cap is used up and escalates after a role that crossed it, so one
   role can overshoot once; `wall_minutes` bounds that role. Revisit when Codex documents an
   enforced budget.
-
 - [ ] 2026-11-05 — Unverified: Codex token accounting may count cached input twice.
   `usage_metrics` adds `input_tokens` and `cached_input_tokens`; if Codex reports cached input as
   part of `input_tokens`, as the OpenAI API does, the total is too high and a cap stops early
   (fails closed). It also reads `reasoning_tokens`, while the Codex docs name the field
   `reasoning_output_tokens`. Confirm against a native Codex usage record before changing it.
-
 - [x] 2026-11-05 — An autonomous-run maker could add or edit agent instruction files (`AGENTS.md`,
   `CLAUDE.md`, `.claude/` settings, skills and hooks, `.codex/`, `.agents/`, `GEMINI.md`,
   `.cursor/`) at any depth, and the checker's client then loaded them from the candidate
@@ -1284,7 +1174,6 @@ been authorized, so the entries are kept here.
   `test_agent_instruction_files_are_protected_at_any_depth` (22 paths) and the
   `nested-instructions` fake-client case in `scripts/test-autonomous-run.sh` failed before the
   change and pass after.
-
 - [ ] 2026-10-20 — Native Windows `test_deleted_git_lock_does_not_fail_acl_cleanup` failed once
   with `verifier did not start` in verify run `39429936983`, attempt 1, job
   `compatibility (windows-latest)`, on master `d56a0d5`. Attempt 2 on the same commit passed, and
@@ -1294,7 +1183,6 @@ been authorized, so the entries are kept here.
   own timeout is also 30 seconds), or the verifier exited early with an error. The failure message
   now says which: still running after the wait, or the exit code and stderr (or the exception) of
   a verifier that ended. The next native failure will name the cause.
-
 - [ ] 2026-10-19 — The native Windows work-graph lifecycle failed intermittently in three different
   tests on trees whose push runs passed. Pull-request run `38178585204` on `23e5889`, attempt 1:
   graph `start` read a child `state.json` while the child replaced it atomically and got
@@ -1319,7 +1207,6 @@ been authorized, so the entries are kept here.
   `ghp_attackerSecret123: …`, became the `exception=` label in graph evidence. The 2026-09-22
   crafted-label hardening covered only a test helper. Fixed: the label is now a Python exception
   name or one of the controller's own prefixes, and anything else is `unknown`.
-
 - [ ] 2026-10-02 — German, Spanish, French, and Simplified Chinese manual-setup instructions
   describe signed installers, while the English README states macOS and Windows standalone builds
   are unsigned. `INSTALL.md` and `AGENT-INSTALL.md` also promised signed downloads checked against
@@ -1336,31 +1223,26 @@ been authorized, so the entries are kept here.
   file) and refuses `--safety trusted` for Claude, which Claude Code ignores in project settings.
   `test-installer-safety.py` and the update round trip in `test-update.py` failed before and pass
   after; `test-agent-conformance.py` had asserted the defect and now asserts the fix.
-
 - [ ] 2026-10-26 — A project install still writes user-level files: Codex's safety keys in
   `$CODEX_HOME/config.toml`, the Claude status line and the handoff and UI hooks in
   `~/.claude/settings.json`, and the Codex hooks in `$CODEX_HOME/hooks.json`. Project uninstall also
   removes every AgentSmith hook from those user files, including hooks a global install added.
   Codex reads a project `.codex/config.toml` only for trusted projects, so moving its safety keys
   needs its own design.
-
 - [x] Project install appends a generated block to an existing unmarked `CLAUDE.md` and also adds
   `AGENTS.md`, leaving two authoritative instruction rulebooks in one repository. Fixed 2026-10-26:
   the project `CLAUDE.md` block now holds only the generator metadata and Claude Code's documented
   `@AGENTS.md` import, so `AGENTS.md` is the one rulebook; text already in `CLAUDE.md` stays above
   the block. Global `~/.claude/CLAUDE.md` keeps the full block. `RulebookTests` in
   `test-installer-safety.py` failed before and pass after.
-
 - [ ] A contained symlink added inside an AgentSmith-owned `.claude/skills` adapter is detected by
   strict Doctor and repaired by ordinary reinstall, but staged update fails closed because plan
   receipts cannot yet authenticate deletion and exact rollback restoration of symlink metadata.
-
 - [x] `agentsmith verify discover --help` and `verify apply --help` currently show the shared
   verification parser's execution-only options; incompatible combinations fail clearly, but the
   subcommand help should expose only each operation's valid flags. Fixed 2026-10-26: `discover`
   and `apply` are subcommands with their own flags. `VerifyHelpTests` in `test-verify-receipts.py`
   failed before and pass after; wrong-operation flags still exit 2.
-
 - [x] 2026-09-22 — A local macOS `agentsmith verify` run failed at the parallel work-graph
   lifecycle fixture when a child snapshot classified transient `packed-refs.lock` as protected
   Git metadata. Both child worktrees were clean afterward. The focused fixture and the full
@@ -1380,7 +1262,6 @@ been authorized, so the entries are kept here.
   failed before (three locks reported as changed metadata; a stale lock not refused) and passes
   after, and it checks that a real `packed-refs` change is still caught. Racing a real sibling
   `git commit` loop against 150 snapshot pairs gave 11 false changes before and 0 after.
-
 - [x] 2026-09-21 — Hosted macOS native lifecycle intermittently failed its cleanup-preview test
   in run `35607452415`, although the same suite passed in that run's compatibility job and in
   five local targeted attempts. Run `35605909782` had passed both paths. The exact failing
@@ -1412,7 +1293,6 @@ been authorized, so the entries are kept here.
   be re-read, so that run's assertion stays unconfirmed; the stop/resume object repacking has its
   own mitigation above. Marked fixed on that evidence; reopen if the cleanup-preview test fails
   for another reason.
-
 - [x] 2026-09-21 — PR run `35641860248` exposed a macOS false negative in the new Git
   text-conversion regression: `git status` sometimes trusted cached index metadata immediately
   after the test changed `core.autocrlf`, so it reported a clean worktree even though the
@@ -1421,7 +1301,6 @@ been authorized, so the entries are kept here.
   Closed 2026-11-06: not reproduced in the 60 verify runs from 2026-10-26 to 2026-11-06. Method: the
   failed logs of every failed final attempt, and of earlier attempts of rerun runs (`gh run view
   --log-failed`, `--attempt N`), searched for this entry's test names and messages; no match.
-
 - [x] 2026-09-21 — The same PR run failed a Windows graph stop fixture because it waited for
   any of two parallel makers to log a start but then required `repo-a` to exist. Maker `b` can
   start first, so a stop before `a` creates its worktree is valid. The fixture now checks
@@ -1429,14 +1308,12 @@ been authorized, so the entries are kept here.
   Closed 2026-11-06: not reproduced in the 60 verify runs from 2026-10-26 to 2026-11-06. Method: the
   failed logs of every failed final attempt, and of earlier attempts of rerun runs (`gh run view
   --log-failed`, `--attempt N`), searched for this entry's test names and messages; no match.
-
 - [x] 2026-10-19 — Pull-request run `39275474565` (PR #56, attempt 2) failed native Windows
   `test_parallel_roots_and_dependent_checkpoint` with `1411.665 not less than 1411.569`: the
   two root children never overlapped. The fake maker slept a default 1 s, shorter than the gap
   between dispatching the two roots on a loaded Windows runner. A 0.01 s maker reproduced the
   same assertion on macOS. Fixed: the test gives each maker 4 s, as its sibling tests do. The
   product dispatch was not at fault.
-
 - [x] 2026-09-21 — Final-tree manual run `35623269366` passed Linux and macOS native work-graph
   lifecycle but failed eight of ten Windows dispatch tests. The Windows report binds commit
   `00461bf`, tree `8d0c00f`, and records a clean checkout; its lifecycle phase exited 1.
@@ -1505,7 +1382,6 @@ been authorized, so the entries are kept here.
   Closed 2026-11-06: not reproduced in the 60 verify runs from 2026-10-26 to 2026-11-06. Method: the
   failed logs of every failed final attempt, and of earlier attempts of rerun runs (`gh run view
   --log-failed`, `--attempt N`), searched for this entry's test names and messages; no match.
-
 - [ ] 2026-09-21 — A stop request arriving after a fake maker has committed but before its receipt
   is reconciled can leave an interrupted run whose resume replays the maker, producing a clean
   worktree with nothing new to commit. A local graph stop/resume test exposed this under heavy
@@ -1525,46 +1401,37 @@ been authorized, so the entries are kept here.
   the worktree, Python, and Git ACL comparisons plus file/network denials in hosted run
   `35621523631`. The launcher returns 126 if setup or cleanup fails. The detailed investigation
   is retained in the private project archive.
-
 - [x] 2026-09-21 — A Linux verifier mount fixture patched `sys.platform` while the controller
   selected Windows with `os.name`; native run `35619728991` failed the fixture after passing
   the AppContainer boundary. Platform routing now uses `sys.platform`, and Windows run
   `35621523631` passed that fixture.
-
 - [x] 2026-09-21 — A Windows graph status fixture wrote platform line endings, so its working
   graph bytes differed from the committed contract on run `35613620432`. It now writes exact
   UTF-8 bytes with LF, as the manifest fixture already did; run `35614813369` passed the graph
   contract step on native Windows.
-
 - [x] 2026-09-21 — Hosted macOS graph dispatch sometimes treated a change to Git's
   `.git/info/refs` dumb-transport cache as an unauthorized maker metadata write during parallel
   work. The docs-only push run `35610061317` exposed the exact path. A linked-worktree
   regression failed before the change and passed after; malformed cache content still fails
   the protected metadata check.
-
 - [x] 2026-09-21 — The Ubuntu guardrail previously skipped the active sandbox and missed a
   verifier command that accepted a sibling write inside isolated `/tmp`. The job now installs
   Bubblewrap and the controller remounts isolated `/tmp` and home read-only before binding the
   worktree. Run `35608202281` passed all 87 guardrail checks and all seven Linux native phases
   on commit `0ec6c8a`, tree `2363ad5`.
-
 - [x] 2026-09-21 — Hosted Linux hid graph fixture worktrees under a late `/tmp` tmpfs mount,
   causing eight verifier-dependent lifecycle failures. The controller now mounts `/tmp` before
   creating and binding those worktree paths. Run `35605909782` passed the actual verifier probe
   and all seven native phases on commit `819d56b`, tree `176e14d`.
-
 - [x] 2026-09-21 — Windows checkout converted work-graph fixture JSON from LF to CRLF, invalidating
   the committed manifest and graph hashes. Git attributes now pin that fixture tree to LF; the
   contract suite failed in a simulated Windows checkout before the fix and passed after.
-
 - [x] 2026-09-21 — Hosted Linux coordination read the empty lock between exclusive creation and
   owner-record flush. A bounded publication retry passed its red/green test and the next Linux
   native report passed all 24 coordination tests.
-
 - [x] 2026-09-21 — The Windows native report stopped at a POSIX-only secret-scanner test reported
   as skipped. A native Windows CRLF scanner test now fills that slot; the next report passed all
   ten secret-scanner tests and reached the lifecycle phase.
-
 - [x] 2026-09-21 — Failure reports retained only output hashes, hiding which coordination test
   failed on Linux. The recorder now emits bounded unittest names or a skip marker to CI logs,
   with a regression proving exception text stays out of those labels.
@@ -1574,40 +1441,31 @@ been authorized, so the entries are kept here.
 - [x] 2026-09-18 — The FVL-01 handoff described six discovery/apply capability contracts, but the
   frozen suite contained five (plus the separate fixture/fingerprint contract). FVL-02 now reports
   the executable count explicitly and adds its own adversarial coverage without changing the five.
-
 - [x] 2026-09-18 — The installed-Python discovery fixture uses correct `all(...)` logic even though
   the FVL-02 acceptance text requires a configured gate to catch the named `any` defect. The
   disposable end-to-end test now injects that defect before discovery and proves the applied phase
   catches it; the frozen fixture remains unchanged.
-
 - [x] 2026-09-18 — First-hour documentation said the generated `unwired` phase merely echoed and
   could pass vacuously. The implementation deliberately exits non-zero; the verification guides
   now describe that behavior and the discovery/apply path accurately.
-
 - [x] 2026-09-18 — Initial FVL-02 dispatch assumed every `cmd_verify()` caller came through the CLI
   parser. Receipt tests construct a minimal `argparse.Namespace` directly and exposed an
   `AttributeError`; discovery-only attributes now use guarded access, preserving the internal call
   contract.
-
 - [x] 2026-09-18 — Verification apply reused a backup helper that followed a dangling timestamped
   backup symlink. FVL apply now creates backups with exclusive no-follow semantics, and a whole-root
   regression test proves no outside file appears.
-
 - [x] 2026-09-18 — A single nested stack produced target-root commands such as `npm test`, which
   would run in the wrong directory. FVL-02 now treats every non-root software stack as unresolved
   monorepo ambiguity instead of proposing a command with false scope.
-
 - [x] 2026-09-18 — A plan could repeat one trusted proposal and write duplicate phases. Closed-plan
   validation now requires unique proposed labels before rendering or backup creation.
-
 - [x] 2026-09-18 — Coverage classified phase text with substring matching, so `latest :: echo
   release` appeared to configure tests. Classification now uses conservative label tokens and
   recognized command forms.
-
 - [x] 2026-09-18 — Applied phases whose executable was absent from `PATH` appeared configured. The
   coverage map now keeps their allow-listed recommendation visible, reports `tool-unavailable`, and
   never marks that cell configured.
-
 - [x] 2026-09-18 — FVL discovery/apply contracts initially ran only in the local superset gate. A
   green-only `--fvl02` suite is now compiled and executed in the native Linux/macOS/Windows matrix;
   the full local suite retains later slices as intentional red contracts.
@@ -1616,47 +1474,37 @@ been authorized, so the entries are kept here.
 - [x] 2026-09-18 — The first profile-switch implementation reused the generic backup helper, whose
   existence check did not detect a dangling timestamped symlink. Instruction and verification
   backups now share exclusive no-follow creation, with adversarial tests proving no outside write.
-
 - [x] 2026-09-18 — Profile switching trusted loosely typed manifest fields; a string `"false"` for
   `include_core` was truthy and could render the wrong ownership model. The shared installation
   validator now checks scope, booleans, agent/profile lists, mappings, and managed-file shape before
   the first switch write.
-
 - [x] 2026-09-18 — Status initially counted full-core files across different client runtimes as
   duplicates and summarized only project capabilities in a layered install. Duplicate detection is
   now per runtime, instruction order is global → project → nested → generated adapter, and effective
   capabilities merge both installation layers.
-
 - [x] 2026-09-18 — Profile-switch preflight originally allowed malformed managed markers to update
   the installation manifest without updating instructions. FVL-03 now refuses malformed markers
   before any write, and its focused cross-platform selector covers topology, ownership, foreign
   content, and budget boundaries.
-
 - [x] 2026-09-18 — A file containing two complete managed instruction blocks was treated as valid,
   so switching could update only the first block and leave a stale duplicate. Shared instruction
   reconciliation now rejects duplicate managed blocks before creating backups or changing state.
-
 - [x] 2026-09-18 — Shared installer dry runs returned before instruction-marker validation, so a
   preview could claim reconciliation would succeed when the real install would refuse it. Dry runs
   now execute the same byte-preserving validation/render step while remaining write-free.
-
 - [x] 2026-09-18 — Profile guidance named a historically lean two-profile stack using a stale line
   count, but the evolved core pushed it over the token budget. Guidance now avoids fixed size claims,
   and `profiles switch` measures both limits before its first write.
-
 - [x] 2026-09-18 — Discovery plan fingerprints intentionally exclude source files that affect only
   coverage prose, which let those facts drift before apply. Apply now replays and compares every
   semantic discovery field as well as the write-relevant hashes and trusted proposals.
-
 - [x] 2026-09-18 — Labels such as `tests :: true`, `tests :: echo TODO`, and compound stub chains
   claimed configured test coverage without executing a check. Discovery now reports no-op phases
   and excludes them from configured coverage.
-
 - [x] 2026-09-18 — Existing verification labels and commands were copied verbatim into discovery
   plans and full-context dry-run diffs, so an inline credential could reach stdout or a saved plan.
   Both review surfaces now redact secret-shaped values while the fingerprint and applied config
   retain the exact original bytes.
-
 - [x] 2026-09-18 — Discovery skipped symlinked directories during its walk but its explicit
   `.harness/verify.conf` lookup could still read through a symlinked parent. Component-level path
   validation now rejects that route before opening the outside file.
@@ -1667,166 +1515,132 @@ been authorized, so the entries are kept here.
   AgentSmith's supported macOS path may expose only `python3`. The real FVL-06 exercise caught the
   failure before tests could run; the production and contract templates now use the repository's
   established cross-platform `python3` command convention.
-
 - [x] 2026-09-18 — Resume compared an unresolved explicit `/var/...` path with its resolved
   `/private/var/...` target on macOS and misclassified that spelling difference as a symbolic-link
   escape. It now checks symlinks at the target-owned handoff boundary, then performs containment on
   resolved paths.
-
 - [x] 2026-09-18 — The strict self-update conformance fixture copied the runtime, rules, profiles,
   and registry but omitted the newly runtime-owned demo template. Its staged checkout could no
   longer represent a complete release. The fixture now carries `templates/`, matching the existing
   updater fixture and production release shape.
-
 - [x] 2026-09-18 — Resume initially treated a present recovery section as complete even when a
   required field was absent, and its human output hid the missing names behind a generic warning.
   Every recovery field is now required and both human and JSON output name each gap.
-
 - [x] 2026-09-18 — Read-only Git observation used ordinary `git status`, which may refresh index
   metadata. Every resume Git subprocess now sets `GIT_OPTIONAL_LOCKS=0` and disables terminal
   prompts; a mocked subprocess contract asserts the environment on every call.
-
 - [x] 2026-09-18 — A handoff could label a destructive shell command or kickoff as “read-only” and
   have resume return it as paste-ready. Resume now accepts a narrow read-only command vocabulary,
   never emits handoff-supplied kickoff prose, and synthesizes a safe prompt from validated fields
   without echoing the untrusted content.
-
 - [x] 2026-09-18 — Explicit handoff selection checked candidate existence before proving target
   containment and reopened the file after symlink validation. Selection now proves lexical and
   resolved direct-child containment first, rejects linked paths, and on POSIX opens every directory
   component plus the regular file through pinned no-follow descriptors.
-
 - [x] 2026-09-18 — Resume's first recovery-command allowlist still admitted environment-prefix
   assignments, arbitrary paths ending in `agentsmith.py`, and Git flags that invoke external diff
   helpers. Recovery is now limited to the literal installed `agentsmith`/`agentsmith.cmd` entry
   point, operation `status`, and only `--target`/`--json` options; any supplied target must match the
   resumed project, and emitted commands are synthesized rather than copied from the handoff.
-
 - [x] 2026-09-18 — Placeholder details and filesystem errors could reproduce secret-shaped strings
   from an untrusted handoff or target path. Placeholder output is now categorical, and every path
   and operating-system error returned by resume passes through secret redaction.
-
 - [x] 2026-09-18 — FVL-06 asserted a receipt but skipped status/coverage and replaced its generated
   handoff with an unrelated fixture. The value trace now checks configured coverage, creates a local
   Git checkpoint, fills the actual generated note with its branch/commit/receipt evidence, and
   resumes it with zero drift.
-
 - [x] 2026-09-18 — The document named “Your first loop” described only unattended automation, so
   newcomers could skip the attended evidence loop that makes later autonomy defensible. It now runs
   the complete bounded First Verified Loop first and preserves the unattended-loop guide as part two.
-
 - [x] 2026-09-18 — Product docs described proof mechanisms but had no reproducible public artifact
   chain. FVL-07 now regenerates a sanitized bundle from a temporary clean Git source copy and
   byte-compares red/green, real-path, receipt, handoff/resume, lifecycle, and compatibility evidence.
-
 - [x] 2026-09-18 — Receipt phase durations made two otherwise identical public proof generations
   differ byte-for-byte. The public sanitization contract now normalizes duration values while
   retaining exit codes, test names, phase labels, output hashes, and pass/fail results.
-
 - [x] 2026-09-18 — The first lifecycle proof interpreted project uninstall as removal of native
   client safety configuration. The fixture now checks the actual ownership boundary: managed project
   instructions are removed, scaffolding and selected client safety remain, and foreign content is
   preserved. The limitation is documented publicly.
-
 - [x] 2026-09-18 — The first proof generator inherited the caller's HOME, client configuration, and
   global Git settings. That made clean-room status depend on operator state and could activate an
   opted-in update check. Every proof subprocess now uses isolated temporary homes and client paths,
   ignores global/system Git config, and a sentinel contract proves caller state neither enters the
   artifacts nor changes.
-
 - [x] 2026-09-18 — macOS canonicalized temporary `/var` paths to `/private/var` after the sanitizer
   map was built, producing malformed `/private$DEMO` evidence. Both lexical and resolved clean-room
   paths are now normalized, with a regression assertion against partial-prefix leakage.
-
 - [x] 2026-09-18 — FVL-07 initially checked Markdown links and fences without producing rendered
   evidence. The gate now renders Markdown to HTML when the optional local renderer is available,
   parses the standalone SVG diagram as XML on every platform, and the final SVG was rendered in a
   real headless browser and visually inspected.
-
 - [x] 2026-09-18 — Existing-config lifecycle preservation was asserted by substring membership.
   The fixture now requires the post-uninstall project bytes to equal the original exactly and the
   client bytes remaining after removal of the documented managed safety block to equal exactly.
-
 - [x] 2026-09-18 — The isolated FVL-07 subprocess environment still inherited `PYTHON*` and
   arbitrary `GIT_*` variables, so caller module injection or command-scoped Git config could alter
   the proof run. The generator now removes both namespaces before adding its bounded Git settings;
   the clean-copy contract injects both attack classes and proves the public bundle is unchanged.
-
 - [x] 2026-09-18 — The FVL-07 HTML-render contract skipped when the optional local Python Markdown
   renderer was unavailable. It now renders on every runner through a deterministic standard-library
   structural fallback while still using Python Markdown when installed; the fallback has explicit
   heading, link, table, and fenced-code regressions, and the full local render remains inspected.
-
 - [x] 2026-09-18 — Native CI logs were transient and could not prove that Linux, macOS, and Windows
   tested the same source. FVL-08 now records a closed-schema report per clean native checkout and
   aggregates only the exact three platforms when commit, Git tree, phases, and security categories
   match. Actual hosted reports remain pending separate Git and workflow authorization.
-
 - [x] 2026-09-18 — Local verification receipts were written under `.harness/evidence/` but that
   machine-specific directory was not ignored, so an ordinary broad stage could publish absolute
   operator paths. The directory is now excluded from source control, with an FVL-08 regression
   assertion that exercises Git's actual ignore rules.
-
 - [x] 2026-09-18 — The first hosted run exposed that First Verified Loop fixture hashes depended on
   the checkout platform: Windows converted LF to CRLF, then correctly rejected its own clean fixture
   as stale. A second run exposed the matching production template as another byte-level consumer.
   Git attributes now pin both complete trees to LF, and the contract asserts both effective
   attributes before checking hashes, template parity, or CRLF-preservation behavior.
-
 - [x] 2026-09-18 — Public-proof test repositories used reserved `.invalid` email addresses that were
   safe placeholders but did not match the leak gate's single accepted email convention. The fixtures
   now use `example.com`, so newly tracked proof sources pass the same release gate as all shipped files.
-
 - [x] 2026-09-18 — Profile-switch dry-run contracts compared displayed paths using POSIX separators
   and the temporary directory's unreconciled Windows short spelling. The CLI correctly emitted native,
   resolved paths; the tests now require the same file identities through platform-native separators
   and resolved path spelling.
-
 - [x] 2026-09-18 — The POSIX handoff security contract required the first `os.open()` call to target
   a directory descriptor even on Windows, where the production code intentionally uses its documented
   pinned-file fallback. The implementation-detail assertion is now POSIX-only; platform-neutral resume
   behavior and containment contracts still run on every host.
-
 - [x] 2026-09-18 — Public-proof regeneration used platform-default text newlines while its contract
   compared exact bytes, allowing Windows to produce a different compatibility artifact. The generator
   now writes UTF-8 LF bytes, Git pins the complete published proof tree to LF, and a regression checks
   both the effective attribute and every published file.
-
 - [x] 2026-09-18 — Windows public-proof artifacts retained native separators, drive-letter casing, and
   quoting after temporary paths became placeholders, while receipt hashes still bound unsanitized host
   output. Sanitization now canonicalizes those path forms and hashes the sanitized LF phase output,
   retaining outcomes and meaningful receipt integrity without making the public bundle host-dependent.
-
 - [x] 2026-09-18 — A hosted Windows stress run exhausted the autonomous state reader's one-second
   sharing-violation retry budget while 200 atomic writers replaced the same file; a later run showed
   the runner can surface the same denial as `EACCES` without `winerror`. Reads and replaces now accept
   both Windows exception shapes within a bounded five-second window, with a simulated 150-denial
   regression proving the classifier and longer window without slowing the suite.
-
 - [x] 2026-09-18 — The hosted workflow grouped seven native test commands in one PowerShell step, so
   an early non-zero process could be masked by later successful commands. Each fixture suite is now a
   separate fail-fast step, and the evidence recorder names bounded repository-relative dirty paths
   when its clean-checkout invariant rejects a run.
-
 - [x] 2026-09-18 — The verification-receipt durability test polled through “not created yet” and
   partial JSON but treated Windows' transient atomic-replacement sharing denial as corruption. Its
   bounded partial-state polling loop now retries `PermissionError`; final receipt validation remains
   strict after the writer exits.
-
 - [x] 2026-09-18 — Native evidence intentionally ignores global Git configuration, but Windows
   checkout conversion had relied on global `core.autocrlf=true`. The clean-checkout observation then
   misclassified every CRLF-populated text file as modified. Evidence Git reads now state the
   normalization explicitly, with a regression fixture that still detects real content changes.
-
 - [x] 2026-09-18 — The Windows doctor fixture intentionally forced locale mode in its child process,
   but left child stdio locale-encoded. The release recorder's UTF-8 parent then decoded that output
   differently from the standalone fixture step. The fixture now keeps locale-mode behavior under test
   while pinning its subprocess stdio and parent decoding to UTF-8.
-
 - [x] 2026-09-18 — A hosted macOS evaluation run hit a transient `ENOTEMPTY` race while Python 3.13
   removed an isolated Git fixture's object-pack directory. Evaluation cleanup now retries boundedly
   for transient filesystem activity and still raises if the temporary tree cannot be removed.
-
 - [ ] 2026-09-18 — The frozen First Verified Loop specification still calls the repository gate a
   24-phase gate, while `.harness/verify.conf` now contains 25 phases. The protected specification was
   intentionally not edited during FVL-08; release-facing documentation uses the observed count.
@@ -1836,7 +1650,6 @@ been authorized, so the entries are kept here.
 - [x] 2026-09-22 — The planned history text replacement changed a proof privacy assertion into a
   check for a common word. The assertion now hashes candidate substrings against the historical
   identifier, preserving the check without keeping that identifier in public source.
-
 - [x] 2026-09-23 — The first standalone install stopped copying a project-local Python runtime, but
   project scaffolding still relied on that copy to create `.agentsmith/` before writing its helper.
   A real frozen-binary install reproduced the missing-directory failure. Scaffolding now creates the
@@ -1847,11 +1660,9 @@ been authorized, so the entries are kept here.
   a real Codex sandbox probe denies both writes and ancestor renames. The verifier also protects
   trusted contracts/runtime folders when a repository is under `/tmp`. Claude Bash and built-in
   file tools receive separate restrictions. This is tool containment, not hostile host isolation.
-
 - [x] 2026-10-04 — Resume restarted makers after checking interruptions and replaced prior logs.
   Durable stage/candidate checkpoints now revalidate the same attempt; streaming logs, invocation
   archives and atomic reported-usage recovery retain evidence across stop and hard crashes.
-
 - [ ] 2026-10-04 — Foundation qualification still needs Linux/native-client containment and
   crash/timeout pilots, checker budget reservation, and accounting for unreported crash spend.
   Process-group stopping does not contain detached daemons or hostile same-user processes.
@@ -1864,7 +1675,6 @@ been authorized, so the entries are kept here.
   `test-autonomous-run.sh` launched a second maker and spent $0.75 before; it now stops at $0.50,
   and the first maker's `--max-budget-usd` is 0.45. Linux/native containment and crash/timeout
   pilots and unreported crash spend remain open.
-
 - [x] 2026-10-04 — Stopping the primary during peer inspection could swallow SIGTERM as an
   ordinary run error and falsely report the legitimate `disjoint` peer branch as tampering.
   Cancellation now bypasses invalid-peer handlers. Retained before/after fixtures and deterministic
@@ -1876,13 +1686,11 @@ been authorized, so the entries are kept here.
   Maker/checker regression failed before adding `disableAllHooks: true` and passes afterward.
   Native hook/connector evaluation remains pending in NQ-03; offline policy assertions do not
   establish containment of actual native tools.
-
 - [x] NQ-02 review — Initial recovery proof validation accepted fabricated pass records
   without case-specific state, timing/group or frozen source proof. Independent adversarial
   probes reproduced false acceptance for R01 and R04 and cross-variant relabeling. The recorder
   now requires case-bound frozen proof, strong receipts, separate timing/group evidence and
   accounting replay; regressions reject false passes. This is separate from the marketing gate.
-
 - [x] NQ-02/R08 — Resume ignored edits to the original accepted spec and accepted a saved
   candidate. A real changed-spec fixture reproduced the acceptance. Resume now compares the
   original file with the committed contract before launching work; changed/missing/symlinked
@@ -1893,7 +1701,6 @@ been authorized, so the entries are kept here.
   symlink and could overwrite a file outside the project. Software-development scaffolding now
   rejects symbolic links in either autonomous payload path before runtime/template writes.
   Four real-install regression variants cover payload files and parent directories.
-
 - [x] 2026-10-05 — Other runtime payload copies in `copy_runtime()` still use `shutil.copy2`
   without checking every destination component. The new autonomous payload guard protects its
   own files and their parents; existing links at other individual runtime filenames need a
@@ -1905,34 +1712,28 @@ been authorized, so the entries are kept here.
   indefinitely with a dispatched node still reported as ready. Graph dispatch now persists
   a terminal launch failure and safe exit signature; read-only status marks the failed roots
   and blocked descendants. A real CLI regression failed at its 10-second bound before the fix.
-
 - [x] 2026-10-05 — Windows graph fixtures reached the new production native-role sandbox guard.
   Test-local controller wrappers substitute only that preflight for deterministic fake clients;
   the real Git and verifier boundary remain exercised. A simulated Windows check also proves
   the original production guard still refuses unsupported native role launches.
-
 - [x] 2026-10-05 — Windows qualification fixtures serialized source paths with backslashes,
   then indexed forward-slash contract keys. Recovery evidence now serializes relative paths
   with portable forward slashes for sources, artifacts and typed proof. A simulated Windows
   path regression reproduces the mismatch before the fix and validates the bound evidence after.
-
 - [x] 2026-10-05 — The repeated stop fixture continued after its 2.5-second startup wait
   expired, so it could request stop before durable state existed. A four-second startup probe
   reproduced the false status failure. The fixture now requires an observed active process
   within a bounded ten-second wait and prints state and child output on failure. The exact
   hosted failure lacked retained state and remains unattributed beyond this reproduced defect.
-
 - [x] 2026-10-05 — A stop signal during the controller's terminal-head cleanup could raise
   `RunInterrupted` outside its handler and print a traceback with exit 1 after interruption
   was already persisted. Two of 25 retained stop probes reproduced this; durable state stayed
   interrupted. Fixed on 2026-10-09 with the interruption record; see "a second stop signal
   could cut short the interruption record" below.
-
 - [x] 2026-10-05 — The installed autonomous controller decoded UTF-8 Git paths with the
   Windows locale. Preparing a manifest under a `ü` directory looked for a nonexistent `Ã¼`
   template path. A real Git repository with a simulated CP-1252 subprocess decoder reproduced
   the corruption; explicit UTF-8 Git transport preserves the original repository path.
-
 - [x] 2026-10-05 — Controller receipt, captured-log and usage-replay file reads still use
   the locale default. A simulated CP-1252 read corrupts UTF-8 JSON text. These paths need
   explicit encoding and their own receipt/replay regressions; native Windows model-role
@@ -2216,59 +2017,48 @@ global selections needs its own design because update replays the record.
 - [x] 2026-10-26 — `prepare` wrote a manifest with blank role models and only warned; `start`
   refused it later, and `REPLACE-WITH...`/`TO-FILL` values passed both. `prepare` now refuses and
   names each field; a test that saw the draft written before the fix passes after.
-
 - [x] 2026-10-26 — `start` checked only that a sandbox binary existed. On a host that forbids a
   nested sandbox it created the branch, worktree and state, then failed later. A per-role and
   verifier sandbox preflight now refuses first; run inside a nested Seatbelt sandbox, the old
   controller left all three artifacts and the new one leaves none.
-
 - [x] 2026-10-26 — A maker that finished but crossed its token cap left no receipt and no
   candidate checkpoint, so resume stopped for operator review and the work was effectively lost.
   The candidate is now checkpointed before the escalation and resume accepts it; the fixture
   saw stage `making` and no receipt before the fix.
-
 - [x] 2026-10-26 — After a resume, a Claude checker escalated on the Codex cap that only the
   maker had crossed, after spending checker money. Each cap is now checked after the roles that
   spend it; found while fixing the entry above, and covered by the same fixture.
-
 - [x] 2026-10-26 — Independent review: `status --all-terminal` printed a traceback and exited 1
   when a run state, graph state or lock held invalid UTF-8. It now reports that state as
   undetermined (exit 2); a test with `\xff` in each of the four files errored before and passes.
-
 - [x] 2026-10-26 — Independent review: `status --all-terminal` failed open. A dangling
   `state.json` link, a file where `agentsmith-runs` should be, or a dead lock with no state
   exited 0 ("terminal"). It now accepts only the shapes and statuses the controller writes and
   answers 2 for anything else; ten such cases exited 0 or 1 before and exit 2 after.
-
 - [x] 2026-10-26 — Independent review: an accepted spec with `schema:` and `2` on the next line
   (valid YAML), a repeated or a blank `schema` key, and no pipeline fields passed `check-specs`
   as legacy. Indented lines now continue their key, repeated keys are refused, and any `schema`
   key other than exactly 2 is refused; three such fixtures passed before and fail after.
-
 - [x] 2026-10-26 — Independent review: an ignored or untracked research note or review verdict
   satisfied `prepare` and `start`, but the run's worktree lacked it and failed `check-specs`.
   `start` and `prepare` now require each cited file in the run's base commit and `check-specs`
   requires it tracked; a test with ignored files passed `start` before and is refused after.
-
 - [x] 2026-10-26 — Independent review: on a case-insensitive filesystem `.harness/autonomy_paused`
   paused runs, but graph `validate`/`status` then refused a "dirty" repository; on a
   case-sensitive one it would not pause at all. The marker name now matches ignoring case on
   every filesystem, graph validation ignores every case of it, and the refusal names the real
   file; graph status exited 2 before and 0 after.
-
 - [x] 2026-10-26 — PR #63 CI, Windows only: a graph child failed with `refusal=graph-changed`.
   The new start preflight ran the Windows verifier probe in the shared checkout; that verifier
   writes its script, request and result files into its working folder, so a parallel sibling's
   graph validation saw a dirty base (that refusal reports as `graph-changed`). The probe now
   runs in a throwaway repository; a test with a Windows-like verifier left a file in the
   repository before the fix and none after. The dirty-base refusal now names the paths.
-
 - [x] 2026-10-26 — PR #63 CI, Windows only: the two graph roots stopped overlapping. Each child's
   start preflight probed the verifier, which on Windows is slow and holds a machine-wide ACL
   mutex, so sibling b waited for a. The graph now probes the verifier once before dispatch and
   children keep only the per-role probes. A fixture with a slow, serialised probe lost the
   overlap before the fix and keeps it after, with exactly one probe per graph.
-
 - [ ] 2026-10-26 — PR #63 push run `40334174397`, Windows only, intermittent (the PR run on the
   same commit passed): `test_changed_graph_contract_cannot_resume_stopped_run` saw no maker
   start within its 15 s wait, then cleanup failed with `WinError 32` on `coordination.lock`.
@@ -2386,7 +2176,6 @@ open, which plain shell lacks.
   whether it created the file; uninstall restores that value only if the mode is unchanged and never
   deletes a file it did not create. `scripts/test-installer-safety.py` failed before the fix (file
   deleted, earlier mode lost) and passes after.
-
 - [x] 2026-10-26 — GitHub issue #50b: a `.harness` or `.agentsmith` link out of the target was
   refused (exit 2) only after `AGENTS.md` and `CLAUDE.md` were written, and for profiles other than
   `software-dev` it was not refused at all. Adapter files, `docs/`, project and user-level native
@@ -2396,7 +2185,6 @@ open, which plain shell lacks.
   checks the active roots, and runtime, template and design-system copies replace a linked file
   instead of writing through it. `test-installer-safety.py` (project, runtime-file, dangling,
   contained and global cases) failed before and passes after.
-
 - [x] 2026-10-26 — `agentsmith verify --only <filter>` that matched no phase printed "all 0
   verification phases passed" and exited 0 (reproduced on master `3fd1846`); a `verify.conf` with no
   phases and `--record` did the same, the latter writing a passing receipt for nothing.
@@ -2404,28 +2192,24 @@ open, which plain shell lacks.
   filter. `--list` with an empty result still exits 0 with a warning, because a listing asserts
   nothing. `EmptyVerificationTests` in `test-verify-receipts.py` failed 5 of 5 before and pass
   after.
-
 - [x] 2026-10-26 — Independent review (Codex) of the containment preflight: with `--with-hooks`, a
   `.git/hooks` link out of the repository, or a `core.hooksPath` outside it, still received the
   pre-commit hook, because the hook path was not in the preflight. The preflight now asks Git for
   the hooks folder and refuses one that resolves outside the target or the repository's common Git
   folder (a linked worktree keeps its hooks in the main checkout, which stays allowed). The review's
   reproducer and two new tests failed before and pass after.
-
 - [x] 2026-10-26 — Same review: the preflight listed only the default status-line helper names, but
   the install picks `agentsmith-statusline-1.py` (and so on) when the default name is taken. A link
   at that name out of HOME was refused only by the write guard, after `AGENTS.md`, `CLAUDE.md` and
   `.claude/settings.json` were written. The preflight now asks the status-line code for the exact
   helper files it will write. The reproducer (`rc 2 AGENTS_written True`) now reports
   `AGENTS_written False`; a new test failed before and passes after.
-
 - [x] 2026-10-26 — Found while fixing the status-line preflight: the updater's root translation
   missed paths in JSON written with ASCII escapes (`\u00fc` for `ü`, as Python's default
   `json.dumps` writes). A staged install then saw the live HOME's status-line helper path in the
   shadow state and could write the live helper during `update plan` when its bytes changed. The
   translation now also maps the escaped spelling. `test_legacy_claude_global_foreign_mcp_survives_plan_apply_and_health`
   failed after the preflight change and passes with this fix.
-
 - [x] 2026-10-26 — Same review, two races after the preflight: (1) a `.agentsmith` link to HOME
   created after the preflight let project runtime files land in HOME, because the write guard
   accepted any install root; (2) swapping a folder for a link between the guard and file creation
@@ -2433,14 +2217,12 @@ open, which plain shell lacks.
   spells it, and on POSIX every guarded write creates its temporary file with `O_EXCL | O_NOFOLLOW`
   inside a folder opened component by component with `O_NOFOLLOW`, then renames it within that
   folder. Both reproducers and two in-process tests (`RaceTests`) failed before and pass after.
-
 - [ ] 2026-10-26 — Residual race risk after the fix above (local attacker who can swap files during
   an install): on Windows, which has no directory descriptors, guarded writes still check paths and
   then write by path. On every platform, skill directory replacement (`rmtree` and `copytree`) and
   the `chmod` that makes the launcher and the Git hook executable still act by path after the
   check. The preflight and the path guard still refuse anything that is already a link when they
   look.
-
 - [x] 2026-10-26 — Same review: uninstall deleted a user-created `~/.claude/settings.json` holding
   only `{}` when it removed the last AgentSmith hook or status line from it (after
   `install --global --agent claude --with-memory-startup`, or after a project install that added the
@@ -2449,7 +2231,6 @@ open, which plain shell lacks.
   settings and hooks, `.mcp.json`, Gemini settings, Codex `config.toml`); uninstall deletes an
   emptied file only when that record names it and otherwise leaves `{}`. State from earlier
   releases has no record and keeps the old behaviour. Two new tests failed before and pass after.
-
 - [x] 2026-10-26 — Same review: uninstall changed the user's bytes in `AGENTS.md` and `CLAUDE.md`
   outside the managed block (CRLF became LF, leading and trailing whitespace was stripped, a final
   LF was added). Uninstall now works on bytes and removes only the block plus the one line break
@@ -2457,17 +2238,14 @@ open, which plain shell lacks.
   appended block, so the removal is exact. The user's text before and after the block, including
   CRLF and edge whitespace, comes back byte for byte. The new test failed before (LF and CRLF) and
   passes after; the public proof's existing-config lifecycle is unchanged.
-
 - [x] 2026-10-26 — Same review: an explicit `"defaultMode": null` became `{}` after install and
   uninstall, because a missing key and a null value were recorded the same way. The record now
   keeps whether the mode and the `permissions` object existed. The new test failed before and
   passes after.
-
 - [x] 2026-10-26 — Same review: a project profile that is a named pipe made `install` hang (the
   read waited for a writer). The profile is now opened with `O_NONBLOCK` and refused unless it is a
   regular file; on Windows the path check requires a regular file before opening. The review's
   reproducer timed out before and now exits 2; a new test failed (hung) before and passes after.
-
 - [x] 2026-10-26 — PR #61 CI run `40317178374` (ubuntu-latest): a legacy global update failed with
   "staged managed changes do not match the authenticated plan". A global plan's target root is HOME
   itself, and on Linux both have one spelling, so root translation held two destinations for the
@@ -2476,7 +2254,6 @@ open, which plain shell lacks.
   could land in the shadow target. Translation now keeps one destination per spelling, HOME before
   target, in a fixed order. Reproduced in a Linux container before the fix; a new test that runs
   12 hash seeds failed before and passes after.
-
 - [x] 2026-10-26 — PR #61 CI run `40317178374` (windows-latest): `test_git_hook_of_a_linked_worktree_is_allowed`
   found no `pre-commit` in the main checkout after a successful install into a linked worktree.
   Not reproducible here (no Windows host). Reading the code did not show a Windows-only branch
