@@ -14,7 +14,7 @@
 
 **Proof before done.**
 
-For any work you hand to an AI agent: code, data, documents, research, design, marketing,
+Turn agent work into results you can check: code, data, documents, research, design, marketing,
 operations and security. A work profile sets what “done” means for each kind.
 
 > **State: December 2026.** Tuned for **Claude Opus 5.5** in Claude Code and **GPT-6.2** in Codex.
@@ -39,8 +39,15 @@ actually change.
 - **Measured, not assumed.** The head-to-head evaluation runs the same tasks with lean, guided or
   no rules and judges them by a rule fixed beforehand. So far the tasks are coding tasks. We
   publish our results, including "not shown".
-- **Bounded unattended runs.** Maker/checker runs with a sandbox, no network, budgets, an attempt
-  cap and a person who merges.
+- **A supervised software factory.** It takes one approved spec to a checked change: one agent builds it,
+  your checks run, and a separate checker reviews the evidence. Runs have a sandbox, no network, budgets
+  and an attempt cap, and a person merges. This part works with Claude Code and Codex, and needs an
+  install from source; the standalone app does not run it yet.
+- **Checks for data and office files.** `agentsmith check` finds missing rows, wrong totals and broken keys
+  in data files, errors in Excel workbooks, and leftovers such as comments and placeholder text in Word and
+  PowerPoint files. It is experimental.
+- **OpenClaw and Hermes, experimental.** AgentSmith installs its rules, skills and tool-call guard in one
+  assistant workspace. It does not run checked work there yet. [What works today](docs/37-personal-assistants.md).
 - **Guided tier for other models.** `--tier guided` adds the full process rules for smaller or
   local models that measurably need them.
 
