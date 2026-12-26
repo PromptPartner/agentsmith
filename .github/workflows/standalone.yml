@@ -3,8 +3,9 @@ name: standalone builds
 on:
   pull_request:
     paths:
-      - agentsmith.py
+      - '*.py'
       - agentsmith.spec
+      - scripts/smoke-standalone-pack.py
       - core/**
       - profiles/**
       - config/**
@@ -65,6 +66,9 @@ jobs:
           "${{ matrix.executable }}" install --agent github-copilot --profile software-dev --target "$smoke_target"
           "${{ matrix.executable }}" status --target "$smoke_target"
           test ! -e "$smoke_target/.agentsmith/agentsmith.py"
+      - name: Run a pack check with the standalone command
+        shell: bash
+        run: python scripts/smoke-standalone-pack.py "${{ matrix.executable }}"
       - name: Package Unix executable
         if: runner.os != 'Windows'
         shell: bash

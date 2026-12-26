@@ -1692,6 +1692,10 @@ def run_experiment(args: Any, *, core_path: Path) -> int:
 
 
 def run_evaluation(args: Any, *, core_path: Path) -> int:
+    if getattr(args, "live", False) and getattr(sys, "frozen", False):
+        # Each trial's install and grading start AgentSmith's Python files; refuse before a paid call.
+        raise ValueError("the standalone build cannot run --live. Run it from a checkout of AgentSmith: "
+                         "python3 agentsmith.py evaluate --live")
     with stop_signals_noted() if getattr(args, "live", False) else contextlib.nullcontext():
         return evaluate_command(args, core_path=core_path)
 

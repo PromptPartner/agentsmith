@@ -453,6 +453,12 @@ class GuidedInstallContracts(unittest.TestCase):
         python_core = next(line for line in gate.splitlines() if line.startswith("python-core ::"))
         self.assertIn("scripts/test-guided-install.py", python_core)
 
+    def test_every_standalone_build_runs_a_pack_check_before_it_is_packaged(self) -> None:
+        workflow = STANDALONE_WORKFLOW.read_text(encoding="utf-8")
+        step = 'run: python scripts/smoke-standalone-pack.py "${{ matrix.executable }}"'
+        self.assertLess(workflow.index("pyinstaller --clean"), workflow.index(step))
+        self.assertLess(workflow.index(step), workflow.index("Package Unix executable"))
+
     def test_docs_describe_only_questions_the_wizard_asks(self) -> None:
         # The wizard asks no tracker or UI question; docs that say so send users looking for it.
         stale = {
