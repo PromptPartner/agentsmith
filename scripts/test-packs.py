@@ -1173,7 +1173,7 @@ class StandaloneTests(PhaseTestCase):
                 result = self.run_core(*command)
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 self.assertIn("standalone build", result.stderr)
-                self.assertRegex(result.stderr, "from a checkout|the project's own copy")
+                self.assertRegex(result.stderr, "from a checkout|releases/latest")
 
 
 class LockTests(PackTestCase):

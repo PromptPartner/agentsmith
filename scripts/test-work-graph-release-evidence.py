@@ -235,11 +235,12 @@ class WorkGraphReleaseEvidenceTests(unittest.TestCase):
 
     def test_macos_compatibility_keeps_a_margin_under_its_cap(self) -> None:
         # In December 2026 the macOS compatibility job took 15-19 minutes against a 20-minute cap,
-        # and a slow runner was cancelled at the cap in PR #121.
+        # and a slow runner was cancelled at the cap in PR #121. With more suites it took 30 and was
+        # cancelled again in PR #131.
         workflow = (ROOT / ".github/workflows/verify.yml").read_text(encoding="utf-8")
-        line = next(row for row in workflow.splitlines() if "matrix.os == 'windows-latest' &&" in row)
+        line = next(row for row in workflow.splitlines() if "matrix.os == 'ubuntu-latest' &&" in row)
         caps = [int(number) for number in re.findall(r"\b(\d+)\b", line)]
-        self.assertGreaterEqual(caps[-1], 30, line)
+        self.assertGreaterEqual(caps[-1], 45, line)
 
     def test_a_pull_request_push_starts_one_verify_run(self) -> None:
         # Each push to a pull request branch started verify twice (push and pull_request), and the

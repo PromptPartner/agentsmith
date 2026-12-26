@@ -4136,8 +4136,9 @@ def restore_changes(changes: list[dict[str, Any]], roots: dict[str, str], backup
 
 def cmd_update_apply(args: argparse.Namespace) -> int:
     if getattr(sys, "frozen", False):
-        raise CliError("update apply starts the new release's Python files, which the standalone build cannot do. Use "
-                       "the project's own copy: .agentsmith/agentsmith update apply")
+        raise CliError("update apply starts the new release's Python files, which the standalone build cannot do. "
+                       "Download the build of the next release and use it in place of this one: "
+                       "https://github.com/PromptPartner/agentsmith/releases/latest")
     plan_path = Path(args.plan).expanduser().resolve()
     plan = validated_plan(plan_path)
     recheck_plan_fingerprints(plan)
