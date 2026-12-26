@@ -14,6 +14,7 @@ from __future__ import annotations
 import _fixture_git  # first: keeps every Git fixture out of an inherited repository
 _fixture_git.isolate()
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -1763,11 +1764,31 @@ def sweep(root: Path, mutants: tuple[Mutant, ...]) -> int:
     return 1 if problems else 0
 
 
+def sweep_in_parts(mutants: tuple[Mutant, ...], jobs: int) -> int:
+    """Run the sweep in this many processes at once, each with its own copy of the repository."""
+    parts = [part for part in (mutants[start::jobs] for start in range(jobs)) if part]
+    children = [subprocess.Popen([sys.executable, str(Path(__file__).resolve()),
+                                  *(f"--mutant={mutant.id}" for mutant in part)],
+                                 text=True, encoding="utf-8", stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                for part in parts]
+    with ThreadPoolExecutor(len(children)) as readers:
+        outputs = list(readers.map(lambda child: child.communicate()[0], children))
+    for output in outputs:
+        print(output, end="")
+    seen = sum(line.startswith(("ok ", "PROBLEM ", "STALE ")) for output in outputs for line in output.splitlines())
+    failed = [child for child in children if child.returncode]
+    print(f"{seen} of {len(mutants)} mutants judged in {len(children)} parts, {len(failed)} parts failed")
+    return 1 if failed or seen != len(mutants) else 0
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--mutant", action="append", help="run only this mutant ID; repeatable")
     parser.add_argument("--list", action="store_true", help="list mutant IDs and the tests named for them")
+    parser.add_argument("--jobs", type=int, default=1, help="run the sweep in this many processes at once")
     args = parser.parse_args(argv)
+    if args.jobs < 1:
+        parser.error("--jobs needs a number from 1")
     if args.list:
         for mutant in MUTANTS:
             print(mutant.id, " ".join(f"{script}:{','.join(ids)}" for script, ids in mutant.tests))
@@ -1779,7 +1800,7 @@ def main(argv: list[str]) -> int:
             parser.error(f"unknown mutant(s): {', '.join(unknown)}")
         selected = tuple(mutant for mutant in MUTANTS if mutant.id in args.mutant)
     os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
-    return sweep(ROOT, selected)
+    return sweep_in_parts(selected, args.jobs) if args.jobs > 1 else sweep(ROOT, selected)
 
 
 if __name__ == "__main__":

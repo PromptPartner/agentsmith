@@ -333,8 +333,9 @@ jobs:
   posix-guardrails:
     name: existing guardrails (Ubuntu)
     runs-on: ubuntu-latest
-    # 15, not 10: the guard mutation sweep adds about a minute (38 seconds locally, 2026-12-02).
-    timeout-minutes: 15
+    # The guard mutation sweep is most of this job: one by one, its mutants took over 13 minutes (2026-12-26),
+    # so it runs in three parts at once.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
@@ -366,4 +367,4 @@ jobs:
           python3 scripts/test-replay-evidence.py
           python3 scripts/test-run-shape.py
           python3 scripts/test-hidden-and-rework.py
-          python3 scripts/test-guard-mutations.py
+          python3 scripts/test-guard-mutations.py --jobs 3
