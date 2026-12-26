@@ -622,9 +622,11 @@ class EvaluateTests(unittest.TestCase):
         codex = "\n".join(json.dumps(event) for event in (
             {"type": "thread.started"},
             {"type": "turn.completed", "usage": {"input_tokens": 7, "output_tokens": 3}},
-            {"type": "turn.completed", "usage": {"input_tokens": 5, "cached_input_tokens": 4, "output_tokens": 1}},
+            {"type": "turn.completed", "usage": {"input_tokens": 5, "cached_input_tokens": 4, "output_tokens": 2,
+                                                  "reasoning_output_tokens": 1}},
         ))
-        self.assertEqual(usage_metrics(codex), (0.0, 20))
+        # Cached input is part of the input and reasoning is part of the output: 10 + 7, as in Codex's own total.
+        self.assertEqual(usage_metrics(codex), (0.0, 17))
         # Claude's result message already totals the session; per-message usage must not add to it.
         claude = json.dumps([
             {"type": "assistant", "message": {"usage": {"input_tokens": 60, "output_tokens": 20}}},

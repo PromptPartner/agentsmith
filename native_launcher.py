@@ -123,7 +123,8 @@ def usage_metrics(stdout: str) -> tuple[float, int]:
                 continue
     events = [item for value in values for item in (value if isinstance(value, list) else [value])]
     results = [event for event in events if isinstance(event, dict) and event.get("type") == "result"]
-    token_keys = ("input_tokens", "output_tokens", "cached_input_tokens", "reasoning_tokens")
+    # Codex also names cached_input_tokens and reasoning_output_tokens: they are parts of these two.
+    token_keys = ("input_tokens", "output_tokens")
 
     def amount(value: Any) -> float:
         # A negative or non-finite figure would refund the run-wide budget, so it counts as zero.

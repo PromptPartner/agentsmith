@@ -1124,11 +1124,12 @@ been authorized, so the entries are kept here.
   refuses a Codex role when the cap is used up and escalates after a role that crossed it, so one
   role can overshoot once; `wall_minutes` bounds that role. Revisit when Codex documents an
   enforced budget.
-- [ ] 2026-11-05 — Unverified: Codex token accounting may count cached input twice.
-  `usage_metrics` adds `input_tokens` and `cached_input_tokens`; if Codex reports cached input as
-  part of `input_tokens`, as the OpenAI API does, the total is too high and a cap stops early
-  (fails closed). It also reads `reasoning_tokens`, while the Codex docs name the field
-  `reasoning_output_tokens`. Confirm against a native Codex usage record before changing it.
+- [x] 2026-11-05 — Codex token accounting counted cached input twice. `usage_metrics` added
+  `cached_input_tokens` to `input_tokens`, which already includes them. The totals were too high, so
+  a run could stop at its token cap too early, never too late. Fixed on 2026-12-26 after a check of
+  native session logs: Codex's own `total_tokens` was input plus output in all 711 records read, so
+  each token now counts once, for `agentsmith evaluate` and for autonomous runs. Token numbers of
+  Codex in evaluation records before runner version 9 are too high. Claude's numbers did not change.
 - [x] 2026-11-05 — An autonomous-run maker could add or edit agent instruction files (`AGENTS.md`,
   `CLAUDE.md`, `.claude/` settings, skills and hooks, `.codex/`, `.agents/`, `GEMINI.md`,
   `.cursor/`) at any depth, and the checker's client then loaded them from the candidate

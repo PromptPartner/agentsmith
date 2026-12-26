@@ -1028,6 +1028,8 @@ MUTANTS: tuple[Mutant, ...] = (
            (("scripts/test-evaluate.py", ("HeadToHeadComparisonTests.test_a_trial_that_git_could_not_read_needs_a_person",)),)),
     Mutant("trial-client-reads-runner-input", "evaluate.py", 'stdin=subprocess.DEVNULL, stdout=subprocess.PIPE', 'stdout=subprocess.PIPE',
            (("scripts/test-evaluate.py", ("EvaluateTests.test_a_client_never_waits_for_the_input_of_the_runner",)),)),
+    Mutant("codex-cached-input-counted-twice", "native_launcher.py", 'token_keys = ("input_tokens", "output_tokens")', 'token_keys = ("input_tokens", "output_tokens", "cached_input_tokens")',
+           (("scripts/test-evaluate.py", ("EvaluateTests.test_usage_metrics_sum_every_turn_without_double_counting_a_final_summary",)),)),
     Mutant("trial-timeout-usage-is-zero", "evaluate.py", 'if timed_out and not (cost or tokens):', 'if False:',
            (("scripts/test-evaluate.py", ("EvaluateTests.test_a_trial_that_runs_out_of_time_uses_up_its_share_of_the_budget",)),)),
     Mutant("trial-timeout-own-group-only", "evaluate.py", 'new = process_tree(process.pid) - known', 'new = set()',
