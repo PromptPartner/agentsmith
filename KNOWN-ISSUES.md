@@ -11,11 +11,14 @@ been authorized, so the entries are kept here.
   `agentsmith evaluate` stopped with a TypeError and lost the rest of the run, because Python returns that
   output as bytes. Fixed: the trial is recorded with exit status 124 and "client timeout", and the run goes on.
 
-- [ ] 2026-12-26 — Found while fixing the two above, by reading the code: a trial that runs out of time counts
-  as 0 USD or 0 tokens when the client had not yet reported its usage, so a run with such trials can spend
-  more than its budget says. Also, only the client itself is stopped then: a command that it started can go
-  on and change the repository while it is graded. Later work: count the rest of the budget share for such a
-  trial, or stop the run, and end the whole process group.
+- [x] 2026-12-26 — Found while fixing the two above: a trial that ran out of time counted as 0 USD or 0 tokens,
+  because a client reports its usage at the end, so a run could spend more than its budget says. Also, only
+  the client was stopped: a command that it had started went on and could change the repository while it was
+  graded. Fixed: an equal share of the remaining budget counts as spent for such a trial (`budget_counted` in
+  the record), and the client's commands are ended with it, also those in a process group of their own.
+  Limits: the share is an estimate, so one such trial can have spent more. A command that left the client's
+  session and whose parent had already ended is not found. On Windows `taskkill /T` ends the process tree,
+  which misses a command whose parent had already ended.
 
 - [ ] 2026-12-26 — Found in review: the grader of the scenario `rate-change-quote` (`evaluations/sheets`) does
   not check the cells B5 and B6 of the sheet Summary. `totals_follow` checks B2 to B4 and B7, so a workbook

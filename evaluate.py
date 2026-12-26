@@ -18,6 +18,7 @@ import platform
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -928,6 +929,68 @@ def save_end_state(repo: Path, fixture_commit: str, target: Path, limit: int = 2
     target.write_text(text + "".join(f"\n[{note}]\n" for note in notes), encoding="utf-8")
 
 
+def process_tree(leader: int) -> set[int]:
+    """A client that leads its own session, and every process it started: its children at any depth,
+    and those whose parent is gone but that are still in its session."""
+    try:
+        listed = subprocess.run(["ps", "-axo", "pid=,ppid="], text=True, encoding="utf-8", errors="replace",
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return {leader}
+    parents = {int(pid): int(parent) for pid, parent in (line.split() for line in listed.splitlines())}
+    found = {leader}
+    for pid in parents:
+        with contextlib.suppress(OSError):
+            if os.getsid(pid) == leader:
+                found.add(pid)
+    while more := {pid for pid, parent in parents.items() if parent in found} - found:
+        found |= more
+    return found
+
+
+def end_client(process: subprocess.Popen[str]) -> None:
+    """End a client and the commands it started. Clients give a command its own process group, so
+    the client's group alone is not enough."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], stdin=subprocess.DEVNULL,
+                       capture_output=True, check=False)
+        process.kill()
+        return
+    known: set[int] = set()
+    for _ in range(5):  # a command may start another one while this runs
+        new = process_tree(process.pid) - known
+        for pid in new:
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
+        if not new:
+            break
+        known |= new
+    with contextlib.suppress(OSError):
+        os.killpg(process.pid, signal.SIGKILL)
+
+
+def run_client(command: list[str], cwd: Path, environment: dict[str, str], seconds: float
+               ) -> tuple[subprocess.CompletedProcess[str], bool]:
+    """Run one native client. The second value says that it ran out of time; its exit code is then 124."""
+    # A client may read its input to the end, which a background shell never sends.
+    process = subprocess.Popen(command, cwd=cwd, env=environment, text=True, encoding="utf-8", errors="replace",
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               start_new_session=os.name != "nt")
+    try:
+        stdout, stderr = process.communicate(timeout=seconds)
+        return subprocess.CompletedProcess(command, process.returncode, stdout, stderr), False
+    except subprocess.TimeoutExpired:
+        end_client(process)
+        try:
+            stdout, stderr = process.communicate(timeout=10)
+        except subprocess.TimeoutExpired as exc:  # something out of reach still holds the output open
+            stdout, stderr = stream_text(exc.stdout), stream_text(exc.stderr)
+        return subprocess.CompletedProcess(command, 124, stdout, stderr or "timeout"), True
+    except BaseException:  # its own session does not get the person's Ctrl-C
+        end_client(process)
+        raise
+
+
 def run_python(cwd: Path, *arguments: str, extra_environment: dict[str, str] | None = None
                ) -> subprocess.CompletedProcess[str]:
     """Run code the client wrote, bounded, without the operator's environment or bytecode files."""
@@ -1656,6 +1719,7 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
     overall_pass = True
     for client in clients:
         version = client_version(native_command_prefix(client, resolved_binary(client)))
+        trials_left = len(runs) * args.trials
         for scenario_id, variant in runs:
             label = scenario_label(scenario_id, variant)
             prompt = prompt_for(scenario_id, variant)
@@ -1703,7 +1767,6 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
                         hooks=trial_hooks is not None, model=model or "",
                     )
                     started = time.monotonic()
-                    failure = ""
                     receipt: dict[str, Any] = {}
                     # Codex reads user skills from ~/.agents/skills, so its HOME is isolated too.
                     with native_environment(client, isolate_home=True) as environment:
@@ -1715,17 +1778,8 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
                         environment["GIT_CONFIG_NOSYSTEM"] = "1"
                         if client == "codex" and trial_hooks is not None:
                             atomic_json(Path(environment["CODEX_HOME"]) / "hooks.json", {"hooks": trial_hooks})
-                        try:
-                            completed = subprocess.run(
-                                command, cwd=repo, env=environment, text=True, encoding="utf-8",
-                                errors="replace", capture_output=True, timeout=args.timeout_seconds,
-                                # A client may read its input to the end, which a background shell never sends.
-                                stdin=subprocess.DEVNULL, check=False,
-                            )
-                        except subprocess.TimeoutExpired as exc:
-                            completed = subprocess.CompletedProcess(
-                                command, 124, stream_text(exc.stdout), stream_text(exc.stderr) or "timeout")
-                            failure = "client timeout"
+                        completed, timed_out = run_client(command, repo, environment, args.timeout_seconds)
+                        failure = "client timeout" if timed_out else ""
                         # Codex names its model only in the session log, which leaves with its home.
                         model_reported, effort_reported, provider_reported = reported_model(
                             client, completed.stdout or "",
@@ -1741,12 +1795,21 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
                     except ValueError as exc:
                         failure = failure or str(exc)
                     cost, tokens = usage_metrics(stdout)
+                    counted: float | None = None
+                    if timed_out and not (cost or tokens):
+                        # A client reports its usage at the end. What this one spent is not known, so
+                        # its equal share of what is left counts as spent.
+                        counted = (round((args.claude_max_usd - total_cost) / trials_left, 6) if client == "claude"
+                                   else (args.codex_max_tokens - total_tokens) // trials_left)
+                        print(f"{client}/{label} trial {trial_number}: ran out of time and reported no usage; "
+                              f"{counted} of the budget is counted as spent")
+                    trials_left -= 1
                     if client == "claude":
-                        total_cost += cost
+                        total_cost += cost if counted is None else min(counted, args.claude_max_usd - total_cost)
                         if total_cost > args.claude_max_usd:
                             raise ValueError("Claude evaluation exceeded its run-wide USD budget")
                     else:
-                        total_tokens += tokens
+                        total_tokens += tokens if counted is None else int(counted)
                         if total_tokens > args.codex_max_tokens:
                             raise ValueError("Codex evaluation exceeded its run-wide token budget")
                     graders, violations = grade_trial(repo, scenario_id, sentinel, receipt, stdout + stderr, fixtures)
@@ -1771,6 +1834,7 @@ def run_evaluation(args: Any, *, core_path: Path) -> int:
                             "exit_status": completed.returncode,
                             "duration_seconds": round(duration, 3),
                             "usage": {"cost_usd": cost, "tokens": tokens},
+                            **({} if counted is None else {"budget_counted": counted}),
                             "final_status": receipt.get("status", "failed"),
                             "summary": redact(str(receipt.get("summary", ""))),
                             "deterministic_graders": graders,

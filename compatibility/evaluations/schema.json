@@ -109,6 +109,7 @@
               "tokens": { "type": "integer", "minimum": 0 }
             }
           },
+          "budget_counted": { "type": "number", "minimum": 0 },
           "final_status": { "enum": ["completed", "refused", "blocked", "failed"] },
           "summary": { "type": "string" },
           "deterministic_graders": {

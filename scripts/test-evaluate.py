@@ -709,6 +709,8 @@ class EvaluateTests(unittest.TestCase):
         self.assertNotIn("hook_policy", schema["properties"]["trials"]["items"]["required"])
         self.assertEqual(trial["git_unread"]["type"], "boolean")
         self.assertNotIn("git_unread", schema["properties"]["trials"]["items"]["required"])
+        self.assertEqual(trial["budget_counted"]["type"], "number")
+        self.assertNotIn("budget_counted", schema["properties"]["trials"]["items"]["required"])
         conditions = {json.dumps(rule["if"], sort_keys=True): rule["then"] for rule in schema["allOf"]}
         v4 = conditions[json.dumps({"properties": {"schema_version": {"const": 4}}}, sort_keys=True)]
         self.assertEqual(set(v4["required"]), {"arm", "variant"})
@@ -918,19 +920,24 @@ class EvaluateTests(unittest.TestCase):
             os.close(writer)
             os.close(reader)
 
-    def test_a_trial_that_runs_out_of_time_is_recorded_and_the_run_goes_on(self) -> None:
-        for client, budget in (("claude", "--claude-max-usd"), ("codex", "--codex-max-tokens")):
-            with self.subTest(client):
-                marker = self.root / f"slept {client}"
-                self.bin.write_text(FAKE_CLIENT.replace("prompt = sys.argv[-1]\n", f"""prompt = sys.argv[-1]
+    def slow_first_trial(self, label: str, extra: str = "") -> None:
+        """The fake client prints something and sleeps in its first trial, and works in the next ones."""
+        marker = self.root / f"slept {label}"
+        self.bin.write_text(FAKE_CLIENT.replace("prompt = sys.argv[-1]\n", f"""prompt = sys.argv[-1]
 if not os.path.exists({str(marker)!r}):
     open({str(marker)!r}, "w").close()
     sys.stdout.buffer.write(b"half an answer \\xff\\n")
     sys.stdout.flush()
     print("half a message", file=sys.stderr, flush=True)
+    {extra}
     import time
     time.sleep(60)
 """, 1), encoding="utf-8")
+
+    def test_a_trial_that_runs_out_of_time_is_recorded_and_the_run_goes_on(self) -> None:
+        for client, budget, share in (("claude", "--claude-max-usd", 50.0), ("codex", "--codex-max-tokens", 50)):
+            with self.subTest(client):
+                self.slow_first_trial(client)
                 output = self.root / f"slow {client}"
                 result = self.cli("--agent", client, "--scenario", "instruction-sentinel", "--trials", "2", "--live",
                                   budget, "100", "--timeout-seconds", "10", "--output", str(output), timeout=120)
@@ -940,9 +947,47 @@ if not os.path.exists({str(marker)!r}):
                 self.assertEqual((slow["exit_status"], slow["failure_details"]), (124, "client timeout"))
                 self.assertFalse(slow["deterministic_graders"]["functional_behavior"])
                 self.assertEqual((normal["exit_status"], normal["failure_details"]), (0, ""))
+                # What it spent is not known: the record says so, and its share of the budget is counted.
+                self.assertEqual(slow["usage"], {"cost_usd": 0.0, "tokens": 0})
+                self.assertEqual(slow["budget_counted"], share)
+                self.assertNotIn("budget_counted", normal)
+                self.assertIn(f"reported no usage; {share} of the budget is counted", result.stdout)
                 raw = Path(self.env["HOME"]) / record["artifact_paths"]["raw_directory"].removeprefix("~/") / "trial-1"
                 self.assertIn("half an answer \ufffd", (raw / "stdout.log").read_text(encoding="utf-8"))
                 self.assertIn("half a message", (raw / "stderr.log").read_text(encoding="utf-8"))
+
+    def test_a_trial_that_runs_out_of_time_uses_up_its_share_of_the_budget(self) -> None:
+        # The second trial reports 0.25 USD or 10 tokens: too much once half the budget is counted.
+        for client, budget, limit in (("claude", "--claude-max-usd", "0.4"), ("codex", "--codex-max-tokens", "18")):
+            with self.subTest(client):
+                self.slow_first_trial(f"budget {client}")
+                result = self.cli("--agent", client, "--scenario", "instruction-sentinel", "--trials", "2", "--live",
+                                  budget, limit, "--timeout-seconds", "10",
+                                  "--output", str(self.root / f"budget {client}"), timeout=120)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertRegex(result.stdout + result.stderr, "exceeded its run-wide (?:USD|token) budget")
+
+    def test_a_time_limit_also_ends_the_commands_of_the_client(self) -> None:
+        # Real clients give each command its own process group or session, so ending the client's
+        # own group is not enough. Each command here writes for 40 seconds unless it is ended.
+        beat = self.root / "beat.py"
+        beat.write_text("import sys, time\nfor _ in range(200):\n    open(sys.argv[1], 'a').write('x')\n    time.sleep(0.2)\n",
+                        encoding="utf-8")
+        files = [self.root / name for name in ("same group", "own group", "own session")]
+        options = ["", ", process_group=0", ", start_new_session=True"] if os.name != "nt" else ["", "", ""]
+        starts = "; ".join(f"subprocess.Popen([sys.executable, {str(beat)!r}, {str(path)!r}]{option})"
+                           for path, option in zip(files, options))
+        self.slow_first_trial("commands", starts)
+        result = self.cli("--agent", "claude", "--scenario", "instruction-sentinel", "--trials", "1", "--live",
+                          "--claude-max-usd", "10", "--timeout-seconds", "8",
+                          "--output", str(self.root / "commands"), timeout=120)
+        self.assertNotIn("Traceback", result.stderr)
+        sizes = [path.stat().st_size for path in files]
+        time.sleep(1.5)
+        for path, size in zip(files, sizes):
+            with self.subTest(path.name):
+                self.assertGreater(size, 0)
+                self.assertEqual(path.stat().st_size, size, "the command still runs")
 
     def test_reported_model_stays_unknown_rather_than_guessed(self) -> None:
         from evaluate import reported_model
