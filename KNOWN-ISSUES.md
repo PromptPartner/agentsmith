@@ -3,6 +3,24 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [ ] 2026-12-26 — Found in review: for OpenClaw and Hermes, `find ~/.hermes -type f -exec tee {} \;` is
+  allowed, although `tee` empties or overwrites every file that find names. The check of `find -exec` knows a
+  list of programs that write, and `tee` is not on it. Fix direction: add `tee` to that list in
+  `guard_core.py`, and test it against everyday commands that end in `| tee log.txt`.
+
+- [ ] 2026-12-26 — Found in review: `find . ! -name '.env*' -exec grep x {} +` is blocked, although it leaves
+  the `.env` files out. The cause is the one of `find . -name .env -print` below: the guard takes the `.` for
+  the shell command that reads a script. `find src ! -name '.env*' -exec grep x {} +` passes. Fix direction:
+  the same as for that entry.
+
+- [x] 2026-12-26 — Found in review: after `mv ~/.hermes ~/new-hermes`, the error of install and doctor named
+  steps that left the plugin and the config block in the new folder, and a new install failed there. An
+  uninstall with the old path ended with exit code 0 although it had removed nothing in the new folder, and
+  `agentsmith doctor --agent openclaw --strict` said that all was well while neither guard protected the
+  new folder. OpenClaw had the same defect. Not in a release. Fixed: install and uninstall stop and print
+  the commands in the order that works, and doctor warns for both assistants
+  (`scripts/test-assistants.py`, `MovedHomeTests`).
+
 - [x] 2026-12-26 — Found in review: the guard missed a file header with spaces in front of it in a Codex
   patch. Codex trims the line before it reads it, so a patch with one harmless header and one indented
   `*** Update File: .codex/config.toml` could change a file the guard protects, or a file outside the

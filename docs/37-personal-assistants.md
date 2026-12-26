@@ -51,8 +51,8 @@ stops the install.
 ## The guard
 
 Each policy also protects the folder of the other assistant, so OpenClaw cannot switch off the guard of
-Hermes, and the other way round. When one of the folders moves later, the install and doctor name the
-command that updates the other policy.
+Hermes, and the other way round. A folder that moves later needs the steps in
+[Move a home folder](#move-a-home-folder).
 
 The plugins send each tool call to the same policy as the
 [tool-call guard](../hooks/README.md#tool-call-guard) for coding agents. A call runs only when the check
@@ -115,6 +115,29 @@ The guard has limits that you should know:
 - Another plugin that changes a call after the check is not checked again.
 - OpenClaw paths are judged from the installed workspace, and Hermes paths from the folder that the last
   `cd` of the task left. AgentSmith manages one OpenClaw workspace at a time.
+
+## Move a home folder
+
+AgentSmith does not follow a home folder that you move. Neither guard protects the new folder until you
+install again. To move `~/.hermes`, stop Hermes and run in this order:
+
+```bash
+agentsmith install --agent hermes --uninstall
+mv ~/.hermes ~/new-hermes
+export HERMES_HOME=~/new-hermes
+agentsmith install --agent hermes --with-guard --target /path/to/project
+```
+
+The last command names one more command, for OpenClaw. Run it too, so the guard of OpenClaw protects the
+new folder. For OpenClaw the order is the same, with `OPENCLAW_STATE_DIR`. Set the variable in the place
+where the assistant starts as well. If a command leaves a step for you, take it before the next one.
+
+If you moved the folder first, move it back and start with the uninstall. The install and the uninstall
+then stop with exit code 2, change nothing and print these commands with your paths. `agentsmith doctor`
+warns for both assistants, and with `--strict` it ends with exit code 1.
+
+If you deleted the folder, create an empty one at the same place and run the uninstall. It clears the
+record.
 
 ## Remove
 

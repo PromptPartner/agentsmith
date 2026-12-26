@@ -33,6 +33,7 @@ import guard_install
 
 ASSISTANTS = ("openclaw", "hermes")
 NAMES = {"openclaw": "OpenClaw", "hermes": "Hermes"}
+HOME_VARIABLE = {"openclaw": "OPENCLAW_STATE_DIR", "hermes": "HERMES_HOME"}
 PLUGIN = guard_core.ASSISTANT_PLUGIN
 PERSONA_FILES = frozenset({"soul.md", "user.md", "identity.md"})
 RECORD_NAME = "assistants.json"
@@ -226,6 +227,68 @@ def openclaw_workspace(host: Host, place: Place) -> Path:
                 raise AssistantError(f"{name} in {place.config} is not text. {ask}")
             return _absolute(host, value, name)
     return _setting(host, "OPENCLAW_WORKSPACE_DIR") or place.home / "workspace"
+
+
+def _quoted(word: str) -> str:
+    return "'" + word.replace("'", "''") + "'" if os.name == "nt" else shlex.quote(word)  # PowerShell
+
+
+def _with_home(host: Host, agent: str, home: Path, config: Path, command: str) -> str:
+    """command with the variables that make AgentSmith and the tool use this folder."""
+    values = {HOME_VARIABLE[agent]: str(home)}
+    if agent == "openclaw" and (config != home / "openclaw.json" or host.env.get("OPENCLAW_CONFIG_PATH")):
+        values["OPENCLAW_CONFIG_PATH"] = str(config)
+    if os.name == "nt":
+        return "".join(f"$env:{name} = {_quoted(value)}; " for name, value in values.items()) + command
+    return "".join(f"{name}={_quoted(value)} " for name, value in values.items()) + command
+
+
+def _holds_plugin(place: Place) -> bool:
+    try:
+        return PLUGIN.encode() in (_read(place.config) or b"")
+    except (AssistantError, OSError):
+        return False
+
+
+def moved_home(host: Host, place: Place, entry: dict[str, Any], others: Iterable[str]) -> tuple[str, str] | None:
+    """(what is wrong, what to do) when the folder AgentSmith was installed for is gone or is not the one
+    in use now. AgentSmith does not move an install, so the text names the commands in their order."""
+    agent, name = place.agent, NAMES[place.agent]
+    home, config = Path(entry["home"]), Path(entry["config"])
+    same, exists = (home, config) == (place.home, place.config), home.is_dir()
+    if same and exists:
+        return None
+    remove = _with_home(host, agent, home, config, _install_command(agent, "--uninstall"))
+    if same or not (exists or place.home.is_dir()):
+        return (f"AgentSmith was installed for {name} in {home}, and that folder is gone.",
+                f"If you moved it, set {HOME_VARIABLE[agent]} to the new folder and run this command again: it then names "
+                f"the steps. If you deleted it, create an empty folder at {home}, then run: {remove}")
+
+    def now(path: str) -> str:  # where a recorded path is after the move
+        return str(place.home / Path(path).relative_to(home)) if Path(path).is_relative_to(home) else path
+    options = ["--with-guard"] if entry["guard"] else []
+    options += ["--with-skills"] if any(item["kind"] == "skill" for item in entry["files"].values()) else []
+    options += ["--with-mcp", ",".join(sorted(entry["owned"]["mcp"]))] if entry["owned"]["mcp"] else []
+    add = []
+    for target, value in sorted(entry["targets"].items()):
+        chosen = ["--profile", ",".join(value["profiles"])] if value.get("profiles") else []
+        # OpenClaw's own configuration names its workspace; a stale path there is then an error, not a guess.
+        add.append(_with_home(host, agent, place.home, place.config, _install_command(
+            agent, *options, *chosen, target=now(target) if agent == "hermes" else None)))
+    problem = f"AgentSmith was installed for {entry['config']}, but this run found {place.config}."
+    if exists and (home == place.home or not _holds_plugin(place)):
+        variable, value = ((HOME_VARIABLE[agent], home) if home != place.home else ("OPENCLAW_CONFIG_PATH", config))
+        return problem, (f"If {name} still uses the first one, set {variable} to {value}. To change to the other one, "
+                         "run in this order:" + "".join(f"\n  {number}. {step}" for number, step in enumerate([remove, *add], 1)))
+    move = "Move-Item -LiteralPath {} {}" if os.name == "nt" else "mv {} {}"
+    old, new = _quoted(str(home)), _quoted(str(place.home))
+    steps = [move.format(new, old), remove, move.format(old, new), *add]
+    if _other(agent) in others:
+        steps.append(f"The command that this install names for {NAMES[_other(agent)]}")
+    before = f" {home} exists again; move it to another place first." if exists else ""
+    return problem, (f"If you moved the folder, stop {name} and run in this order.{before} When a command leaves a step "
+                     "for you, take it before the next one:"
+                     + "".join(f"\n  {number}. {step}" for number, step in enumerate(steps, 1)))
 
 
 def _unreadable(place: Place) -> bool:
@@ -1066,12 +1129,12 @@ def update_record(entry: dict[str, Any], changes: Iterable[Change], backups: dic
     entry["folders"] = sorted({*entry["folders"], *folders})
 
 
-def check_record(host: Host, place: Place, entry: dict[str, Any]) -> None:
-    """Every recorded path must be one this module writes, so a changed record cannot aim a removal."""
-    if entry["home"] != str(place.home) or entry["config"] != str(place.config):
-        variable = "OPENCLAW_STATE_DIR" if place.agent == "openclaw" else "HERMES_HOME"
-        raise AssistantError(f"AgentSmith was installed for {entry['config']}, but this run found {place.config}. Set "
-                             f"{variable} to {entry['home']} to change that install.")
+def check_record(host: Host, place: Place, entry: dict[str, Any], others: Iterable[str], outcome: str) -> None:
+    """Every recorded path must be one this module writes, so a changed record cannot aim a removal. outcome
+    says what did not happen when the recorded folder is gone or is not the one in use."""
+    moved = moved_home(host, place, entry, others)
+    if moved:
+        raise AssistantError(f"{moved[0]} {outcome} {moved[1]}")
     plugin = plugin_folder(host, place)
     skills = [skills_folder(place, target) for target in entry["targets"]]
     for name, item in entry["files"].items():
@@ -1115,6 +1178,9 @@ def install(host: Host, agent: str, *, target: str | None, profiles: list[str], 
             mcp: list[str], with_guard: bool, dry_run: bool) -> int:
     """0: done. 1: done, except for a step in the tool's configuration that the person has to take."""
     place = locate(host, agent)
+    _, assistants = load_record(host)
+    if agent in assistants:
+        check_record(host, place, assistants[agent], assistants, "Nothing was installed.")
     if not place.home.is_dir():
         raise AssistantError(f"{place.home} does not exist. Install {NAMES[agent]} and run its set-up first.")
     try:
@@ -1124,11 +1190,9 @@ def install(host: Host, agent: str, *, target: str | None, profiles: list[str], 
             host.say(f"AgentSmith cannot change {place.config} either. After the install with --target, do this by hand. "
                      + manual_add(place, host.servers(mcp) if mcp else {}, str(plugin_folder(host, place)) if with_guard else None))
         raise
-    _, assistants = load_record(host)
     known = json.loads(json.dumps(assistants))
     entry = assistants.get(agent) or {"home": str(place.home), "config": str(place.config), "targets": {}, "files": {},
                                       "folders": [], "owned": {"mcp": {}}, "guard": None}
-    check_record(host, place, entry)
     if agent == "openclaw" and set(entry["targets"]) - {str(folder)}:
         raise AssistantError(f"AgentSmith is already installed in the OpenClaw workspace {next(iter(entry['targets']))}. "
                              f"Run {_install_command(agent, '--uninstall')} first to use another workspace.")
@@ -1265,7 +1329,7 @@ def uninstall(host: Host, agent: str, *, target: str | None, guard_only: bool, d
     if entry is None:
         host.say(f"nothing recorded for {NAMES[agent]}; nothing to remove")
         return 0
-    check_record(host, place, entry)
+    check_record(host, place, entry, assistants, "Nothing was removed.")
     leaving = set(entry["targets"])
     if target is not None and not guard_only:
         named = os.path.realpath(Path(target).expanduser())
@@ -1386,9 +1450,25 @@ def inspect(host: Host, agent: str) -> dict[str, Any]:
                               "targets": [], "skills": 0, "mcp": [], "guard": {"state": "absent"}, "warnings": warnings}
     if entry is None:
         return report
-    check_record(host, place, entry)
     report.update(state="installed", targets=sorted(entry["targets"]), mcp=sorted(entry["owned"]["mcp"]),
                   skills=sum(1 for name in entry["files"] if Path(name).name == "SKILL.md"))
+    other = _other(agent)
+    if other in assistants:
+        try:
+            there = locate(host, other)
+        except AssistantError:  # a setting only that tool cares about; its own doctor names it
+            there = _recorded_place(assistants, other)
+        moved = moved_home(host, there, assistants[other], assistants)
+        if moved:
+            finding("assistant-other-home-moved", moved[0] + (f" The guard of {NAMES[agent]} may not protect the folder "
+                    f"that {NAMES[other]} uses now." if entry["guard"] else ""), f"Run: agentsmith doctor --agent {other}")
+    moved = moved_home(host, place, entry, assistants)
+    if moved:
+        finding("assistant-home-moved", *moved)
+        if entry["guard"]:
+            report["guard"] = {**entry["guard"], "state": "unknown"}
+        return report
+    check_record(host, place, entry, assistants, "")
     for target in report["targets"]:
         path = Path(target, "AGENTS.md")
         text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""

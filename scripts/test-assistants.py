@@ -15,6 +15,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import stat
@@ -158,6 +159,118 @@ class SelectionTests(Fixture):
             self.hermes = self.home / "hermes"
         (self.hermes / "active_profile").write_text("work\n", encoding="utf-8")
         self.refused("install", "--agent", "hermes", says="HERMES_HOME")
+
+
+class MovedHomeTests(Fixture):
+    """A home folder that moves after the install. AgentSmith names the commands; it moves nothing itself."""
+
+    def setUp(self):
+        super().setUp()
+        self.openclaw("--with-guard")
+        self.ok("install", "--agent", "hermes", "--with-guard")
+        self.new = {"hermes": self.base / "new hermes", "openclaw": self.base / "new openclaw"}
+
+    def old(self, agent):
+        return self.hermes if agent == "hermes" else self.state
+
+    def use(self, agent, folder):
+        self.env["HERMES_HOME" if agent == "hermes" else "OPENCLAW_STATE_DIR"] = str(folder)
+
+    def move(self, agent):
+        self.old(agent).rename(self.new[agent])
+        self.use(agent, self.new[agent])
+
+    def strict(self, agent):
+        return self.run_core("doctor", "--agent", agent, "--strict")
+
+    def commands(self, text):
+        found = [re.sub(r"^  [0-9]\. ", "", line) for line in text.splitlines() if re.match(r"  [0-9]\. ", line)]
+        return [line for line in found if re.match(r"mv |Move-Item |\$env:|[A-Z_]+=", line)]
+
+    @unittest.skipIf(os.name == "nt", "runs the named commands in a POSIX shell")
+    def test_the_named_commands_work_in_their_order(self):
+        for agent, other in (("hermes", "openclaw"), ("openclaw", "hermes")):
+            with self.subTest(agent=agent):
+                self.move(agent)
+                refused = self.refused("install", "--agent", agent, "--with-guard", says=str(self.new[agent]))
+                commands = self.commands(refused.stderr)
+                self.assertEqual(len(commands), 4, refused.stderr)
+                tool = self.base / "bin"
+                tool.mkdir(exist_ok=True)
+                (tool / "agentsmith").write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(CORE))} \"$@\"\n")
+                (tool / "agentsmith").chmod(0o755)
+                environment = {**self.env, "PATH": f"{tool}{os.pathsep}{self.env['PATH']}"}
+
+                def shell(command):
+                    result = subprocess.run(["sh", "-c", command], env=environment, cwd=self.base, text=True,
+                                            encoding="utf-8", capture_output=True, check=False, timeout=180)
+                    self.assertEqual(result.returncode, 0, command + result.stdout + result.stderr)
+                    return result.stdout + result.stderr
+                for command in commands:
+                    answer = shell(command)
+                self.assertFalse(self.old(agent).exists())
+                named = re.search(r"does not protect .* yet\. Run: (agentsmith .*)", answer)
+                self.assertEqual(self.strict(other).returncode, 1)
+                shell(named.group(1))
+                for name in (agent, other):
+                    self.assertEqual(self.strict(name).returncode, 0, self.strict(name).stdout)
+                policy = json.loads((self.home / ".agentsmith" / f"guard-policy-{other}.json").read_text(encoding="utf-8"))
+                self.assertIn(str(self.new[agent]), policy["protected_paths"])
+
+    def test_doctor_of_both_tools_warns_and_strict_fails(self):
+        for agent, other in (("hermes", "openclaw"), ("openclaw", "hermes")):
+            for case in ("new folder in use", "variable not set yet", "another folder in use"):
+                with self.subTest(agent=agent, case=case):
+                    if case == "another folder in use":
+                        self.new[agent].mkdir()
+                        self.use(agent, self.new[agent])
+                    else:
+                        self.move(agent)
+                    if case == "variable not set yet":
+                        self.use(agent, self.old(agent))
+                    self.assertEqual(self.codes(agent), {"assistant-home-moved"})
+                    self.assertEqual(self.doctor(agent)["guard"]["state"], "unknown")
+                    self.assertEqual(self.codes(other), {"assistant-other-home-moved"})
+                    for name in (agent, other):
+                        self.assertEqual(self.strict(name).returncode, 1)
+                    if case == "another folder in use":
+                        self.new[agent].rmdir()
+                    else:
+                        self.new[agent].rename(self.old(agent))
+                    self.use(agent, self.old(agent))
+                    self.assertEqual(self.strict(agent).returncode, 0)
+
+    def test_an_uninstall_without_its_folder_removes_nothing_and_says_so(self):
+        for agent in ("hermes", "openclaw"):
+            for option in ("--uninstall", "--without-guard"):
+                for place in ("old", "new"):
+                    with self.subTest(agent=agent, option=option, place=place):
+                        self.move(agent)
+                        self.use(agent, self.old(agent) if place == "old" else self.new[agent])
+                        self.refused("install", "--agent", agent, option, says="Nothing was removed")
+                        self.new[agent].rename(self.old(agent))
+                        self.use(agent, self.old(agent))
+
+    def test_a_deleted_folder_can_be_taken_out_of_the_record(self):
+        shutil.rmtree(self.hermes)
+        refused = self.refused("install", "--agent", "hermes", "--uninstall", says="create an empty folder")
+        self.assertIn(str(self.hermes), refused.stderr)
+        self.hermes.mkdir()
+        self.ok("install", "--agent", "hermes", "--uninstall")
+        self.assertEqual(self.doctor("hermes")["state"], "absent")
+
+    def test_a_new_folder_at_the_old_place_is_moved_away_first(self):
+        self.move("hermes")
+        self.hermes.mkdir()
+        refused = self.refused("install", "--agent", "hermes", "--with-guard", says="exists again")
+        self.assertEqual(len(self.commands(refused.stderr)), 4)
+
+    def test_the_commands_repeat_what_was_installed(self):
+        self.ok("install", "--agent", "hermes", "--with-skills", "--profile", "software-dev")
+        self.move("hermes")
+        refused = self.refused("install", "--agent", "hermes", says="--with-skills")
+        self.assertIn("--profile software-dev", refused.stderr)
+        self.assertIn("--with-guard", refused.stderr)
 
 
 class OpenClawTests(Fixture):
@@ -976,10 +1089,11 @@ class PluginTests(Fixture):
         self.env["HERMES_HOME"] = str(moved)
         result = self.ok("install", "--agent", "hermes", "--with-guard")
         self.assertIn("The guard of OpenClaw does not protect", result.stdout + result.stderr)
-        self.env["HERMES_HOME"] = str(self.hermes)  # doctor uses the recorded folder
         self.assertEqual(self.codes("openclaw"), {"assistant-other-home-unprotected"})
         self.assertEqual(self.doctor("openclaw")["guard"]["state"], "active")
+        self.env["HERMES_HOME"] = str(self.hermes)  # a shell without the new value: the record still knows it
         self.openclaw("--with-guard")
+        self.env["HERMES_HOME"] = str(moved)
         self.assertEqual(self.codes("openclaw"), set())
         policy = (self.home / ".agentsmith" / "guard-policy-openclaw.json").read_bytes()
         self.openclaw("--with-guard")
