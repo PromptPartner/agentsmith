@@ -95,8 +95,8 @@ The guard has limits that you should know:
   approvals as the boundary.
 - **A folder search in a shell command passes.** `grep -r KEY ~/.ssh` prints the text of your keys, and the
   guard does not stop it. An archive passes too: `tar czf copy.tgz ~/.hermes` packs the whole folder with
-  its tokens. So does a `find` that hands the files to another command, such as
-  `find ~/.hermes -type f -exec cat {} +`.
+  its tokens. A `find` with `-exec` and a reader such as `cat` or `cp` is blocked in these folders, but one that
+  hands its files to a pipe or a script passes.
 - **MCP file tools are not checked by path.** An MCP server that reads or writes files can read your keys or
   change `config.yaml`. Limit its folders in the server's own settings, or deny its tools in the
   [guard policy](../hooks/README.md#tool-call-guard).

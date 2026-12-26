@@ -1016,6 +1016,43 @@ class AssistantFindTests(GuardFixture):
             with self.subTest(command=command):
                 self.assertIsNone(self.rule(command))
 
+    def test_a_find_that_hands_a_secret_file_to_a_reader_is_denied(self):
+        for command in ("find ~/.hermes -type f -exec cp {} /tmp ';'", "find ~/.hermes -name '*.yaml' -exec cat {} +",
+                        "find ~/.hermes/profiles -type f -exec cat {} +", "find ~/.hermes/profiles/w -exec head {} ';'",
+                        "find ~/.openclaw -type f -execdir tar czf /tmp/x.tgz {} +", "find ~/.openclaw/credentials -exec cat {} +",
+                        "find ~/.ssh -type f -exec cat {} +", "find ~/.ssh/work -type f -ok less {} ';'",
+                        "find ~/.ssh -name 'id_*' -exec base64 {} ';'", "find ~/.aws -okdir tail {} ';'",
+                        "find ~/.config/gh -type f -exec zip /tmp/x.zip {} +", "find src -name .env -exec cat {} +", "find ~/.ssh -regex '.*' -exec cat {} +",
+                        "cd ~/.ssh/work && find . -type f -exec cat {} +",
+                        "find . -name '.env*' -exec grep KEY {} +", "find . -name '*.pem' -exec cat {} +",
+                        "find . -path '*/.ssh/*' -exec cat {} +", "find ~ -name credentials -exec cat {} +",
+                        "find . -name a.md -o -name .env -exec cat {} +", "find .env -exec cat {} +",
+                        "cd ~/.ssh && find . -type f -exec cat {} +", "D=~/.aws; find $D -type f -exec cat {} +",
+                        'cd "$X" && find .aws -type f -exec cat {} +', "find ~/.agentsmith/assistant-backups -exec cat {} +",
+                        "find ~/custom -name my.json -exec cat {} +", "find ~/custom -type f -exec cat {} +"):
+            self.policy = self.compiled({"rules": {"outside-write": "off"},
+                                         "secret_paths": [str(self.root / "custom" / "my.json")]})
+            for assistant in (True, False):
+                with self.subTest(command=command, assistant=assistant):
+                    self.assertEqual(self.rule(command, assistant), "secret-exposure")
+
+    def test_a_reading_find_in_a_text_too_long_to_follow_is_denied(self):
+        self.assertEqual(self.rule("echo " + "x" * 100_001 + "\nfind ~/.hermes -type f -exec cat {} +", False), "secret-exposure")
+
+    def test_a_find_that_names_no_secret_may_read(self):
+        for command in ("find . -name '*.py' -exec cat {} +", "find . -type f -exec grep -l TODO {} +",
+                        "find ~/.ssh -name '*.pub' -exec cat {} +", "find ~/.ssh -type f", "find ~/.ssh -type f -exec ls -l {} +",
+                        "find ~/.hermes/memories -type f -exec cat {} +", "find ~/.hermes -name '*.md' -exec cat {} +",
+                        "find ~/.openclaw/workspace -type f -exec grep -l x {} +", "find . -name .env.example -exec cat {} +",
+                        "find src -name '*.md' ! -name .env -exec cat {} +", "find src -name .env -print -o -name '*.md' -exec cat {} +",
+                        "find src -not -path 'src/.ssh/*' -type f -exec cat {} +", "find . -name config.yaml -exec cat {} +",
+                        "find ~/.hermes -maxdepth 1 -name '*.log' -exec tail {} +", "find src -name .env -exec cp a.example {} ';'",
+                        "find . -name credentials -exec cat {} +", "find .claude -type f -exec cat {} +",
+                        'cd "$X" && find . -type f -exec cat {} +'):
+            for assistant in (True, False):
+                with self.subTest(command=command, assistant=assistant):
+                    self.assertIsNone(self.rule(command, assistant))
+
     def test_a_coding_client_keeps_its_own_rule(self):
         for command in ("find ~/.hermes -name '*.log' -delete", "find .claude -regex '.*' -delete",
                         "find .claude -exec chmod 600 {} +"):

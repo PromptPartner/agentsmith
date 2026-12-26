@@ -262,6 +262,9 @@ Know these limits before you rely on it:
     the logs in `.agentsmith/logs`, and one with `-exec` and `tee`, `chmod`, `env rm` or a script language
     (for OpenClaw and Hermes, `-regex`, `chmod` and a `cp` onto the file are blocked in their folders and the
     protected ones);
+  - a broad `find` from a folder above the secret ones that reads what it finds:
+    `find . -type f -exec grep -l TODO {} +`. One that starts in `~/.ssh`, `~/.aws` or a similar folder, or names
+    a secret file, is blocked (`find src -name .env -exec cat {} +`);
   - a loop over `*.json` after a `cd` that writes with `>`: `for f in *.json; do echo > $f; done`
     (with `rm "$f"` it is blocked);
   - a `cd` in a function body, for the commands after the call: `f() { cd .claude; }; f; rm settings.json`;

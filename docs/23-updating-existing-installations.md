@@ -21,9 +21,10 @@ already uses. After the update, run `agentsmith install --global --with-guard` f
 `agentsmith install --with-guard` in each project that has its own. Your guard policy is kept. If you never
 installed the guard, nothing changes for you. The forms that still pass are in `hooks/README.md`.
 
-`v0.10.0` is not published yet. It changes one thing for an installed guard in Claude Code and Codex, after you
-run the same install command again: a wildcard that reaches a file with credentials is blocked like the file
-itself. `cat ~/.aws/*`, `cat ~/.config/gh/*` and `cat ~/.openclaw/*` passed in `v0.9.2`.
+`v0.10.0` is not published yet. It changes two things for an installed guard in Claude Code and Codex, after you
+run the same install command again. These reads passed in `v0.9.2` and are blocked now:
+- a wildcard that reaches a file with credentials: `cat ~/.aws/*`, `cat ~/.config/gh/*`, `cat ~/.openclaw/*`;
+- a `find` that hands such a file to a reader: `find ~/.ssh -type f -exec cat {} +`.
 
 `v0.9.1` fixes the guard after a `cd` or through a variable: `cd .claude && echo x > settings.json` could
 rewrite the hook settings, and `cd ~/.ssh && cat config` could read a key folder (`v0.8.0` and `v0.9.0`). It

@@ -227,10 +227,19 @@ been authorized, so the entries are kept here.
   2026-12-26. Fix direction: treat a recursive read in a shell command, and in `Grep`, the same way.
 
 - [ ] 2026-12-26 — Found in review: an archive of a folder that holds secrets passes the guard
-  (`tar czf x.tgz ~/.hermes`), while `cp -R ~/.hermes x` is blocked. A `find` that hands the files to a
-  reader or a copy passes too (`find ~/.hermes -type f -exec cat {} +`). Fix direction: read the operands of
-  `tar`, `zip` and similar tools as folders that are copied, and use the `find` rule of guard-integrity for
-  `-exec` with a command that reads.
+  (`tar czf x.tgz ~/.hermes`), while `cp -R ~/.hermes x` is blocked. Fix direction: read the operands of
+  `tar`, `zip` and similar tools as folders that are copied.
+
+- [x] 2026-12-26 — Found in the merge of v0.9.2: `find ~/.hermes -type f -exec cp {} /tmp \;` passed, and so did
+  `find ~/.ssh -type f -exec cat {} +` in every client since v0.8.0. Fixed: a `find` that hands its files to a
+  reader (`-exec`, `-execdir`, `-ok`, `-okdir`) counts as a read of each secret file its tests can match
+  (`scripts/test-guard.py`). A broad `find` from a folder above, such as `find . -type f -exec grep -l x {} +`,
+  passes and can reach a `.env` file there.
+
+- [ ] 2026-12-26 — Found while testing that fix: `find . -name .env -print` is blocked although it prints only
+  names, because the guard takes the `.` for the shell command that reads a script. `find src -name .env -print`
+  passes. v0.8.0 to v0.9.2 do the same. Fix direction: drop that reading when a `find` stands in front, and
+  first cover `find . -name .env | xargs cat`, which is blocked only by this.
 
 - [ ] 2026-12-25 — Known limits of the OpenClaw and Hermes support (experimental): both tools run every
   call when the guard plugin is not loaded, and doctor reads files, so it cannot see that; `update` and

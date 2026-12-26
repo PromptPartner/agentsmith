@@ -71,7 +71,7 @@ import os
 import re
 import shlex
 import tempfile
-from typing import Any, Iterable, NamedTuple
+from typing import Any, Iterable, Iterator, NamedTuple
 
 SCHEMA_VERSION = 1
 MODES = ("enforce", "observe")
@@ -1425,6 +1425,11 @@ _PLUGIN_FILES = ("__init__.py", "plugin.yaml", "index.js", "package.json", "open
 _PLUGIN_BELOW = ("plugins/", f"plugins/{ASSISTANT_PLUGIN}/", *(f"plugins/{ASSISTANT_PLUGIN}/{name}" for name in _PLUGIN_FILES))
 _ASSISTANT_FILES = {".openclaw": ("openclaw.json", ".env", *_PLUGIN_BELOW),
                     ".hermes": ("config.yaml", ".env", "active_profile", *_PLUGIN_BELOW)}
+# Files with secrets, by the folder that holds them, for a find that hands what it finds to a reader.
+_SECRET_FOLDERS = {".ssh": ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "config", "known_hosts"),
+                   ".aws": ("credentials",), "gh": ("hosts.yml",), "assistant-backups": ("openclaw.json.bak",),
+                   ".openclaw": ("openclaw.json", ".env", "credentials/oauth.json", "agents/*/agent/auth-profiles.json"),
+                   ".hermes": ("config.yaml", "auth.json", ".env", "profiles/*/config.yaml")}
 _FIND_NAMES = {"-name", "-iname"}
 _FIND_PATHS = {"-path", "-ipath", "-wholename", "-iwholename"}
 _FIND_REGEX = {"-regex", "-iregex"}
@@ -1451,9 +1456,10 @@ def _find_roots(args: Iterable[str]) -> list[str]:
 
 
 @functools.lru_cache(maxsize=1024)
-def _find_plan(argv: tuple[str, ...], assistant: bool = False) -> _FindPlan:
+def _find_plan(argv: tuple[str, ...], assistant: bool = False, reads: bool = False) -> _FindPlan:
     """With assistant, each command that writes to the files found counts, not only one that removes them,
-    and a -regex can match every file."""
+    and a -regex can match every file. With reads, an act is a command that reads the files instead; a
+    -regex can match every file there too."""
     alternatives: list[tuple[list[tuple[str, str, bool]], list[str], list[bool]]] = [([], [], [])]
     least, most, grouped, negated, index = 0, 10_000, False, False, 1
     while index < len(argv):
@@ -1471,14 +1477,17 @@ def _find_plan(argv: tuple[str, ...], assistant: bool = False) -> _FindPlan:
         elif arg in ("-o", "-or", ","):
             alternatives.append(([], [], []))
         elif arg == "-delete":
-            acts.append("delete")
+            acts.extend(() if reads else ("delete",))
         elif arg == "-prune":
             prunes.append(True)
         elif arg in ("-exec", "-execdir", "-ok", "-okdir"):
             name, start = _exe(value), index
             while index < len(argv) and argv[index] not in (";", "+"):
                 index += 1
-            if name in _REMOVERS or name in ("mv", "truncate") or (name in ("sed", "perl", "ruby") and any(
+            if reads:
+                if name in _READERS and (name not in ("cp", "rsync", "scp") or argv[index - 1] != "{}"):
+                    acts.append("exec")
+            elif name in _REMOVERS or name in ("mv", "truncate") or (name in ("sed", "perl", "ruby") and any(
                     re.match(r"-[A-Za-z]*i", word) or word.startswith("--in-place") for word in argv[start:index])):
                 acts.append("exec")
             elif assistant and name in _WRITERS and (name not in _CHANGE_DESTINATION or "{}" in argv[index - 1]):
@@ -1486,7 +1495,7 @@ def _find_plan(argv: tuple[str, ...], assistant: bool = False) -> _FindPlan:
         elif arg in ("-mindepth", "-maxdepth") and re.fullmatch(r"[0-9]{1,4}", value):
             least, most = (int(value), most) if arg == "-mindepth" else (least, int(value))
         elif arg == "-empty" or arg == "-type" or arg in _FIND_NAMES | _FIND_PATHS | _FIND_REGEX:
-            if not assistant or arg not in _FIND_REGEX:
+            if not (assistant or reads) or arg not in _FIND_REGEX:
                 tests.append((arg, value, negated))
             index += arg != "-empty"
         negated = False
@@ -1535,7 +1544,42 @@ def _find_label(argv: tuple[str, ...], root: str, place: list[str], cwd: str | N
         known.extend((folder, file) for folder in homes for file in ("", *_ASSISTANT_FILES[folder[-1]]))
         plugins = [parts for parts in (place, *map(_parts, policy["protected_paths"])) if parts[-1:] == [ASSISTANT_PLUGIN]]
         known.extend((parts[:-1], f"{ASSISTANT_PLUGIN}/{name}") for parts in plugins for name in _PLUGIN_FILES)
-    plan = _find_plan(argv, assistant)
+    for path in _find_reaches(_find_plan(argv, assistant), root, place, known):
+        return _protected_label(path, None, policy) or "the guard's own files"
+    return None
+
+
+def _find_reads(argv: tuple[str, ...], root: str, place: list[str], home: str | None,
+                listed: Iterable[str]) -> str | None:
+    """The secret file that a find started in root (the folder place) hands to a reader, or None. From a
+    folder above the secret ones it must name one: `find . -type f -exec grep -l x {} +` passes."""
+    plan = _find_plan(argv, reads=True)
+    if not plan.acts or not place:
+        return None
+    values = [value for tests, act, _ in plan.alternatives if act for option, value, negated in tests
+              if option in _FIND_NAMES | _FIND_PATHS and not negated]
+    for path in (root, *(f"{root}/{value}" for value in values)):
+        label = _secret_label_of(path)
+        if label and not (path == root and place[-1] in _SECRET_FOLDERS) and not path.endswith(".pub"):
+            return label
+    known = [(parts[:-1], parts[-1]) for parts in map(_parts, listed) if parts]
+    folders = [place[:index + 1] for index, part in enumerate(place) if part in _SECRET_FOLDERS]
+    folders += [[*_parts(home), *([".config"] if name == "gh" else []), name] for name in _SECRET_FOLDERS] if home else []
+    for folder in folders:
+        inside = place[len(folder):] if place[:len(folder)] == folder else []
+        for file in _SECRET_FOLDERS[folder[-1]]:
+            steps = file.split("/")  # a * is the folder the find starts in, or any
+            known.append((folder, "/".join(inside[index] if step == "*" and index < len(inside) else step
+                                           for index, step in enumerate(steps))))
+        if inside and folder[-1] == ".ssh":  # every file below it counts
+            known.append((place, "id_rsa"))
+    for path in _find_reaches(plan, root, place, known):
+        return _secret_label_of(path) or "a file the guard policy lists as secret"
+    return None
+
+
+def _find_reaches(plan: _FindPlan, root: str, place: list[str], known: list[tuple[list[str], str]]) -> Iterator[str]:
+    """The files of known, as (the folder that counts as named, the rest), on which the find acts."""
     for holder, file in known:
         full = [*holder, *filter(None, file.split("/"))]
         file = "" if file.endswith("/") else file
@@ -1553,8 +1597,7 @@ def _find_label(argv: tuple[str, ...], root: str, place: list[str], cwd: str | N
                 (option in _FIND_NAMES and value[:1] not in ("*", "?", "["))
                 or (option in _FIND_PATHS and holder[-1] in value.casefold())) for option, value, negated in tests)
             if named and (act == "exec" or (act and file)) and _find_matches(tests, steps[-1], not file):
-                return _protected_label("/".join(full), None, policy) or "the guard's own files"
-    return None
+                yield "/".join(full)
 
 
 def _link_targets(args: tuple[str, ...]) -> list[str]:
@@ -1593,6 +1636,9 @@ def _secret_shell(simple: Simple, cwd: str | None, listed: Iterable[str] = ()) -
     elif (name == "set" and not args) or (name in ("export", "declare", "typeset")
                                           and all(arg in ("-p", "-x", "-px", "-xp") for arg in args)):
         labels.append(f"{name} prints the environment")
+    elif name == "find":
+        found = next(filter(None, (_find_reads(argv, root, _parts(root), None, listed) for root in _find_roots(args))), None)
+        labels += [f"its find reads {found}"] if found else []
     elif name in _READERS:
         for arg in _read_operands(name, args):
             label = next(filter(None, (_secret_label(candidate, cwd, listed) for candidate in _value_candidates(arg))), None)
@@ -2418,6 +2464,13 @@ class _Follower:
             label = self.secret(source, shell)
             if label:
                 return f"it reads {label}"
+        if name == "find":
+            for root in _find_roots(simple.argv[1:]):
+                for path, _ in self.paths(root, place):
+                    self.spend(20)
+                    label = _find_reads(simple.argv, root, _parts(path), os.path.expanduser("~"), self.policy["secret_paths"])
+                    if label:
+                        return f"its find reads {label}"
         if name not in _READERS or (name == "." and any(arg.startswith("-") for arg in simple.argv)):
             return None  # find . -name x: the . is a folder, not the command that reads a script
         for arg in _read_operands(name, simple.argv[1:]):
