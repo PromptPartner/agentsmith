@@ -41,6 +41,7 @@ try:
         codex_permissions,
         claude_sandbox_settings,
         toml_inline,
+        interrupts_held,
         minimal_environment,
         native_command_prefix,
         native_environment,
@@ -54,6 +55,7 @@ except ModuleNotFoundError:  # source-tree execution from scripts/
         codex_permissions,
         claude_sandbox_settings,
         toml_inline,
+        interrupts_held,
         minimal_environment,
         native_command_prefix,
         native_environment,
@@ -3021,7 +3023,7 @@ def process_group_is_live(pid: int) -> bool:
     if os.name == 'nt':
         return process_is_live(pid)
     members = subprocess.run(['ps', '-axo', 'pgid=,stat='], text=True,
-                             capture_output=True, check=False)
+                             capture_output=True, check=False, start_new_session=True)
     if members.returncode:
         raise RunError('cannot inspect previous role process group')
     return any(len(parts := line.split()) == 2 and parts[0] == str(pid) and not parts[1].startswith('Z')
@@ -3030,6 +3032,11 @@ def process_group_is_live(pid: int) -> bool:
 
 def terminate_process_tree(pid: int) -> None:
     """Roles own a process group; terminate descendants as well as the client."""
+    with interrupts_held():  # a second Ctrl-C must not break off before the SIGKILL
+        end_process_group(pid)
+
+
+def end_process_group(pid: int) -> None:
     if os.name == 'nt':
         subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'], capture_output=True, check=False)
         return
@@ -3097,11 +3104,15 @@ def supervised_process(command: list[str], cwd: Path, timeout: int, env: dict[st
         except BaseException as exc:
             error = exc
         finally:
-            terminate_process_tree(process.pid)
-            process.wait(timeout=10)
-            write_json(directory / (prefix + '-exit.json'), {'exit_code': process.returncode})
-            state['active_pid'] = None
-            save_state(state)
+            try:
+                with interrupts_held():
+                    terminate_process_tree(process.pid)
+                    process.wait(timeout=10)
+                    write_json(directory / (prefix + '-exit.json'), {'exit_code': process.returncode})
+                    state['active_pid'] = None
+                    save_state(state)
+            except KeyboardInterrupt as exc:
+                error = error or exc
     return subprocess.CompletedProcess(command, process.returncode,
                                        read_output(stdout_path, read_limit), read_output(stderr_path, read_limit)), error
 
@@ -3950,7 +3961,12 @@ def persist_interrupted(state: dict[str, Any]) -> None:
 
 def run_controller(state: dict[str, Any], manifest: dict[str, Any]) -> int:
     global _stop_signal_received
-    previous = signal.getsignal(signal.SIGTERM)
+    # A role has its own session, so a closed terminal (SIGHUP) reaches only the controller. A run
+    # started with `nohup` ignores that signal and keeps ignoring it. Windows has no SIGHUP.
+    previous = {number: signal.getsignal(number) for name in ("SIGTERM", "SIGHUP")
+                if (number := getattr(signal, name, None)) is not None}
+    previous = {number: handler for number, handler in previous.items()
+                if number == signal.SIGTERM or handler != signal.SIG_IGN}
     _stop_signal_received = False
 
     def interrupted(_signum: int, _frame: Any) -> None:
@@ -3968,7 +3984,8 @@ def run_controller(state: dict[str, Any], manifest: dict[str, Any]) -> int:
             except (OSError, ValueError):
                 pass
 
-    signal.signal(signal.SIGTERM, interrupted)
+    for number in previous:
+        signal.signal(number, interrupted)
     try:
         return execute(state, manifest)
     except RunInterrupted:
@@ -3994,7 +4011,8 @@ def run_controller(state: dict[str, Any], manifest: dict[str, Any]) -> int:
             # The caller still releases the lifecycle lock. Keep the handler, which now ignores
             # a late stop, rather than restore a default action that would end the process.
         else:
-            signal.signal(signal.SIGTERM, previous)
+            for number, handler in previous.items():
+                signal.signal(number, handler)
         _stop_signal_received = False
 
 

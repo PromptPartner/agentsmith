@@ -21,7 +21,7 @@ sha256sum -c --ignore-missing SHA256SUMS       # Linux
 On Windows, run `Get-FileHash agentsmith-windows-x86_64.zip` in PowerShell and compare the hash with that
 file's line in `SHA256SUMS` (letter case does not matter). With the GitHub CLI you can also confirm that
 this repository's release workflow built the file from the release tag:
-`gh attestation verify <file> --repo PromptPartner/agentsmith --signer-workflow PromptPartner/agentsmith/.github/workflows/standalone.yml --source-ref refs/tags/<version>`, where `<version>` is the release tag, for example `v0.9.2`. Do not run a file that fails either check.
+`gh attestation verify <file> --repo PromptPartner/agentsmith --signer-workflow PromptPartner/agentsmith/.github/workflows/standalone.yml --source-ref refs/tags/<version>`, where `<version>` is the release tag, for example `v0.10.0`. Do not run a file that fails either check.
 
 If the latest release has no downloads yet, use the [source installation](#source-installation-for-contributors)
 described below.
@@ -176,6 +176,8 @@ python3 agentsmith.py
 ```
 
 On Windows, use `py -3 agentsmith.py`. The shell and PowerShell launchers are compatibility wrappers around the same Python program. End users should prefer the standalone release.
+
+The standalone release needs no Python for its own commands. Four parts run Python files, so they need a Python 3 on `PATH` (3.11 or newer): the guard (`--with-guard`), pack checks that use `{python}`, the default Claude status line, and the assistants' guard. Live evaluations (`agentsmith evaluate --live`) and starting, resuming or integrating a work graph need the source route.
 
 ### Updates and rollback
 

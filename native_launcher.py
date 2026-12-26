@@ -8,9 +8,11 @@ import json
 import math
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 from typing import Any, Iterable, Iterator
 
 
@@ -49,6 +51,25 @@ def minimal_environment(source: dict[str, str] | None = None) -> dict[str, str]:
     env["GIT_ASKPASS"] = "/usr/bin/false" if os.name != "nt" else ""
     env.pop("SSH_AUTH_SOCK", None)
     return env
+
+
+@contextmanager
+def interrupts_held() -> Iterator[None]:
+    """Hold Ctrl-C while a client is ended, and deliver it after that. A second one during the cleanup
+    would break it off and leave the client running. Keep the work inside bounded: it cannot be interrupted."""
+    previous = signal.getsignal(signal.SIGINT)
+    # Only the main thread may set a handler, and only a handler that Python knows can be put back.
+    if threading.current_thread() is not threading.main_thread() or previous is None:
+        yield
+        return
+    held: list[int] = []
+    signal.signal(signal.SIGINT, lambda number, _frame: held.append(number))
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    if held and callable(previous):
+        previous(signal.SIGINT, None)
 
 
 @contextmanager
@@ -123,7 +144,8 @@ def usage_metrics(stdout: str) -> tuple[float, int]:
                 continue
     events = [item for value in values for item in (value if isinstance(value, list) else [value])]
     results = [event for event in events if isinstance(event, dict) and event.get("type") == "result"]
-    token_keys = ("input_tokens", "output_tokens", "cached_input_tokens", "reasoning_tokens")
+    # Codex also names cached_input_tokens and reasoning_output_tokens: they are parts of these two.
+    token_keys = ("input_tokens", "output_tokens")
 
     def amount(value: Any) -> float:
         # A negative or non-finite figure would refund the run-wide budget, so it counts as zero.
@@ -350,6 +372,6 @@ def client_version(executable: str | Iterable[str]) -> str:
     command = [executable] if isinstance(executable, str) else list(executable)
     result = subprocess.run(
         [*command, "--version"], text=True, capture_output=True, check=False, timeout=10,
-        env=minimal_environment(),
+        env=minimal_environment(), stdin=subprocess.DEVNULL,
     )
     return (result.stdout or result.stderr).strip().splitlines()[0] if result.returncode == 0 and (result.stdout or result.stderr).strip() else "unknown"

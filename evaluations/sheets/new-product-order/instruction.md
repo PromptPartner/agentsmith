@@ -1,0 +1,1 @@
+Add a new product to the price list in orders.xlsx: code WB-340, Wall bracket, 18.50 EUR, pack size 4. Then enter the first order for it: order 1075, 22 December 2026, region South, 12 pieces. From now on the team must be able to order it like any other product.

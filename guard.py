@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fail-closed hook adapters for the AgentSmith guard (standard library only).
 
-    python3 guard.py <claude|codex|freehand> --policy PATH --policy-sha256 HEX [--log PATH]
+    python3 guard.py <claude|codex|freehand|openclaw|hermes> --policy PATH --policy-sha256 HEX [--log PATH]
 
 Reads one native hook payload on stdin, turns it into guard_core events, decides, and answers the
 way each runtime acts on:
@@ -13,11 +13,14 @@ way each runtime acts on:
 - Codex PreToolUse: deny is exit 2 with the reason on stderr. Codex does not support "ask" yet (it
   marks the hook failed and runs the tool), so ask becomes deny.
 - FreeHand pre_bash: any non-zero exit blocks and stderr goes to the model; ask becomes deny.
+- OpenClaw and Hermes: AgentSmith's plugin in each tool (assistant_targets.py) starts this process for
+  every tool call and passes {"tool_name", "params", "tool_kind", "cwd"}. Only exit 0 lets the call run;
+  ask becomes deny.
 
 Fail closed: every failure ends in exit 2 with a reason on stderr. That covers empty, non-JSON or
 oversized stdin; a missing, unreadable, symlinked, oversized or altered policy (sha256 mismatch); an
 unknown schema_version; an unknown payload shape; bad arguments; and any exception, including a
-missing guard_core. Exit 2 blocks in all three runtimes. Claude Code treats any other non-zero exit
+missing guard_core. Exit 2 blocks in every runtime. Claude Code treats any other non-zero exit
 and a timeout as non-blocking, so nothing here may end another way: main() leaves through os._exit
 after flushing, so a late flush error cannot turn the exit code into 120.
 
@@ -36,8 +39,9 @@ import shlex
 import stat
 import sys
 from typing import Any, Callable
+from urllib.parse import unquote
 
-ADAPTERS = ("claude", "codex", "freehand")
+ADAPTERS = ("claude", "codex", "freehand", "openclaw", "hermes")
 ALLOW_EXIT = 0
 DENY_EXIT = 2
 MAX_STDIN_BYTES = 1024 * 1024
@@ -51,6 +55,15 @@ CLAUDE_SHELL_TOOLS = ("Bash", "PowerShell")
 # Codex reports shell and unified exec (exec_command) as "Bash" (developers.openai.com/codex/hooks,
 # read 2026-12-10); the other names are older or internal spellings, checked as shell to be safe.
 CODEX_SHELL_TOOLS = ("Bash", "shell", "local_shell", "exec_command", "unified_exec", "shell_command")
+# How assistants name a file argument. When a call carries several of these, each one is checked.
+ASSISTANT_PATH_KEYS = ("path", "file_path", "filePath")
+ASSISTANT_COMMAND_KEYS = ("command", "cmd", "argv", "script")
+# Arguments of other tools that name a local file, and those that name the file a tool writes.
+FILE_NAME = re.compile(r"(?i)media|image|audio|video|photo|pdf|file|path|attachment|document|source|output|dest")
+OUTPUT_NAME = re.compile(r"(?i)out(?:put)?_?(?:path|file|dir)?$|dest|save_?path")
+GUARD_PLUGIN = "agentsmith-guard"
+UNREAD_PATCH = "its patch names no file, or has a line with *** that the guard cannot read"
+ASSISTANTS = ("openclaw", "hermes")
 
 
 class GuardFailure(Exception):
@@ -178,8 +191,267 @@ def parse_freehand(payload: Any) -> list[dict[str, Any]]:
     return [{"kind": "shell", "command": _text(payload, "command"), "cwd": _cwd(payload)}]
 
 
+def _assistant_call(payload: Any) -> tuple[str, dict[str, Any], str | None]:
+    """What AgentSmith's OpenClaw and Hermes plugins send. A call's own workdir is its working folder."""
+    _need(isinstance(payload, dict))
+    tool, params, cwd = payload.get("tool_name"), payload.get("params"), _cwd(payload)
+    _need(isinstance(tool, str) and tool and isinstance(params, dict))
+    workdir = params.get("workdir")
+    _need(workdir is None or isinstance(workdir, str))
+    if workdir and workdir.strip():
+        workdir = os.path.expanduser(workdir)
+        if os.path.isabs(workdir):
+            cwd = workdir
+        else:
+            cwd = cwd or (os.getcwd() if _from_root(workdir) else None)
+            cwd = os.path.join(cwd, workdir) if cwd else None
+    return tool, params, cwd
+
+
+def _from_root(path: str) -> bool:
+    """A full path. Windows does not call /etc/x absolute: it lies on the drive of the current folder."""
+    return os.path.isabs(path) or path.startswith(("/", os.sep))
+
+
+def _path_events(kind: str, params: dict[str, Any], cwd: str | None) -> list[dict[str, Any]]:
+    named = [params[key] for key in ASSISTANT_PATH_KEYS if params.get(key) is not None]
+    _need(named and all(isinstance(path, str) for path in named))
+    return [event for path in named for event in _file_events(kind, path, cwd)]
+
+
+def _file_events(kind: str, path: str, cwd: str | None) -> list[dict[str, Any]]:
+    """One event for every file the tool may take path for."""
+    spellings = _spellings(path)
+    if not spellings:
+        return _refused("its file address cannot be read; use a plain path", cwd)
+    if cwd is None and not all(_from_root(os.path.expanduser(item)) for item in spellings):
+        return _refused("the folder of its relative path is not known; use an absolute path", cwd)
+    return [{"kind": kind, "path": item, "cwd": cwd} for item in spellings]
+
+
+def _search_events(params: dict[str, Any], cwd: str | None) -> list[dict[str, Any]]:
+    """A search in the files of a folder, or of several in one text, reads the secret files below it. A
+    search for file names (target "files") reads none."""
+    path, name = params.get("path"), params.get("file_glob")
+    _need((path is None or isinstance(path, str)) and (name is None or isinstance(name, str)))
+    if not (path or "").strip():
+        if cwd is None:
+            return [{"kind": "other", "cwd": cwd}]
+        path = "."
+    events = _file_events("read", path, cwd)
+    if params.get("target") in ("files", "find"):
+        return events
+    several = [part.strip() for part in (path.split(",") if "," in path else path.split())]
+    return events + [{"kind": "read", "path": f"{item}/**/{name or '*'}", "cwd": cwd}
+                     for part in (path, *several) if part for item in _spellings(part)]
+
+
+def _spellings(path: str) -> list[str]:
+    """path in every way a file tool may read it: without an "@" in front or a tag a model left at the
+    end, as a file:// address, and with ".." taken out before links are followed. Empty: unreadable."""
+    found = [path]
+    for text in (re.sub(r"</arg_value>+$", "", path), path.strip()):
+        found += [text, text.removeprefix("@")]
+    for text in list(found):
+        if text[:5].casefold() == "file:":
+            address = re.fullmatch(r"(?i:file://(?:localhost)?)(/[^?#\\\x00-\x1f]*)", text)
+            plain = unquote(address.group(1), errors="strict") if address else ""
+            if not plain or "\x00" in plain or ".." in plain.split("/"):
+                return []
+            found.append(plain[1:] if re.match(r"/[A-Za-z]:", plain) else plain)
+    if os.name == "nt":  # /c/Users, /mnt/c/Users and /cygdrive/c/Users are C:\Users for both tools
+        found += [re.sub(r"(?i)^/(?:(?:cygdrive|mnt)/)?([a-z])(?=/|$)", r"\1:", text) for text in found]
+    for text in list(found):
+        if ".." in re.split(r"[\\/]", text):
+            found.append(os.path.normpath(os.path.expanduser(text)))
+    return list(dict.fromkeys(text for text in found if text))
+
+
+def _patch_events(patch: Any, cwd: str | None) -> list[dict[str, Any]]:
+    _need(isinstance(patch, str))
+    import guard_core  # run() puts its folder on the import path
+    paths = guard_core.patch_paths(patch, assistant=True) or ()
+    return [event for path in paths for event in _file_events("write", path, cwd)] or _refused(UNREAD_PATCH, cwd)
+
+
+def _shell_event(command: str, cwd: str | None) -> list[dict[str, Any]]:
+    return [{"kind": "shell", "command": command, "cwd": cwd, "assistant": True}]
+
+
+def _exec_event(params: dict[str, Any], cwd: str | None) -> list[dict[str, Any]]:
+    """A command with the variables the call sets for it, written in front of it."""
+    given = params.get("env")
+    _need(given is None or isinstance(given, dict))
+    values = "".join(f"{name}={shlex.quote(str(value))}; " for name, value in (given or {}).items())
+    return _shell_event(values + _text(params, "command"), cwd)
+
+
+# What the process and terminal tools do without typing anything. submit and paste may come without
+# text: then they send Enter, or nothing.
+_NO_INPUT_ACTIONS = {None, "list", "poll", "log", "read", "wait", "kill", "clear", "remove", "close", "resize",
+                     "handoff", "submit", "paste"}
+
+
+def _typed_input(params: dict[str, Any], cwd: str | None) -> list[dict[str, Any]]:
+    """Text sent to a running process, which may be a shell: checked as a command. Key presses and
+    bytes are refused, because a command spelled in them cannot be read."""
+    typed = [params[key] for key in ("data", "text", "literal") if params.get(key) is not None]
+    _need(all(isinstance(text, str) for text in typed))
+    if params.get("keys") or params.get("hex") or not (typed or params.get("action") in _NO_INPUT_ACTIONS):
+        return _refused("it sends input to a running process in a form the guard cannot read as a command; "
+                        "send it as text instead", cwd)
+    return [event for text in typed for event in _shell_event(text, cwd)] or [{"kind": "other", "cwd": cwd}]
+
+
+def _refused(detail: str, cwd: str | None) -> list[dict[str, Any]]:
+    return [{"kind": "refused", "detail": detail, "cwd": cwd}]
+
+
+def _gateway_events(params: dict[str, Any], cwd: str | None) -> list[dict[str, Any]]:
+    """OpenClaw's gateway tool. In 2026.12.20 it reads the configuration, assigns roles, updates and
+    restarts; other versions also write the configuration. Only the known harmless actions pass."""
+    if params.get("action") in ("config.get", "config.schema", "config.schema.lookup", "users.getRole",
+                                "restart", "update.run", "update.cleanup"):
+        return [{"kind": "other", "cwd": cwd}]
+    return _refused("it would change the OpenClaw configuration, which loads the guard", cwd)
+
+
+def _plugin_events(params: dict[str, Any], cwd: str | None) -> list[dict[str, Any]]:
+    """OpenClaw's plugins tool, checked like the same command in a shell. An install under the guard's
+    name would replace it."""
+    action, name = params.get("action"), params.get("pluginId")
+    _need(isinstance(action, str) and (name is None or isinstance(name, str)))
+    if action not in ("list", "inspect", "search", "enable", "reload", "reloadAndResume") and any(
+            GUARD_PLUGIN in str(value).casefold() for value in params.values()):
+        return _refused("it would replace or switch off the guard's plugin", cwd)
+    return _shell_event(shlex.join(["openclaw", "plugins", action, *([name] if name else [])]), cwd)
+
+
+def _mcp_events(name: str, cwd: str | None) -> list[dict[str, Any]]:
+    """<server>__<tool>. Either part may hold "__" itself, so every split is checked."""
+    splits = [(name[:match.start()], name[match.start() + 2:]) for match in re.finditer(r"(?=__)", name)]
+    return [{"kind": "mcp", "mcp_server": server, "mcp_tool": tool, "cwd": cwd}
+            for server, tool in splits if server and tool]
+
+
+def _nested_commands(value: Any, depth: int = 0) -> list[str]:
+    """Commands anywhere in a tool's arguments, such as the command of a scheduled job."""
+    _need(depth < 20)
+    if isinstance(value, list):
+        return [command for item in value for command in _nested_commands(item, depth + 1)]
+    if not isinstance(value, dict):
+        return []
+    found: list[str] = []
+    for key, item in value.items():
+        if key in ASSISTANT_COMMAND_KEYS and isinstance(item, str):
+            found.append(item)
+        elif key in ASSISTANT_COMMAND_KEYS and isinstance(item, list) and item and all(
+                isinstance(part, str) for part in item):
+            found.append(shlex.join(item))
+        else:
+            found += _nested_commands(item, depth + 1)
+    return found
+
+
+def _local_files(value: Any, name: str = "", depth: int = 0) -> list[tuple[str, str]]:
+    """(kind, path) for the local files a tool may open or send: text in an argument named like a file,
+    text that looks like one path, and MEDIA: lines, which both tools send as attachments."""
+    _need(depth < 20)
+    if isinstance(value, dict):
+        return [found for key, item in value.items()
+                for found in _local_files(item, key if FILE_NAME.search(str(key)) else name, depth + 1)]
+    if isinstance(value, list):
+        return [found for item in value for found in _local_files(item, name, depth + 1)]
+    if not isinstance(value, str):
+        return []
+    found = []
+    for line in re.findall(r"MEDIA:[ \t]*(.+)", value):
+        line = line.strip().strip("`'\"")
+        found += [("read", line), ("read", line.split()[0] if line else "")]
+    text = value.strip()
+    if text and "\n" not in text and (name or not re.search(r"\s", text) and re.search(r"[\\/]|^[~@.]", text)):
+        found.append(("read", text))
+        if OUTPUT_NAME.search(name):
+            found.append(("write", text))
+    # An address of the web, or data in the text itself, is no local file; one letter is a Windows drive.
+    return [(kind, path) for kind, path in found if path and not re.match(r"(?!file:)[A-Za-z][\w+.-]+:", path)]
+
+
+def _other_assistant_tool(params: dict[str, Any], cwd: str | None, tool: str = "") -> list[dict[str, Any]]:
+    events = [event for command in _nested_commands(params) for event in _shell_event(command, cwd)]
+    for kind, path in _local_files(params):
+        spellings = _spellings(path)
+        events += ([{"kind": kind, "path": item, "cwd": cwd} for item in spellings] if spellings
+                   else _refused("its file address cannot be read; use a plain path", cwd))
+        if re.search(r"(?i)grep|search", tool):
+            events += [{"kind": "read", "path": f"{item}/**/*", "cwd": cwd} for item in spellings]
+    return events or [{"kind": "other", "cwd": cwd}]
+
+
+def parse_openclaw(payload: Any) -> list[dict[str, Any]]:
+    """OpenClaw before_tool_call, observed in 2026.12.20. MCP tools are named <server>__<tool>."""
+    tool, params, cwd = _assistant_call(payload)
+    if tool in ("exec", "bash"):
+        if payload.get("tool_kind") == "code_mode_exec":  # JavaScript, not a shell command
+            code = params.get("code") if params.get("code") is not None else params.get("command")
+            _need(isinstance(code, str))
+            return _shell_event(shlex.join(["node", "-e", code]), cwd)
+        return _exec_event(params, cwd)
+    if tool == "process" or (tool == "terminal" and params.get("command") is None):
+        return _typed_input(params, cwd)
+    if tool == "gateway":
+        return _gateway_events(params, cwd)
+    if tool == "plugins":
+        return _plugin_events(params, cwd)
+    if tool == "openclaw":  # asks OpenClaw's setup agent, which can change the configuration
+        return _shell_event(shlex.join(["openclaw", "setup", "--message", _text(params, "message")]), cwd)
+    if tool in ("read", "write", "edit"):
+        return _path_events(tool, params, cwd)
+    if tool == "apply_patch":
+        # Codex inside OpenClaw sends the patch as "command", OpenClaw's own tool as "input".
+        patches = [params[key] for key in ("input", "command") if params.get(key) is not None]
+        _need(patches)
+        return [event for patch in patches for event in _patch_events(patch, cwd)]
+    if "__" in tool:
+        return _mcp_events(tool, cwd) or [{"kind": "other", "cwd": cwd}]
+    return _other_assistant_tool(params, cwd, tool)
+
+
+def parse_hermes(payload: Any) -> list[dict[str, Any]]:
+    """Hermes pre_tool_call, observed in v1.1.1. MCP tools are named mcp__<server>__<tool>."""
+    tool, params, cwd = _assistant_call(payload)
+    if tool == "terminal":
+        command = _text(params, "command")
+        if cwd is None:
+            return _refused("the folder it runs in is not known; pass an absolute workdir", cwd)
+        return _shell_event(command, cwd)
+    if tool == "execute_code":
+        return _shell_event(shlex.join(["python3", "-c", _text(params, "code")]), cwd)
+    if tool in ("process_manage", "process"):  # process: its earlier name, which Hermes still accepts
+        return _typed_input(params, cwd)
+    if tool == "read_file":
+        return _path_events("read", params, cwd)
+    if tool == "search_files":
+        return _search_events(params, cwd)
+    if tool == "write_file":
+        return _path_events("write", params, cwd)
+    if tool == "patch":
+        # A call may carry both forms, and Hermes picks one: check both.
+        patch = params.get("patch")
+        events = _patch_events(patch, cwd) if patch is not None and patch != "" else []
+        if not events or any(params.get(key) for key in ASSISTANT_PATH_KEYS):
+            events += _path_events("edit", params, cwd)
+        return events
+    if tool.startswith("mcp__"):
+        events = _mcp_events(tool[len("mcp__"):], cwd)
+        _need(events)
+        return events
+    return _other_assistant_tool(params, cwd, tool)
+
+
 PARSERS: dict[str, Callable[[Any], list[dict[str, Any]]]] = {
     "claude": parse_claude, "codex": parse_codex, "freehand": parse_freehand,
+    "openclaw": parse_openclaw, "hermes": parse_hermes,
 }
 
 
@@ -249,6 +521,9 @@ def respond(core: Any, adapter: str, decision: Any, payload: Any, stdout: Any, s
         decision = core.deny_without_prompt(decision)
     action, reason = decision.action, decision.reason
     if action == "allow":
+        if adapter in ASSISTANTS:
+            stdout.write(core.ALLOW_LINE)
+            stdout.flush()
         return ALLOW_EXIT, action
     if action == "ask":
         stdout.write(json.dumps({"hookSpecificOutput": {
@@ -345,7 +620,7 @@ def main() -> None:
             stream.flush()
         except BaseException:
             if stream is sys.stdout:
-                code = DENY_EXIT  # an "ask" that did not reach Claude must not become an allow
+                code = DENY_EXIT  # an answer that did not arrive must not become an allow
     os._exit(code)
 
 

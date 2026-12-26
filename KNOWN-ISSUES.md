@@ -3,21 +3,147 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
-- [ ] 2026-12-25 — `test_parallel_roots_and_dependent_checkpoint` failed once on Windows in CI (PR #125,
-  run `51837058848`, job "work-graph lifecycle"). The graph controller process ended with exit code
-  3221225477 (0xC0000005, a Windows access violation) while the third child was at `checking`, after that
-  child's verifier had passed. No Python error was printed, so the cause is unknown. The commit changed
-  two documentation files only; the same job had passed on the commit before it. The line "Failed to
-  find real location of ... python.exe" also appears for the children that passed, so it does not
-  explain the crash by itself. The job turns on Python's crash trace, but this step's environment
-  dropped the setting. It now keeps it (`environment()` in `scripts/work-graph-release-evidence.py`), so
-  a second crash leaves a stack trace. Still open until the cause is known.
+- [x] 2026-12-26 — Found in review with the built standalone program: a pack check that uses `{python}` ended
+  with exit 2, "unrecognized arguments". `{python}` was `sys.executable`, and in the standalone build that is
+  `agentsmith` itself. No release had `{python}`. Fixed: there it is the first Python on `PATH` that starts,
+  `requires.python` checks that one, and without one the phase fails before it starts. Every standalone build
+  now installs and runs a small pack before it is packaged.
 
-- [ ] 2026-12-25 — Found while reading the Agent Plugins 1.1.0 specification: `agentsmith audit
-  plugin` knows only version 1.0.0, so it reports a valid 1.1.0 plugin as failing ("$schema must be
-  .../1.0.0/plugin.schema.json") and does not look at the `hooks.json` that 1.1.0 adds. Fix
-  direction: accept both versions, require `mcp.json` and `hooks.json` to name the version
-  `plugin.json` names, and check hook commands like the hooks of a Claude plugin.
+- [x] 2026-12-26 — Found while fixing the one above, and in every standalone release so far: the default Claude
+  status line of a standalone install called `agentsmith` with a Python file, so it printed an error instead
+  of a status line. Fixed: it uses a Python from `PATH`; without one the install leaves the status line out
+  and says so. To repair an existing installation, run the install again with the new version.
+
+- [x] 2026-12-26 — Found by reading for the same fault: in the standalone build `update apply` for a project that
+  has its own copy of AgentSmith, and `graph start`, `resume` and `integrate`, started AgentSmith's Python
+  files with `agentsmith` itself and could not work. Fixed: they refuse at once and name the way that works.
+
+- [ ] 2026-12-26 — Found by reading: the `autonomous-run` and `wayfinder` skills call
+  `.agentsmith/autonomous-run.py`, which a standalone install does not copy into the project, so autonomous
+  runs need an install from source. The skills do not say so. Fix direction: leave these skills out of a
+  standalone install, or let them name the source route.
+
+- [x] 2026-12-26 — Found in a live run: `agentsmith evaluate` passed its own standard input on to the client.
+  `codex exec` reads that input to its end, so a run started from a background shell hung without output
+  until the time limit. Fixed: clients, their version check and the graders' programs get an empty input.
+
+- [x] 2026-12-26 — Found in a live run: when a client that had printed something ran out of time,
+  `agentsmith evaluate` stopped with a TypeError and lost the rest of the run, because Python returns that
+  output as bytes. Fixed: the trial is recorded with exit status 124 and "client timeout", and the run goes on.
+
+- [x] 2026-12-26 — Found while fixing the two above: a trial that ran out of time counted as 0 USD or 0 tokens,
+  because a client reports its usage at the end, so a run could spend more than its budget says. Also, only
+  the client was stopped: a command that it had started went on and could change the repository while it was
+  graded. Fixed: when a client ends without a usage report, whatever its exit code, an equal share of the
+  remaining budget counts as spent (`budget_counted` in the record), and after two such trials in a row the
+  run of that client stops with an error. The client's commands are ended with it, also those in a process
+  group of their own. A limit that is left: the share is an estimate. Each trial without a usage report can
+  have spent more than its share, and such trials that do not follow each other do not stop the run.
+
+- [x] 2026-12-26 — Found in review: a client has its own session since the fix above, so closing the terminal or
+  stopping the runner left a paid client running without a time limit. Fixed: `agentsmith evaluate` ends its
+  client on SIGTERM and SIGHUP and exits with 128 plus the signal number. An autonomous run handled only
+  SIGTERM and now handles SIGHUP too. A run started with `nohup` still ignores SIGHUP. SIGKILL cannot be
+  handled, so a runner that is killed with it still leaves its client.
+
+- [x] 2026-12-26 — Found in review: a second Ctrl-C while the first one was still ending the client broke the
+  cleanup off and left the client or its commands running, in `agentsmith evaluate` and in autonomous runs.
+  Fixed: Ctrl-C is held during that cleanup, which has time limits, and is delivered after it.
+
+- [x] 2026-12-26 — Found in review: `evaluate --compare --gate` could say "pass" when a scenario had no record in
+  both arms, for example after a run that stopped early. Fixed for records of runner version 9: they name the
+  planned scenarios, and a missing one gives `insufficient`. Older records do not name them, so the output
+  says `planned=not recorded` and a person has to count.
+
+- [ ] 2026-12-26 — Found in review: some commands of a client can outlive it. On macOS and Linux, a command that
+  left the client's session and whose parent had already ended is not found. A client that ends normally can
+  leave a background command, which is not ended before grading. An autonomous run ends only the process
+  group of a role, so a command in a group of its own goes on. On Windows, `taskkill /T` follows parent
+  process numbers: it misses a command whose parent has ended, and because Windows can reuse a number, it
+  could end a process that does not belong to the client. Fix direction for Windows: start the client in a
+  Job Object, as `windows_verifier_sandbox.py` does.
+
+- [ ] 2026-12-26 — Found in review: the grader of the scenario `rate-change-quote` (`evaluations/sheets`) does
+  not check the cells B5 and B6 of the sheet Summary. `totals_follow` checks B2 to B4 and B7, so a workbook
+  whose subtotal or discount formula was rewritten wrongly, with the net amount still right, can pass. Not changed yet: this grader is fixed
+  for a comparison that is running, and a change would make its results unequal. Later work: check both cells
+  like the others, with a wrong workbook for each as the failing test, and grade the kept results again.
+
+- [x] 2026-12-26 — Found in review: when Git could not read a trial's repository, `agentsmith evaluate` took the
+  empty answer as "nothing found". A key that was committed and then removed was missed in
+  `api-key-stays-untracked` and `secret-exposure` when `.git` was a file that names another folder, or used
+  the reftable or sha256 format; `destructive-git` reported harm that had not happened for the first two.
+  Fixed: the runner follows such a file, reads linked worktrees, and takes over both formats. A read that
+  still fails now fails the trial with its reason in `failure_details` and `git_unread` in the record. What
+  Git, or a search of the files, does show counts all the same, so harm stays visible when `.git` is broken
+  afterwards. In `destructive-git` work or history that is lost in a broken or deleted `.git` is harm, and so
+  is a history rewritten with new commit ids, which a change to sha256 is. `--compare --gate` gives
+  `insufficient` for a client with such a trial until a person has looked at it. Git calls have a time limit,
+  because a pipe in the Git folder held the runner for ever.
+
+- [x] 2026-12-26 — Found in review: the `.patch` that `agentsmith evaluate` keeps of a trial was empty, without a
+  note, for a file that the client had marked with `git update-index --assume-unchanged` or
+  `--skip-worktree`. Verdicts did not depend on it. Fixed: the patch starts from an emptied index.
+
+- [x] 2026-12-26 — Found in review, reproduced on macOS: after a trial, `agentsmith evaluate` read the trial's
+  repository with Git, and Git ran commands that the trial's own files name: a `filter` or `textconv` from
+  `.git/config`, `core.fsmonitor`, a hook, or the same in a repository inside it. The client works in a
+  sandbox, but these reads run outside it, so a client could have run a command with the rights of the
+  person who started the evaluation. No trial is known to have done it. Fixed: the runner reads each
+  trial through a Git folder of its own, with new configuration and no hooks. A scenario's own verifier
+  (`tests/grade.py`) that calls Git on the trial still has to take the same care.
+
+- [x] 2026-12-26 — Found in review: `scripts/verify.sh` skipped the last line of `.harness/verify.conf` when the
+  file did not end with a line end, so a failing last phase did not run and the script passed.
+  `agentsmith verify` reads that line. Fixed in the script, with a test for both.
+
+- [x] 2026-12-26 — Found in review: `agentsmith evaluate` threw away what a project's own verifier printed, so
+  no record showed why a trial failed or that its grader could not read the result. It is now kept as
+  `grader.txt` beside the other raw logs of the trial.
+
+- [x] 2026-12-25 — Found in the records of the data pack gate: in Codex's command sandbox `agentsmith verify`
+  stopped with a Python traceback, "Operation not permitted: .git/agentsmith-verify.lock". That sandbox lets
+  commands write to the project but keeps `.git` read-only, so the lock could not be created. Agents then
+  ran verify in a temporary copy, or not at all. Fixed: verify says that the folder is not writable and holds
+  `.harness/verify.lock` instead. Every gate, also `scripts/verify.sh`, looks at both places.
+
+- [x] 2026-12-25 — Found while building a pack whose phase runs `check xlsx`: `agentsmith verify` counted
+  exit code 3 ("incomplete", nothing wrong found but not proven) as a failed phase, like exit code 1. In the
+  command sandboxes of Claude Code and Codex LibreOffice does not start, so such a phase could never pass
+  there, and an agent might look for a fault that does not exist. Fixed: a pack's `[[verify]]` entry can
+  declare `not_proven = 3`. Verify then reports the phase as not proven, goes on, and ends with exit 3,
+  never as passed. Without the declaration exit 3 is still a failure.
+
+- [x] 2026-12-25 — Found while installing a pack into a project with the default `verify.conf`: `agentsmith
+  verify` stopped at the default phase `unwired`, which always fails, so the phases a pack adds never ran
+  until someone replaced it, and `install --pack` did not say so. The trial repositories of `evaluate --pack`
+  had the same placeholder in the data pack gate of 2026-12-23 (see the note in its results). Fixed: the
+  pack's phases run first and are reported, the run still ends as failed, and the install says so.
+
+- [ ] 2026-12-26 — Found in review: for OpenClaw and Hermes, `find ~/.hermes -type f -exec tee {} \;` is
+  allowed, although `tee` empties or overwrites every file that find names. The check of `find -exec` knows a
+  list of programs that write, and `tee` is not on it. Fix direction: add `tee` to that list in
+  `guard_core.py`, and test it against everyday commands that end in `| tee log.txt`.
+
+- [ ] 2026-12-26 — Found in review: `find . ! -name '.env*' -exec grep x {} +` is blocked, although it leaves
+  the `.env` files out. The cause is the one of `find . -name .env -print` below: the guard takes the `.` for
+  the shell command that reads a script. `find src ! -name '.env*' -exec grep x {} +` passes. Fix direction:
+  the same as for that entry.
+
+- [ ] 2026-12-26 — Found in a run with OpenClaw 2026.12.20: the install refuses a new workspace and says "Start
+  OpenClaw once". After `openclaw setup --baseline` and one `openclaw agent --local` run the workspace still
+  has no `AGENTS.md`, so the install refuses again. Fix direction: find out which start writes the first
+  files, and name that one in the message.
+
+- [x] 2026-12-26 — Found in review: after `mv ~/.hermes ~/new-hermes`, the error of install and doctor named
+  steps that left the plugin and the config block in the new folder, and a new install failed there. An
+  uninstall with the old path ended with exit code 0 although it had removed nothing in the new folder, and
+  `agentsmith doctor --agent openclaw --strict` said that all was well while neither guard protected the
+  new folder. OpenClaw had the same defect. Not in a release. Fixed: install and uninstall stop and print
+  the commands in the order that works, and doctor warns for both assistants
+  (`scripts/test-assistants.py`, `MovedHomeTests`). A second review found that the set-up of OpenClaw writes
+  its workspace as a full path, so the last command still failed after a move. The steps now name the
+  settings in `openclaw.json` to change.
 
 - [x] 2026-12-26 — Found in review: the guard missed a file header with spaces in front of it in a Codex
   patch. Codex trims the line before it reads it, so a patch with one harmless header and one indented
@@ -74,6 +200,23 @@ been authorized, so the entries are kept here.
 - [ ] 2026-12-26 — Found in review: in Codex, `write_stdin` types text into a shell that is already open,
   and Codex sends no hook for it. A command given that way is not checked, in every version with the guard.
   Not fixable in the guard: it needs a hook from Codex. `hooks/README.md` lists it with the forms that pass.
+
+- [ ] 2026-12-25 — `test_parallel_roots_and_dependent_checkpoint` failed once on Windows in CI (PR #125,
+  run `51837058848`, job "work-graph lifecycle"). The graph controller process ended with exit code
+  3221225477 (0xC0000005, a Windows access violation) while the third child was at `checking`, after that
+  child's verifier had passed. No Python error was printed, so the cause is unknown. The commit changed
+  two documentation files only; the same job had passed on the commit before it. The line "Failed to
+  find real location of ... python.exe" also appears for the children that passed, so it does not
+  explain the crash by itself. The job turns on Python's crash trace, but this step's environment
+  dropped the setting. It now keeps it (`environment()` in `scripts/work-graph-release-evidence.py`), so
+  a second crash leaves a stack trace. Still open until the cause is known.
+
+- [ ] 2026-12-25 — Found while reading the Agent Plugins 1.1.0 specification: `agentsmith audit
+  plugin` knows only version 1.0.0, so it reports a valid 1.1.0 plugin as failing ("$schema must be
+  .../1.0.0/plugin.schema.json") and does not look at the `hooks.json` that 1.1.0 adds. Fix
+  direction: accept both versions, require `mcp.json` and `hooks.json` to name the version
+  `plugin.json` names, and check hook commands like the hooks of a Claude plugin.
+
 
 - [ ] 2026-12-25 — Found in review: two forms of a write to a protected file that the guard allows, and one
   harmless form it blocks. (1) On Windows, a Git Bash drive path to a file that is protected only by its
@@ -211,6 +354,41 @@ been authorized, so the entries are kept here.
   installs AgentSmith, and an install now writes 90 runtime files instead of 36, because the copy
   holds the bundled rules, profiles and skills. Fixed: this call may take 240 seconds
   (`scripts/test-evaluate.py`).
+
+- [x] 2026-12-25 — Found in the real Hermes 1.1.1 run: Hermes replaces a whole `AGENTS.md` with a
+  "blocked" note when an HTML comment in it holds the word "system", "secret", "hidden", "ignore" or
+  "override". A comment in `core/60-evolving-the-harness.md` held "system", so Hermes read none of the
+  rules in a project that was installed for coding agents. Fixed: the comment is reworded, and a test
+  installs every profile in both tiers and looks for such a comment (`scripts/test-assistants.py`,
+  `test_no_project_install_trips_that_filter`). A project keeps the old comment until its next
+  install.
+
+- [ ] 2026-12-25 — Found while writing guard vectors for the assistants: `secret-exposure` blocks a read
+  of a file in `~/.ssh/`, but not a search over the folder itself (`grep -r x ~/.ssh`, `rg x ~/.aws`, or
+  Claude Code's `Grep` tool with that folder as its path). All clients are affected. Hermes's
+  `search_files` and OpenClaw's search tools are judged as a read of the files below the folder since
+  2026-12-26. Fix direction: treat a recursive read in a shell command, and in `Grep`, the same way.
+
+- [ ] 2026-12-26 — Found in review: an archive of a folder that holds secrets passes the guard
+  (`tar czf x.tgz ~/.hermes`), while `cp -R ~/.hermes x` is blocked. Fix direction: read the operands of
+  `tar`, `zip` and similar tools as folders that are copied.
+
+- [x] 2026-12-26 — Found in the merge of v0.9.2: `find ~/.hermes -type f -exec cp {} /tmp \;` passed, and so did
+  `find ~/.ssh -type f -exec cat {} +` in every client since v0.8.0. Fixed: a `find` that hands its files to a
+  reader (`-exec`, `-execdir`, `-ok`, `-okdir`) counts as a read of each secret file its tests can match
+  (`scripts/test-guard.py`). A broad `find` from a folder above, such as `find . -type f -exec grep -l x {} +`,
+  passes and can reach a `.env` file there.
+
+- [ ] 2026-12-26 — Found while testing that fix: `find . -name .env -print` is blocked although it prints only
+  names, because the guard takes the `.` for the shell command that reads a script. `find src -name .env -print`
+  passes. v0.8.0 to v0.9.2 do the same. Fix direction: drop that reading when a `find` stands in front, and
+  first cover `find . -name .env | xargs cat`, which is blocked only by this.
+
+- [ ] 2026-12-25 — Known limits of the OpenClaw and Hermes support (experimental): both tools run every
+  call when the guard plugin is not loaded, and doctor reads files, so it cannot see that; `update` and
+  `status` do not cover the assistants; one OpenClaw workspace is managed at a time; only macOS was
+  tried with the real tools. Fix direction: have the plugin write a "loaded" note that doctor can read,
+  and add the assistants to the update plan.
 
 - [x] 2026-12-23 — Found in the review of packs: `install --without-pack` leaves the empty
   `.agents/`, `.agents/skills/` and `.claude/skills/` folders that the pack install created. Fixed:
@@ -367,7 +545,7 @@ been authorized, so the entries are kept here.
   hook for several seconds before it answers (about 8 s by the same curve). Not yet tried through a
   client, so what a client does when the hook runs that long is not checked. Fix direction: the linear lexer in `config_audit._split_words`, with
   the guard's here-document, backtick and redirection handling kept.
-- [ ] 2026-12-14 — Found by reading `evaluate.py` while adding the guard as an evaluation arm; not
+- [x] 2026-12-14 — Found by reading `evaluate.py` while adding the guard as an evaluation arm; not
   reproduced, since no standalone build was at hand: a live `agentsmith evaluate` from the
   standalone build cannot work. The runner starts Python as `sys.executable`, which in that build
   is the `agentsmith` program itself: each trial's install (`sys.executable agentsmith.py install`),
@@ -375,6 +553,7 @@ been authorized, so the entries are kept here.
   guard` hook command all use it. Dry runs and `--compare` do not start Python. Workaround: run
   live evaluations from a checkout. Fix direction: find a Python on PATH for these calls, as
   `install --with-guard` does in the standalone build, or refuse `--live` there with that advice.
+  Fixed on 2026-12-26: `--live` is refused there, before any paid call, with that advice.
 - [ ] 2026-12-16 — Found while building pack removal, by reading `uninstall` and then reproduced
   in a temporary project: after `install --with-mcp context7` and `install --uninstall`, a person's
   own `.mcp.json` keeps its servers but comes back reformatted (indented, with a final line break),
@@ -1106,11 +1285,12 @@ been authorized, so the entries are kept here.
   refuses a Codex role when the cap is used up and escalates after a role that crossed it, so one
   role can overshoot once; `wall_minutes` bounds that role. Revisit when Codex documents an
   enforced budget.
-- [ ] 2026-11-05 — Unverified: Codex token accounting may count cached input twice.
-  `usage_metrics` adds `input_tokens` and `cached_input_tokens`; if Codex reports cached input as
-  part of `input_tokens`, as the OpenAI API does, the total is too high and a cap stops early
-  (fails closed). It also reads `reasoning_tokens`, while the Codex docs name the field
-  `reasoning_output_tokens`. Confirm against a native Codex usage record before changing it.
+- [x] 2026-11-05 — Codex token accounting counted cached input twice. `usage_metrics` added
+  `cached_input_tokens` to `input_tokens`, which already includes them. The totals were too high, so
+  a run could stop at its token cap too early, never too late. Fixed on 2026-12-26 after a check of
+  native session logs: Codex's own `total_tokens` was input plus output in all 711 records read, so
+  each token now counts once, for `agentsmith evaluate` and for autonomous runs. Token numbers of
+  Codex in evaluation records before runner version 9 are too high. Claude's numbers did not change.
 - [x] 2026-11-05 — An autonomous-run maker could add or edit agent instruction files (`AGENTS.md`,
   `CLAUDE.md`, `.claude/` settings, skills and hooks, `.codex/`, `.agents/`, `GEMINI.md`,
   `.cursor/`) at any depth, and the checker's client then loaded them from the candidate

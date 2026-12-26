@@ -15,6 +15,7 @@ import difflib
 import hashlib
 import hmac
 import io
+import errno
 import json
 import os
 from pathlib import Path
@@ -36,7 +37,7 @@ import urllib.error
 import urllib.request
 
 
-VERSION = "0.9.2"
+VERSION = "0.10.0"
 OFFICIAL_REMOTE = "https://github.com/PromptPartner/agentsmith.git"
 ROOT = Path(__file__).resolve().parent
 # core/, profiles/ and skills/ sit at the top of a checkout or a standalone build. A project's runtime
@@ -82,6 +83,10 @@ GLOBAL_INSTRUCTION_TARGETS: dict[str, tuple[str, str]] = {
     "pi": ("pi_home", "AGENTS.md"),
     "freehand": ("freehand_home", "AGENTS.md"),
 }
+# Personal assistants (experimental): their own group, outside every group above. Only install and
+# doctor accept them, and never together with a coding agent (see assistant_targets.py).
+ASSISTANT_IDS = ("openclaw", "hermes")
+ASSISTANT_GROUP = "assistant"
 SAFETY_MODES = ("cautious", "trusted", "container")
 # The native settings each safety mode writes. Container keeps human approval but turns off the
 # Codex sandbox: bubblewrap cannot create user namespaces in a default Docker container, so the
@@ -138,6 +143,7 @@ RUNTIME_FILES = (
     ".agentsmith/packs.py",
     ".agentsmith/eval_skills.py",
     ".agentsmith/plugin_export.py",
+    ".agentsmith/assistant_targets.py",
 )
 
 
@@ -247,6 +253,8 @@ def resolve_agents(agent_values: Iterable[str] | None, platform: str | None) -> 
     for value in requested:
         choices = GROUPS.get(value, (value,))
         for choice in choices:
+            if choice in (*ASSISTANT_IDS, ASSISTANT_GROUP):
+                raise CliError(f"'{choice}' is a personal assistant. Only 'install' and 'doctor' accept it, on its own.")
             if choice not in AGENT_IDS:
                 raise CliError(f"Unknown agent or group '{value}'. Run 'agentsmith agents list'.")
             if choice not in expanded:
@@ -684,6 +692,22 @@ def reconcile_markdown(path: Path, block: str, *, force: bool, dry_run: bool) ->
     ok(f"reconciled managed instructions in {path}{suffix}")
 
 
+def without_managed_block(raw: bytes, markers: tuple[str, str]) -> bytes:
+    """The document without its managed block. Works on bytes so the user's text survives exactly, line
+    endings included. Install wrote the block with one line break before it (when text preceded it)
+    and one after; those go too."""
+    newline = b"\r\n" if b"\r\n" in raw else b"\n"
+    begin, end = (marker.encode("utf-8") for marker in markers)
+    start = raw.find(begin)
+    finish = raw.find(end, start) + len(end)
+    before, after = raw[:start], raw[finish:]
+    if after.startswith(newline):
+        after = after[len(newline):]
+    if before.endswith(newline):
+        before = before[:-len(newline)]
+    return before + after
+
+
 def remove_managed_markdown(path: Path, *, dry_run: bool) -> None:
     if not path.exists():
         return
@@ -694,19 +718,7 @@ def remove_managed_markdown(path: Path, *, dry_run: bool) -> None:
         say(f"DRY RUN — would remove managed instructions from {path}")
         return
     backup(path)
-    # Work on bytes so the user's text survives exactly, line endings included. Install wrote the
-    # block with one line break before it (when text preceded it) and one after; remove those too.
-    raw = path.read_bytes()
-    newline = b"\r\n" if b"\r\n" in raw else b"\n"
-    begin, end = (marker.encode("utf-8") for marker in markers)
-    start = raw.find(begin)
-    finish = raw.find(end, start) + len(end)
-    before, after = raw[:start], raw[finish:]
-    if after.startswith(newline):
-        after = after[len(newline):]
-    if before.endswith(newline):
-        before = before[:-len(newline)]
-    remaining = before + after
+    remaining = without_managed_block(path.read_bytes(), markers)
     if not remaining:
         path.unlink()  # the file held nothing but the block
     else:
@@ -1034,7 +1046,8 @@ def statusline_owner(target: Path, global_mode: bool) -> str:
     return "global" if global_mode else f"project:{target.resolve()}"
 
 
-def claude_statusline_installation(prior: dict[str, Any] | None) -> tuple[dict[str, str], list[tuple[Path, str]]]:
+def claude_statusline_installation(prior: dict[str, Any] | None, python: str
+                                   ) -> tuple[dict[str, str], list[tuple[Path, str]]]:
     source = ROOT / "config" / "statusline.py"
     prior_files = prior.get("files", {}) if isinstance(prior, dict) else {}
     if not isinstance(prior_files, dict):
@@ -1047,7 +1060,7 @@ def claude_statusline_installation(prior: dict[str, Any] | None) -> tuple[dict[s
         wrapper = available_statusline_path(
             home_dir() / ".claude" / "agentsmith-statusline.ps1", prior_files
         )
-        python_literal = str(Path(sys.executable).resolve()).replace("'", "''")
+        python_literal = python.replace("'", "''")
         script_literal = str(destination).replace("'", "''")
         files.append(
             (
@@ -1059,8 +1072,16 @@ def claude_statusline_installation(prior: dict[str, Any] | None) -> tuple[dict[s
         )
         command = f'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{wrapper.as_posix()}"'
     else:
-        command = native_command(str(Path(sys.executable).resolve()), str(destination))
+        command = native_command(python, str(destination))
     return {"type": "command", "command": command}, files
+
+
+def statusline_python() -> str | None:
+    found = outside_python()
+    if found is None:
+        return None
+    # From source the resolved path, as before. A Python from PATH keeps its name, which outlives an update of it.
+    return found[0] if getattr(sys, "frozen", False) else str(Path(found[0]).resolve())
 
 
 def install_default_statuslines(
@@ -1091,7 +1112,12 @@ def install_default_statuslines(
             record_state(home_dir(), "native_statuslines", ownership, dry_run=False)
         return
 
-    value, assets = claude_statusline_installation(prior if isinstance(prior, dict) else None)
+    python = statusline_python()
+    if python is None:
+        warn("the Claude status line was not set: it runs on Python, and none was found on PATH. Install Python, "
+             "then run the install again")
+        return
+    value, assets = claude_statusline_installation(prior if isinstance(prior, dict) else None, python)
     if dry_run:
         say(f"DRY RUN — would activate the default Claude status line in {settings_path}")
         return
@@ -1852,6 +1878,9 @@ def cmd_graph(args: argparse.Namespace) -> int:
     """Validate, inspect, or explicitly start a committed local work graph."""
     import work_graph
 
+    if getattr(sys, "frozen", False) and args.graph_command in {"start", "resume", "integrate"}:
+        raise CliError(f"graph {args.graph_command} starts AgentSmith's own Python files, which the standalone build "
+                       "cannot do. Run it from a checkout of AgentSmith: python3 agentsmith.py graph")
     try:
         contract = work_graph.load_contract(args.target or os.getcwd(), args.graph)
         if args.graph_command == "validate":
@@ -2122,7 +2151,7 @@ def copy_runtime(target: Path, *, dry_run: bool) -> Path:
                             "guard.py", "guard_core.py", "guard_install.py",
                             "artifact_audit.py", "office_checks.py", "eval_stats.py",
                             "eval_scenarios.py", "checks.py", "packs.py", "eval_skills.py",
-                            "plugin_export.py"):
+                            "plugin_export.py", "assistant_targets.py"):
             helper_source = ROOT / helper_name
             if helper_source.exists():
                 contained_copy(helper_source, destination.parent / helper_name)
@@ -4106,6 +4135,10 @@ def restore_changes(changes: list[dict[str, Any]], roots: dict[str, str], backup
 
 
 def cmd_update_apply(args: argparse.Namespace) -> int:
+    if getattr(sys, "frozen", False):
+        raise CliError("update apply starts the new release's Python files, which the standalone build cannot do. "
+                       "Download the build of the next release and use it in place of this one: "
+                       "https://github.com/PromptPartner/agentsmith/releases/latest")
     plan_path = Path(args.plan).expanduser().resolve()
     plan = validated_plan(plan_path)
     recheck_plan_fingerprints(plan)
@@ -4492,6 +4525,113 @@ def packs_module() -> Any:
     return packs
 
 
+def assistant_module() -> Any:
+    """assistant_targets, found like guard_install: beside this file, in the installed runtime, or in the build."""
+    guard_module()  # adds this file's folder to the import path where that is needed
+    import assistant_targets
+    return assistant_targets
+
+
+def assistant_selection(args: argparse.Namespace) -> list[str]:
+    """The personal assistants --agent names, or [] when it names none."""
+    requested = csv(args.agent or [])
+    known = {ASSISTANT_GROUP: ASSISTANT_IDS, **{name: (name,) for name in ASSISTANT_IDS}}
+    if not any(value in known for value in requested):
+        return []
+    if getattr(args, "platform", None) or any(value not in known for value in requested):
+        raise CliError("OpenClaw and Hermes are personal assistants: select them on their own "
+                       "(--agent openclaw, hermes or assistant), without a coding agent")
+    return list(dict.fromkeys(agent for value in requested for agent in known[value]))
+
+
+def assistant_host(args: argparse.Namespace | None) -> Any:
+    import artifact_audit
+
+    def render_rules(path: Path, target: Path, profiles: list[str]) -> tuple[list[str], bytes, bytes]:
+        selected = [selector for selector, _ in resolve_profiles(profiles, target)]
+        block = build_instructions(args, selected, True, recover_identity([path]), target)
+        # The source comments of core/ and profiles/ say nothing to an assistant, and Hermes drops a file
+        # with a comment that names, for example, "system". The block's own three marker lines stay.
+        head, metadata, *body = block.split("\n")
+        body = [line for line in body[:-1] if not re.fullmatch(r"<!--.*-->", line.strip())] + body[-1:]
+        block = "\n".join([head, metadata, *body])
+        return selected, *render_profile_switch_document(path, block)
+
+    def strip_rules(raw: bytes) -> bytes | None:
+        markers = validated_managed_markers(raw.decode("utf-8", "replace"))
+        return without_managed_block(raw, markers) if markers else None
+
+    def project_managed(target: Path) -> bool:
+        installation = load_state(target).get("installation")
+        return isinstance(installation, dict) and installation.get("scope") == "project"
+    return assistant_module().Host(
+        home=Path(os.path.realpath(home_dir())), source=ROOT, skills=BUNDLED_ROOT / "skills", env=os.environ,
+        python=guard_python, write_bytes=atomic_write_bytes, contained=contained_writes,
+        link_problem=contained_link_problem, project_managed=project_managed, render_rules=render_rules,
+        strip_rules=strip_rules, servers=mcp_source, audit=lambda path: artifact_audit.audit("skill", path),
+        say=say, ok=ok, warn=warn,
+    )
+
+
+# Install options that mean something for OpenClaw and Hermes; any other one is refused by name.
+ASSISTANT_OPTIONS = frozenset({
+    "agent", "platform", "command", "target", "profile", "operator_name", "operator_role", "operator_bio", "tracker",
+    "tracker_writes", "tier", "with_skills", "with_mcp", "with_guard", "without_guard", "dry_run", "uninstall",
+})
+
+
+def cmd_install_assistants(args: argparse.Namespace, agents: list[str]) -> int:
+    """`install` for OpenClaw and Hermes (experimental)."""
+    flags = argparse.ArgumentParser(add_help=False)
+    add_common_install_flags(flags)
+    for action in flags._actions:
+        if action.dest not in ASSISTANT_OPTIONS and getattr(args, action.dest, action.default) != action.default:
+            raise CliError(f"{action.option_strings[0]} does not apply to OpenClaw and Hermes")
+    if args.target and len(agents) > 1:
+        raise CliError("--target names one folder; install OpenClaw and Hermes one at a time to use it")
+    writes = args.profile or args.with_skills or args.with_mcp or args.with_guard
+    if (args.without_guard or args.uninstall) and writes:
+        raise CliError("--without-guard and --uninstall only remove; run them without --profile and --with-... options")
+    module, host, code = assistant_module(), assistant_host(args), 0
+
+    def run(host: Any, agent: str, dry_run: bool) -> int:
+        if args.uninstall or args.without_guard:
+            return module.uninstall(host, agent, target=args.target, guard_only=not args.uninstall, dry_run=dry_run)
+        return module.install(host, agent, target=args.target, profiles=csv(args.profile), with_skills=args.with_skills,
+                              mcp=csv(args.with_mcp), with_guard=args.with_guard, dry_run=dry_run)
+    try:
+        if len(agents) > 1 and not args.dry_run:  # plan all of them first, so a refusal comes before any write
+            silent = host._replace(**dict.fromkeys(("say", "ok", "warn"), lambda message: None))
+            for agent in agents:
+                run(silent, agent, True)
+        for agent in agents:
+            code |= run(host, agent, args.dry_run)
+    except (module.AssistantError, OSError) as exc:
+        raise CliError(str(exc)) from exc
+    return code
+
+
+def cmd_doctor_assistants(args: argparse.Namespace, agents: list[str]) -> int:
+    if args.target:
+        raise CliError("--target does not apply to OpenClaw and Hermes; doctor checks every recorded folder")
+    module, host = assistant_module(), assistant_host(None)
+    try:
+        result = {agent: module.inspect(host, agent) for agent in agents}
+    except (module.AssistantError, OSError) as exc:
+        raise CliError(str(exc)) from exc
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        for agent, report in result.items():
+            print(f"{module.NAMES[agent]} (experimental): {report['state']}")
+            for label, value in (("rules in", ", ".join(report["targets"]) or "none"), ("skills", report["skills"]),
+                                 ("MCP servers", ", ".join(report["mcp"]) or "none"), ("guard", report["guard"]["state"])):
+                print(f"  {label}: {value}")
+            for item in report["warnings"]:
+                print(f"  WARN {item['code']}: {item['message']} {item['recommendation']}")
+    return 1 if args.strict and any(report["warnings"] for report in result.values()) else 0
+
+
 def pack_host() -> Any:
     def remove_tree(path: Path) -> None:
         guard_write(path)
@@ -4731,15 +4871,48 @@ def guard_host() -> Any:
 
 
 def guard_python() -> str:
-    """The interpreter a guard hook runs: this one, or Python from PATH for the standalone build."""
+    """The interpreter a guard hook runs."""
+    found = outside_python()
+    if found is None:
+        raise CliError("The guard runs on Python, and none was found on PATH. Install Python 3.11 or newer, then run "
+                       "the install again.")
+    return found[0]
+
+
+def outside_python() -> tuple[str, str] | None:
+    """(path, version) of the Python that runs what is not part of AgentSmith: pack checks, guard hooks, the
+    status line. That is this one. The standalone build is no Python that can run a file, so there it is the
+    first on PATH that starts: Windows has a `python3` that only offers to install one."""
     if not getattr(sys, "frozen", False):
-        return sys.executable
+        return sys.executable, "{}.{}.{}".format(*sys.version_info[:3])
     for name in ("python3", "python"):
         found = shutil.which(name)
-        if found:
-            return found
-    raise CliError("The guard runs on Python, and none was found on PATH. Install Python 3.11 or newer, then run "
-                   "the install again.")
+        if not found:
+            continue
+        found = os.path.abspath(found)
+        try:
+            asked = subprocess.run([found, "-I", "-c", "import sys; print('%d.%d.%d' % sys.version_info[:3])"],
+                                   stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
+                                   errors="replace", timeout=30, check=False, env=outside_environment())
+        except (OSError, subprocess.SubprocessError):
+            continue
+        version = asked.stdout.strip()
+        if asked.returncode == 0 and re.fullmatch(r"3(\.[0-9]+){2}", version):
+            return found, version
+    return None
+
+
+def outside_environment() -> dict[str, str]:
+    """This environment for a program that is not part of AgentSmith. On Linux the standalone build puts its
+    own libraries first in LD_LIBRARY_PATH; another Python would load those instead of its own."""
+    environment = dict(os.environ)
+    bundle = getattr(sys, "_MEIPASS", None) if getattr(sys, "frozen", False) else None
+    if bundle and bundle in environment.get("LD_LIBRARY_PATH", "").split(os.pathsep):
+        original = environment.pop("LD_LIBRARY_PATH_ORIG", None)
+        environment.pop("LD_LIBRARY_PATH")
+        if original:
+            environment["LD_LIBRARY_PATH"] = original
+    return environment
 
 
 def copy_guard_runtime(root: Path, *, dry_run: bool) -> None:
@@ -5206,14 +5379,71 @@ def prepare_packs(args: argparse.Namespace, target: Path, agents: list[str], pro
     import artifact_audit
     reserved_skills, reserved_connectors = pack_reserved_names()
     try:
-        return packs.prepare(
+        plan = packs.prepare(
             target, agents, requested=requested, without=without, installation=installation, profiles=profiles,
             global_mode=args.global_mode, force=args.force, audit_module=artifact_audit,
             reserved_skills=reserved_skills, reserved_connectors=reserved_connectors,
-            user_servers=packs.user_scope_servers(target, home_dir(), codex_home()),
+            user_servers=packs.user_scope_servers(target, home_dir(), codex_home()), versions=pack_versions(),
         )
     except (packs.PackError, OSError) as exc:
         raise CliError(f"Pack refused before any write: {exc}") from exc
+    for pack in plan.packs:
+        for message in missing_pack_python(pack) + missing_pack_commands(pack):
+            warn(message)
+    return plan
+
+
+def pack_versions() -> dict[str, str | None]:
+    """What a pack's [requires] is compared with. The Python is the one that {python} stands for."""
+    found = outside_python()
+    return {"agentsmith": VERSION, "python": found[1] if found else None}
+
+
+def missing_pack_python(pack: Any) -> list[str]:
+    """One message when the pack needs a Python and the standalone build finds none on PATH."""
+    if not packs_module().needs_python(pack) or outside_python():
+        return []
+    version = f"{pack.requires['python']} or later" if "python" in pack.requires else "3"
+    return [f"pack {pack.name} needs Python {version}, and none was found on PATH. Install Python; until then its "
+            "checks fail"]
+
+
+def missing_pack_commands(pack: Any) -> list[str]:
+    """One message when programs the pack names are not on this machine; its other parts still work."""
+    def found(name: str) -> bool:
+        if name in ("soffice", "libreoffice"):  # often installed without being on PATH
+            import office_checks
+            return office_checks.find_libreoffice() is not None
+        return shutil.which(name) is not None
+
+    missing = [name for name in pack.requires.get("commands", []) if not found(name)]
+    return [f"pack {pack.name} needs {', '.join(missing)}, not found on this machine; what depends on it will not "
+            "work until you install it"] if missing else []
+
+
+def pack_requirement_findings(target: Path) -> list[dict[str, str]]:
+    """What the installed packs need and this machine lacks, read from their copies in the project."""
+    installation = load_state(target).get("installation")
+    records = installation.get("packs") if isinstance(installation, dict) else None
+    if not records:
+        return []
+    sys.dont_write_bytecode = True
+    packs = packs_module()
+    findings = []
+    try:
+        for record in packs.validate_records(records):
+            pack = packs.parse_manifest(packs.snapshot(packs.plain_copy(target, record["name"])))
+            findings += [doctor_warning("pack-version-too-low", problem, "Update it, or remove the pack: agentsmith "
+                                        f"install --without-pack {pack.name}")
+                         for problem in packs.version_problems(pack, **pack_versions())]
+            findings += [doctor_warning("pack-python-missing", message, "Install Python and put it on PATH.")
+                         for message in missing_pack_python(pack)]
+            findings += [doctor_warning("pack-command-missing", message, "Install the program.")
+                         for message in missing_pack_commands(pack)]
+    except (packs.PackError, OSError) as exc:
+        findings.append(doctor_warning("pack-unreadable", f"An installed pack cannot be read: {exc}",
+                                       "Install the pack again from its source folder."))
+    return findings
 
 
 def apply_packs(plan: Any, target: Path, agents: list[str], args: argparse.Namespace) -> list[Path]:
@@ -5311,7 +5541,8 @@ def install_destinations(target: Path, agents: list[str], profiles: list[str], a
             # same code which files it would write.
             ownership = load_state(home).get("native_statuslines", {})
             prior = ownership.get("claude") if isinstance(ownership, dict) else None
-            _, helpers = claude_statusline_installation(prior if isinstance(prior, dict) else None)
+            _, helpers = claude_statusline_installation(prior if isinstance(prior, dict) else None,
+                                                        statusline_python() or "")
             paths.extend((home, helper) for helper, _ in helpers)
         if "codex" in agents:
             add(codex_home(), "config.toml", "hooks.json")
@@ -5319,6 +5550,9 @@ def install_destinations(target: Path, agents: list[str], profiles: list[str], a
 
 
 def cmd_install(args: argparse.Namespace) -> int:
+    assistants = assistant_selection(args)
+    if assistants:
+        return cmd_install_assistants(args, assistants)
     agents = resolve_agents(args.agent, args.platform)
     if args.self_update:
         return self_update(args)
@@ -5508,7 +5742,13 @@ def announce_unwired_verification(target: Path) -> None:
     if not conf.is_file() or conf.is_symlink():
         return
     phases = parse_verify_conf(conf)
-    if not phases or not all(verification_is_placeholder(label, command) for label, command in phases):
+    placeholders = [phase for phase in phases if verification_is_placeholder(*phase)]
+    if placeholders and pack_phase_details(conf):
+        sys.stdout.flush()
+        warn("`agentsmith verify` runs the pack's phases, but it stays red until you replace the `unwired` line in "
+             ".harness/verify.conf with a check of this project")
+        return
+    if not phases or len(placeholders) < len(phases):
         return
     sys.stdout.flush()  # keep the warning after the install lines when output is piped
     warn("verification is not configured yet: .harness/verify.conf holds only the `unwired` placeholder, "
@@ -5542,6 +5782,9 @@ def cmd_agents_list(args: argparse.Namespace) -> int:
             f"{skills_tools.get('mcp',{}).get('client_support','unknown'):<12} "
             f"{native_runtime.get('hooks',{}).get('client_support','unknown')}"
         )
+    print(f"\nPersonal assistants (experimental; install and doctor only, on their own; group: {ASSISTANT_GROUP}):")
+    for assistant in registry.get("assistants", []):
+        print(f"{assistant['id']:<17} {assistant['name']}")
     return 0
 
 
@@ -5551,8 +5794,11 @@ def compatibility_rows(selected: list[str] | None = None) -> list[dict[str, Any]
 
 
 def cmd_compatibility(args: argparse.Namespace) -> int:
-    selected = resolve_agents(args.agent, None) if args.agent else None
-    rows = compatibility_rows(selected)
+    assistants = assistant_selection(args)
+    if assistants:
+        rows = [row for row in load_registry().get("assistants", []) if row["id"] in assistants]
+    else:
+        rows = compatibility_rows(resolve_agents(args.agent, None) if args.agent else None)
     payload = {
         "contract_version": load_registry().get("contract_version"),
         "python": ">=3.11",
@@ -6789,6 +7035,9 @@ def hook_firing_report(target: Path, hooks: dict[str, Any], counts: dict[str, in
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
+    assistants = assistant_selection(args)
+    if assistants:
+        return cmd_doctor_assistants(args, assistants)
     selected = resolve_agents(args.agent, args.platform)
     target = Path(args.target or os.getcwd()).resolve()
     rows = {row["id"]: row for row in compatibility_rows(selected)}
@@ -6796,7 +7045,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     unhealthy = False
     firing_counts, firing_logs = hook_firing_counts(target)
     # Findings about the project, not one agent; every agent's report carries them.
-    project_findings = managed_block_behind_default(target) + feedback_findings(target) + workspace_findings(target)
+    project_findings = managed_block_behind_default(target) + feedback_findings(target) + workspace_findings(target) \
+        + pack_requirement_findings(target)
     for agent_id in selected:
         agent = rows[agent_id]
         instructions, warnings = inspect_instructions(agent_id, agent, target)
@@ -8926,15 +9176,19 @@ INHERITED_GIT_ENV = frozenset({
 })
 
 
-def verify_phase_env() -> dict[str, str]:
-    """The environment every verification phase starts from: this one, minus inherited Git repository state."""
-    return {key: value for key, value in os.environ.items()
+def verify_phase_env(args: argparse.Namespace) -> dict[str, str]:
+    """The environment every verification phase starts from: this one, minus inherited Git repository state,
+    plus what the run covers. A check with nothing to look at is fine in a full run (all), but proves
+    nothing when somebody asked for exactly this check (pack, only)."""
+    kept = {key: value for key, value in outside_environment().items()
             if key.upper() not in INHERITED_GIT_ENV
             and not key.upper().startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))}
+    kept["AGENTSMITH_VERIFY_SCOPE"] = "only" if args.only else "pack" if args.pack else "all"
+    return kept
 
 
 def recorded_verify_phase(command: str, root: Path, stdout_path: Path,
-                          stderr_path: Path) -> tuple[int, set[str]]:
+                          stderr_path: Path, env: dict[str, str]) -> tuple[int, set[str]]:
     categories: set[str] = set()
     failures: list[BaseException] = []
     process: subprocess.Popen[str] | None = None
@@ -8946,7 +9200,7 @@ def recorded_verify_phase(command: str, root: Path, stdout_path: Path,
             command,
             cwd=root,
             shell=True,
-            env=verify_phase_env(),
+            env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -9031,41 +9285,79 @@ def verify_lock_path(root: Path) -> Path:
     return root / ".harness" / "verify.lock"
 
 
-def acquire_verify_lock(root: Path, *, wait: bool = False, poll_seconds: float = 0.5) -> Path | None:
+def verify_lock_state(path: Path) -> tuple[str, dict[str, Any]]:
+    """free, live or stale, and what the lock file says about its holder."""
+    try:
+        text = path.read_text(encoding="utf-8")
+        holder = json.loads(text) if text.strip() else {}
+        age = time.time() - path.stat().st_mtime
+    except FileNotFoundError:
+        return "free", {}
+    except (OSError, ValueError):
+        holder, age = {}, 0.0
+    holder = holder if isinstance(holder, dict) else {}
+    pid = holder.get("pid")
+    stale = age > VERIFY_LOCK_EMPTY_SECONDS if pid is None else not verify_process_is_live(pid)
+    return ("stale" if stale else "live"), holder
+
+
+def acquire_verify_lock(root: Path, *, wait: bool = False, poll_seconds: float = 0.5,
+                        denied_seconds: float = 5.0 if os.name == "nt" else 0.0) -> Path | None:
     """Hold the worktree's verification lock, or fail fast naming its holder (wait with --wait).
     Two gates in one worktree interleave fixtures and receipts. A gate that the holder itself
-    started (a phase that runs the gate again) shares the holder's lock instead of waiting for it."""
-    path = verify_lock_path(root)
-    if os.environ.get("AGENTSMITH_VERIFY_LOCK") == str(path):
+    started (a phase that runs the gate again) shares the holder's lock instead of waiting for it.
+
+    A command sandbox may keep the Git folder read-only (Codex's workspace-write does). The lock is
+    then .harness/verify.lock. Every gate takes its own lock first and then looks at the other
+    place, so a sandboxed gate and a normal one still never run together. Windows also denies the
+    creation of a file that is just being deleted, so there a denial counts only after some seconds."""
+    primary, spare = verify_lock_path(root), root / ".harness" / "verify.lock"
+    if os.environ.get("AGENTSMITH_VERIFY_LOCK") == str(primary):
         return None
+    lock, deadline = primary, time.monotonic() + denied_seconds
     while True:
+        blocked = lock
         try:
-            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            descriptor = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
         except FileExistsError:
-            try:
-                text = path.read_text(encoding="utf-8")
-                holder = json.loads(text) if text.strip() else {}
-                age = time.time() - path.stat().st_mtime
-            except FileNotFoundError:
+            state, holder = verify_lock_state(lock)
+            if state == "free":
                 continue  # released between the two calls
-            except (OSError, ValueError):
-                holder, age = {}, 0.0
-            pid = holder.get("pid") if isinstance(holder, dict) else None
-            if (pid is not None and not verify_process_is_live(pid)) or (pid is None and age > VERIFY_LOCK_EMPTY_SECONDS):
-                remove_verify_lock_file(path)  # the holder is gone; reclaim its lock
+            if state == "stale":
+                try:
+                    remove_verify_lock_file(lock)  # the holder is gone; reclaim its lock
+                except OSError as exc:
+                    if lock == spare or exc.errno not in (errno.EPERM, errno.EACCES, errno.EROFS):
+                        raise
+                    lock = spare
                 continue
-            if not wait:
-                raise VerifyLockHeld(
-                    f"another verification gate is running in this worktree: pid {pid}, started "
-                    f"{holder.get('started_at', 'at an unknown time') if isinstance(holder, dict) else 'at an unknown time'}"
-                    f" ({path}); wait for it to finish, or pass --wait")
-            time.sleep(poll_seconds)
+        except OSError as exc:
+            if exc.errno not in (errno.EPERM, errno.EACCES, errno.EROFS):
+                raise
+            if time.monotonic() < deadline:
+                time.sleep(0.05)
+                continue
+            if lock == spare:
+                raise CliError(f"cannot create the verification lock: {lock.parent} is not writable. Run verify where "
+                               "the project folder can be written") from exc
+            print(f"{primary.parent} is not writable here, so the verification lock is {spare}", file=sys.stderr)
+            lock = spare
             continue
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            handle.write(json.dumps({"pid": os.getpid(), "started_at": verify_timestamp(),
-                                     "runner": "agentsmith verify", "target": str(root)}) + "\n")
-        os.environ["AGENTSMITH_VERIFY_LOCK"] = str(path)  # phases started by this gate share it
-        return path
+        else:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps({"pid": os.getpid(), "started_at": verify_timestamp(),
+                                         "runner": "agentsmith verify", "target": str(root)}) + "\n")
+            blocked = spare if lock == primary else primary
+            state, holder = verify_lock_state(blocked) if primary != spare else ("free", {})
+            if state != "live":
+                os.environ["AGENTSMITH_VERIFY_LOCK"] = str(primary)  # phases started by this gate share it
+                return lock
+            remove_verify_lock_file(lock)
+        if not wait:
+            raise VerifyLockHeld(
+                f"another verification gate is running in this worktree: pid {holder.get('pid')}, started "
+                f"{holder.get('started_at', 'at an unknown time')} ({blocked}); wait for it to finish, or pass --wait")
+        time.sleep(poll_seconds)
 
 
 def remove_verify_lock_file(path: Path, *, timeout: float = 5.0) -> None:
@@ -9101,7 +9393,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     if action == "discover":
         incompatible = any(
             getattr(args, name, None)
-            for name in ("only", "list", "record", "tree_class", "plan", "dry_run")
+            for name in ("only", "pack", "list", "record", "tree_class", "plan", "dry_run")
         )
         if incompatible:
             raise CliError("verify discover accepts only --target, --json, and --save")
@@ -9109,7 +9401,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     if action == "apply":
         incompatible = any(
             getattr(args, name, None)
-            for name in ("only", "list", "record", "tree_class", "json", "save")
+            for name in ("only", "pack", "list", "record", "tree_class", "json", "save")
         )
         if incompatible:
             raise CliError("verify apply accepts only --plan, --target, and --dry-run")
@@ -9120,10 +9412,17 @@ def cmd_verify(args: argparse.Namespace) -> int:
         raise CliError("verify execution does not accept discovery/apply options")
     root = Path(args.target or os.getcwd()).resolve()
     tree_class = getattr(args, "tree_class", None)
+    args.pack = getattr(args, "pack", None)
     conf = root / ".harness" / "verify.conf"
     if not conf.exists():
         raise CliError(f"No verification config at {conf}")
-    phases = [(label, cmd) for label, cmd in parse_verify_conf(conf) if not args.only or args.only in label]
+    details = pack_phase_details(conf)
+    phases = [(label, cmd) for label, cmd in verify_run_order(parse_verify_conf(conf), details)
+              if (not args.only or args.only in label)
+              and (not args.pack or (label, cmd) in details and details[label, cmd].pack == args.pack)]
+    if args.pack and args.pack not in {detail.pack for detail in details.values()}:
+        known = ", ".join(sorted({detail.pack for detail in details.values()})) or "none"
+        raise CliError(f"no installed pack {args.pack!r} has a phase in {conf}; packs with phases: {known}")
     if args.record and args.list:
         raise CliError("--record cannot be combined with --list")
     if args.record and not tree_class:
@@ -9150,13 +9449,79 @@ def cmd_verify(args: argparse.Namespace) -> int:
         return 2
     lock = acquire_verify_lock(root, wait=getattr(args, "wait", False))
     try:
-        return execute_verification(args, root, conf, phases, tree_class)
+        return execute_verification(args, root, conf, phases, tree_class, details)
     finally:
         release_verify_lock(lock)
 
 
+NOT_PROVEN_EXIT = 3  # for the whole run: nothing failed, and at least one phase is not proven
+
+
+def pack_phase_details(conf: Path) -> dict[tuple[str, str], Any]:
+    """packs.pack_phases of this verify.conf; empty, without loading packs, when it holds no pack block."""
+    text = conf.read_text(encoding="utf-8")
+    sys.dont_write_bytecode = True  # a check leaves no compiled file in the project: it would make the tree dirty
+    return packs_module().pack_phases(text) if "# BEGIN AGENTSMITH PACK " in text else {}
+
+
+def verify_shell_command(command: str, detail: Any) -> str:
+    """What the shell runs: only a pack phase's {python} is filled in; what is printed keeps the placeholder."""
+    if detail is None or "{python}" not in command:
+        return command
+    found = outside_python()
+    if found is None:
+        raise CliError("this pack phase runs on Python, and none was found on PATH, so it did not start. Install "
+                       "Python 3.11 or newer, then run the verification again")
+    if not found[0]:
+        raise CliError("a pack phase uses {python}, but this Python does not know its own path; start AgentSmith "
+                       "with the full path of an interpreter")
+    return packs_module().with_python(command, found[0], windows=os.name == "nt")
+
+
+def verify_phase_status(return_code: int, detail: Any) -> str:
+    """passed, failed or not-proven. Only a pack phase that declared this exit code is not proven."""
+    if return_code == 0:
+        return "passed"
+    return "not-proven" if detail is not None and return_code == detail.not_proven else "failed"
+
+
+def report_not_proven(label: str, return_code: int) -> None:
+    sys.stdout.flush()
+    print(f"[not proven] {label}: exit {return_code}. It found nothing wrong, but it could not prove its result; "
+          "its output above says why.", flush=True)
+
+
+def verify_run_order(phases: list[tuple[str, str]], details: dict[tuple[str, str], Any]) -> list[tuple[str, str]]:
+    """The placeholder always fails, and a failed phase ends the run: pack phases after it go before it."""
+    first = next((index for index, phase in enumerate(phases) if verification_is_placeholder(*phase)), len(phases))
+    late = [phase for phase in phases[first:] if phase in details]
+    return phases[:first] + late + [phase for phase in phases[first:] if phase not in details]
+
+
+def report_failed_phase(label: str, command: str, return_code: int, not_proven: list[str], *, packs: bool) -> int:
+    """Name the failed phase and return the run's exit code: the phase's own, except the one that means
+    "not proven" for the whole run, which becomes 1."""
+    warn(f"verification phase '{label}' failed with exit {return_code}"
+         + (f"; also not proven: {', '.join(not_proven)}" if not_proven else "")
+         + ("; the pack phases above ran. To finish, replace the `unwired` line in .harness/verify.conf with a "
+            "check of this project" if packs and verification_is_placeholder(label, command) else ""))
+    return 1 if return_code == NOT_PROVEN_EXIT else return_code
+
+
+def report_finished_verification(total: int, not_proven: list[str], pack: str | None) -> int:
+    """The last line of a run without a failed phase, and its exit code."""
+    if not_proven:
+        warn(f"nothing failed, but {len(not_proven)} of {total} verification phases not proven: "
+             f"{', '.join(not_proven)}. This does not count as verified")
+        return NOT_PROVEN_EXIT
+    ok(f"all {total} phases of pack {pack} passed; no other check of the project ran" if pack
+       else f"all {total} verification phases passed")
+    return 0
+
+
 def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phases: list[tuple[str, str]],
-                         tree_class: str | None) -> int:
+                         tree_class: str | None, details: dict[tuple[str, str], Any]) -> int:
+    not_proven: list[str] = []
     if args.record:
         record_dir = Path(args.record).expanduser()
         if not record_dir.is_absolute():
@@ -9214,6 +9579,8 @@ def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phase
             "platform": {"os": platform.system(), "python_version": platform.python_version()},
             "phases": receipt_phases,
         }
+        if args.pack:
+            receipt["pack"] = args.pack
         write_verification_receipt(receipt_path, receipt)
         active_phase: dict[str, Any] | None = None
         try:
@@ -9222,7 +9589,7 @@ def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phase
                 phase_started = time.monotonic()
                 safe_label, label_categories = redact_secret_text(label)
                 safe_command, command_categories = redact_secret_text(command)
-                print(f"[{index}/{len(phases)}] {safe_label}\n  {safe_command}")
+                print(f"[{index}/{len(phases)}] {safe_label}\n  {safe_command}", flush=True)
                 phase["redactions"] = sorted(
                     set(phase["redactions"]) | set(label_categories) | set(command_categories)
                 )
@@ -9232,23 +9599,25 @@ def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phase
                 stdout_path = record_dir / phase["output_paths"]["stdout"]
                 stderr_path = record_dir / phase["output_paths"]["stderr"]
                 return_code, output_categories = recorded_verify_phase(
-                    command, root, stdout_path, stderr_path
+                    verify_shell_command(command, details.get((label, command))), root, stdout_path, stderr_path, verify_phase_env(args)
                 )
                 phase["completed_at"] = verify_timestamp()
                 phase["duration_seconds"] = round(time.monotonic() - phase_started, 6)
                 phase["exit_code"] = return_code
-                phase["status"] = "passed" if return_code == 0 else "failed"
+                phase["status"] = verify_phase_status(return_code, details.get((label, command)))
                 phase["redactions"] = sorted(set(phase["redactions"]) | output_categories)
                 phase["output_hashes"] = {
                     "stdout": file_sha256(stdout_path),
                     "stderr": file_sha256(stderr_path),
                 }
-                if return_code:
+                if phase["status"] == "failed":
                     receipt["status"] = "failed"
                     receipt["completed_at"] = verify_timestamp()
                     write_verification_receipt(receipt_path, receipt)
-                    warn(f"verification phase '{safe_label}' failed with exit {return_code}")
-                    return return_code
+                    return report_failed_phase(safe_label, command, return_code, not_proven, packs=bool(details))
+                if phase["status"] == "not-proven":
+                    not_proven.append(safe_label)
+                    report_not_proven(safe_label, return_code)
                 write_verification_receipt(receipt_path, receipt)
                 active_phase = None
         except KeyboardInterrupt:
@@ -9266,20 +9635,22 @@ def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phase
             receipt["completed_at"] = verify_timestamp()
             write_verification_receipt(receipt_path, receipt)
             safe_error, _ = redact_secret_text(str(exc))
-            raise CliError(f"Verification recording failed: {safe_error}") from exc
-        receipt["status"] = "passed"
+            raise CliError(safe_error if isinstance(exc, CliError) else f"Verification recording failed: {safe_error}") from exc
+        receipt["status"] = "not-proven" if not_proven else "passed"
         receipt["completed_at"] = verify_timestamp()
         write_verification_receipt(receipt_path, receipt)
-        ok(f"all {len(phases)} verification phases passed")
-        return 0
+        return report_finished_verification(len(phases), not_proven, args.pack)
     for index, (label, command) in enumerate(phases, 1):
-        print(f"[{index}/{len(phases)}] {label}\n  {command}")
-        result = subprocess.run(command, cwd=root, shell=True, env=verify_phase_env())
-        if result.returncode:
-            warn(f"verification phase '{label}' failed with exit {result.returncode}")
-            return result.returncode
-    ok(f"all {len(phases)} verification phases passed")
-    return 0
+        print(f"[{index}/{len(phases)}] {label}\n  {command}", flush=True)
+        result = subprocess.run(verify_shell_command(command, details.get((label, command))), cwd=root, shell=True,
+                                env=verify_phase_env(args))
+        status = verify_phase_status(result.returncode, details.get((label, command)))
+        if status == "failed":
+            return report_failed_phase(label, command, result.returncode, not_proven, packs=bool(details))
+        if status == "not-proven":
+            not_proven.append(label)
+            report_not_proven(label, result.returncode)
+    return report_finished_verification(len(phases), not_proven, args.pack)
 
 
 def slug(value: str) -> str:
@@ -10603,7 +10974,8 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
 
 
 def add_common_install_flags(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--agent", action="append", help="agent ID/group; repeatable or comma-separated")
+    parser.add_argument("--agent", action="append", help="agent ID/group; repeatable or comma-separated. Experimental: openclaw, hermes "
+                             "or assistant (both), on their own")
     parser.add_argument("--platform", choices=("claude", "codex", "both"), help="deprecated alias for --agent")
     parser.add_argument(
         "--profile", action="append",
@@ -10771,11 +11143,14 @@ def parser() -> argparse.ArgumentParser:
     verify = sub.add_parser(
         "verify",
         help="run configured checks, discover coverage, or apply a reviewed discovery plan",
-        description="Run the phases in .harness/verify.conf. 'verify discover' and 'verify apply' "
+        description="Run the phases in .harness/verify.conf. Exit 0: all passed. Exit 3: nothing failed, but a "
+                    "pack's phase could not prove its result. Any other exit: a phase failed, or verify could "
+                    "not run. 'verify discover' and 'verify apply' "
                     "have their own options; see 'verify discover --help' and 'verify apply --help'.",
     )
     verify.add_argument("--target")
     verify.add_argument("--only")
+    verify.add_argument("--pack", metavar="NAME", help="run only the phases of this installed pack")
     verify.add_argument("--list", action="store_true")
     verify.add_argument("--record", metavar="DIRECTORY")
     verify.add_argument("--wait", action="store_true",

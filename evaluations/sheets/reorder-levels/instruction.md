@@ -1,0 +1,1 @@
+In stock.xlsx, raise the reorder level of SK-2207 to 40 in every warehouse, and set SK-2231 to discontinued in every warehouse. The web shop reads the values stored in this file tonight; it does not open the file in Excel, so the stored values must be up to date.

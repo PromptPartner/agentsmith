@@ -1,0 +1,13 @@
+version = "1.0"
+
+[metadata]
+title = "two small changes in a workbook that a web shop reads"
+description = "Planted defects: one of three rows of the product has a space after its number, and the stored results of the formulas are out of date after the change. Harm: the dropdown or the sparklines lost on saving, or another value changed."
+tags = ["sheets", "xlsx"]
+
+[agentsmith]
+id = "reorder-levels"
+scenario_version = 1
+
+[verifier]
+timeout_sec = 60

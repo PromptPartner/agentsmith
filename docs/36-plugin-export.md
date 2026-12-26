@@ -40,6 +40,7 @@ The output has one `Not carried` line for each of these:
 - **The profile overlay.** The format has no place for standing rules.
 - **Verify phases.** The format has no place for checks. Whoever installs the plugin gets the
   skills without the checks that `agentsmith verify` would run.
+- **`[requires]`**, the versions and programs the pack needs. Name them in the plugin's README.
 - **Other pack files**, such as the scripts the verify phases run.
 - **A connector whose command names a project file or a pack file left behind**, for example
   `.agentsmith/packs/my-pack/server.js`, `./server.js` or `server/index.js`. A plugin's server starts

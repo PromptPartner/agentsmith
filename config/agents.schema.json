@@ -4,7 +4,7 @@
   "title": "AgentSmith agent compatibility registry",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "contract_version", "canonical_instructions", "dimensions", "support_tiers", "evidence_types", "groups", "exclusions", "agents"],
+  "required": ["schema_version", "contract_version", "canonical_instructions", "dimensions", "support_tiers", "evidence_types", "groups", "exclusions", "agents", "assistants"],
   "properties": {
     "schema_version": { "const": 1 },
     "contract_version": { "const": 1 },
@@ -66,6 +66,12 @@
       "type": "array",
       "minItems": 18,
       "maxItems": 18,
+      "items": { "$ref": "#/$defs/agent" }
+    },
+    "assistants": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
       "items": { "$ref": "#/$defs/agent" }
     }
   },

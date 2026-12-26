@@ -500,5 +500,130 @@
         }
       ]
     }
+  ],
+  "assistants": [
+    {
+      "id": "openclaw",
+      "name": "OpenClaw",
+      "target_tier": "certified",
+      "adapter": "direct",
+      "certification": "pending",
+      "instructions": {"discovery": "direct", "global_paths": [], "project_paths": ["AGENTS.md"], "adapter_config_paths": [], "nesting": "unverified"},
+      "skills_tools": {
+        "agent_skills": {
+          "client_support": "supported",
+          "agentsmith_management": "native",
+          "notes": "Copied to the workspace's skills folder after an artifact audit."
+        },
+        "skill_directories": ["<workspace>/skills"],
+        "mcp": {
+          "client_support": "supported",
+          "agentsmith_management": "native",
+          "notes": "Owned keys in mcp.servers of openclaw.json. The file is edited only when it is strict JSON."
+        }
+      },
+      "native_runtime": {
+        "hooks": {
+          "client_support": "supported",
+          "agentsmith_management": "native",
+          "notes": "install --with-guard adds a before_tool_call plugin. OpenClaw runs the call when the plugin is not loaded."
+        },
+        "doctor": {
+          "client_support": "supported",
+          "agentsmith_management": "native",
+          "notes": "doctor --agent reads the rules, skills, plugin files, policy pin and configuration from disk. It does not start the tool."
+        },
+        "lifecycle": {
+          "client_support": "supported",
+          "agentsmith_management": "native",
+          "notes": "Install and uninstall manage one workspace. agentsmith update does not; run the install again."
+        }
+      },
+      "operating_systems": {"targets": ["macos", "linux"], "constraints": ["OpenClaw 2026.12.20 requires Node.js 24.16 or newer.", "Only macOS was observed."]},
+      "local_models": {
+        "client_support": "supported",
+        "providers": ["other-openai-compatible"],
+        "notes": "Observed only with a local stub that plays fixed tool calls; no scenario with a real model has run."
+      },
+      "evidence": [
+        {
+          "type": "fixture",
+          "scope": "install, dry run, doctor, uninstall and both guard plugin contracts",
+          "artifact": null,
+          "client_version": null,
+          "verified_at": null
+        },
+        {
+          "type": "observed",
+          "scope": "macOS run with a local stub model, not a real one: rules in the prompt, skills listed, guard plugin loaded, denied calls blocked, a normal call run, calls blocked when the guard's Python was missing or hung; uninstall restored openclaw.json byte for byte",
+          "artifact": null,
+          "client_version": "2026.12.20",
+          "verified_at": "2026-12-25"
+        }
+      ]
+    },
+    {
+      "id": "hermes",
+      "name": "Hermes",
+      "target_tier": "certified",
+      "adapter": "direct",
+      "certification": "pending",
+      "instructions": {"discovery": "direct", "global_paths": [], "project_paths": ["AGENTS.md"], "adapter_config_paths": [], "nesting": "supported"},
+      "skills_tools": {
+        "agent_skills": {
+          "client_support": "supported",
+          "agentsmith_management": "native",
+          "notes": "Copied to the skills folder of the Hermes home after an artifact audit."
+        },
+        "skill_directories": ["$HERMES_HOME/skills"],
+        "mcp": {
+          "client_support": "supported",
+          "agentsmith_management": "native",
+          "notes": "mcp_servers is added to config.yaml only as one marked block at its end; otherwise the text to add is printed."
+        }
+      },
+      "native_runtime": {
+        "hooks": {
+          "client_support": "supported",
+          "agentsmith_management": "native",
+          "notes": "install --with-guard adds a pre_tool_call plugin. Hermes runs the call when the plugin is not enabled, is not loaded, or safe mode is on."
+        },
+        "doctor": {
+          "client_support": "supported",
+          "agentsmith_management": "native",
+          "notes": "doctor --agent reads the rules, skills, plugin files, policy pin and configuration from disk. It does not start the tool."
+        },
+        "lifecycle": {
+          "client_support": "supported",
+          "agentsmith_management": "native",
+          "notes": "Install and uninstall manage projects and the Hermes home. Hermes rewrites its configuration, so the last uninstall step is often a printed command. agentsmith update does not manage it."
+        }
+      },
+      "operating_systems": {
+        "targets": ["macos", "linux"],
+        "constraints": ["Hermes drops a whole AGENTS.md when a comment in it looks like a hidden instruction.", "Only macOS was observed."]
+      },
+      "local_models": {
+        "client_support": "supported",
+        "providers": ["other-openai-compatible"],
+        "notes": "Observed only with a local stub that plays fixed tool calls; no scenario with a real model has run."
+      },
+      "evidence": [
+        {
+          "type": "fixture",
+          "scope": "install, dry run, doctor, uninstall and both guard plugin contracts",
+          "artifact": null,
+          "client_version": null,
+          "verified_at": null
+        },
+        {
+          "type": "observed",
+          "scope": "macOS run with a local stub model, not a real one: rules in the prompt, skills listed, guard plugin loaded, denied calls blocked, a normal call run, calls blocked when the guard's Python was missing or hung",
+          "artifact": null,
+          "client_version": "1.1.1",
+          "verified_at": "2026-12-25"
+        }
+      ]
+    }
   ]
 }

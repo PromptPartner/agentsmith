@@ -118,7 +118,10 @@ reports `NOT READY` for the supplied partial-check fixture.
 
 Use `agentsmith verify --record <directory>` when the command evidence must survive the terminal
 session. The optional receipt starts in `running`, is replaced atomically after each phase, and
-finishes as `passed`, `failed`, or `error`. It records the config hash, Git/platform context,
+finishes as `passed`, `failed`, `not-proven` or `error`. `not-proven` means that nothing failed, but a
+[pack's phase](34-artifact-audit.md#pack-manifest) could not prove its result; it is not a pass, and
+`verify` ends with exit 3. When a phase fails, `verify` ends with that phase's exit code, or with 1
+if the phase itself ended with 3. It records the config hash, Git/platform context,
 selected filter, phase timing and exit codes, plus SHA-256 hashes of deterministic UTF-8 stdout and
 stderr sidecars. Secret-shaped text is replaced before it reaches either the terminal or disk.
 The destination must not already exist, so a later run cannot silently rewrite earlier evidence.
@@ -131,7 +134,9 @@ lock in the worktree's own Git directory, because two gates at once (two agents,
 manual run) interleave fixtures and receipts. A second gate fails at once with exit status 2 and
 names the holder's process ID and start time; `--wait` waits instead. A lock left by a process that
 no longer runs is reclaimed. A gate that the holder itself starts, such as a phase that runs a
-gate, shares the holder's lock.
+gate, shares the holder's lock. Where the Git directory cannot be written, as in Codex's command
+sandbox, `agentsmith verify` says so and holds `.harness/verify.lock` instead. Every gate looks at
+both places, so the two kinds of gate do not run together either.
 
 A command receipt proves only the deterministic phases it captured. Browser screenshots, videos,
 manual assertions, deployed-service checks, and other runtime or visual evidence stay separate;

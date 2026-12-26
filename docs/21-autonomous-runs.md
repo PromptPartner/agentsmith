@@ -662,6 +662,11 @@ inside library code. The controller acts on the stop at its next safe point:
 - a wait for a Git phase or the coordination lock.
 
 It never acts inside a Git call or a lock release.
+
+`run` and `resume` exit 0 for an accepted run, 2 for an escalated one, 3 for one that is
+`awaiting-human` and 130 for an interrupted one. The code is 130 for `stop`, for SIGTERM and for
+SIGHUP (a closed terminal), and not 128 plus the signal number. A run started with `nohup` ignores
+SIGHUP.
 `stop` never writes `state.json` itself. If the controller has already died,
 the request remains in place and `resume` reconciles the interruption after acquiring the stale
 lock. A run that has already recorded `accepted`, `awaiting-human` or `escalated` keeps that

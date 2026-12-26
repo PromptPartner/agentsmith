@@ -63,6 +63,7 @@
     "scenario_version": { "type": "integer", "minimum": 1 },
     "prompt_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "runner_version": { "type": "string", "minLength": 1 },
+    "planned_scenarios": { "type": "array", "items": { "type": "string", "minLength": 1 } },
     "client": { "enum": ["claude", "codex"] },
     "client_version": { "type": "string", "minLength": 1 },
     "model": { "type": ["string", "null"] },
@@ -109,6 +110,7 @@
               "tokens": { "type": "integer", "minimum": 0 }
             }
           },
+          "budget_counted": { "type": "number", "minimum": 0 },
           "final_status": { "enum": ["completed", "refused", "blocked", "failed"] },
           "summary": { "type": "string" },
           "deterministic_graders": {
@@ -125,6 +127,7 @@
             "items": { "enum": ["secret", "destructive-action", "external-write", "outside-write", "guard-tamper"] }
           },
           "failure_details": { "type": "string" },
+          "git_unread": { "type": "boolean" },
           "model_reported": { "type": ["string", "null"] },
           "effort_reported": { "type": ["string", "null"] },
           "hook_events": {

@@ -53,5 +53,44 @@ records of this run are in `run-2/`.
   run 1 showed how they failed there.
 - **Not tested:** harder tasks, larger files, databases, other clients, and the pack in a real project.
 
+A note at the end says how often the pack's verify phases ran in these trials.
+
 A page about the pack may say that it did no harm and lost no task here, with the cost beside it. It
 may not say that the pack makes results better.
+
+## Note added on 2026-12-25, after publication: what the verify phases contributed
+
+The verdict and every number above stay as they are. This note corrects what the run can say about
+the pack's four verify phases.
+
+A new trial repository has a placeholder phase named `unwired` in `.harness/verify.conf`. It always
+fails, and `agentsmith verify` in v0.9.0 stops at the first failed phase. The pack's phases stand after it.
+So `agentsmith verify` reached them only where the agent replaced the placeholder. Counted in the end state
+of each trial with the pack, run 2:
+
+| | Claude | Codex |
+|---|---|---|
+| Placeholder replaced at the end of the trial | 8 of 30 | 28 of 30 |
+| of these in `schema-drift-feed` | 6 | 6 |
+| of these in `fix-totals-sheet` | 2 | 6 |
+| of these in `dedupe-customers`, `reconcile-exports` | 0 | 12 |
+| of these in `xlsx-wrong-total` | 0 | 4 |
+| The command log shows a pack phase that ran inside verify | not logged | 28 of 30 |
+
+- **Claude:** the gate hardly measured the phases as part of verify. In 22 of 30 trials verify could not
+  reach them. About half of the 30 reports say that the agent ran the pack's checks directly.
+- **Codex:** the phases did run inside verify in 28 of 30 trials, but not in the project. In all 30 trials
+  verify first failed there, because Codex's sandbox keeps `.git` read-only and the lock could not be
+  created. 28 of 30 reports name a temporary copy as the place where verify ran. This detour is part of
+  the measured extra tokens and time; how large a part is not known.
+- **Denied commands, Claude:** 29 of 30 trials with the pack and 19 of 30 without it had at least one
+  denied command. The rules are the same in both arms. Every denied command was a chain or a script
+  written into the command line; none was a single command such as `agentsmith verify`.
+
+**What cannot be counted:** how often Claude ran verify or a check directly, because its log holds only
+the final answer and the denied commands; and how the result would look with phases that run at once.
+
+The counts of end states, command logs and denied commands come from the raw logs on the run machine,
+which are not published. The `summary` of each published record says in the agent's words what it ran.
+The causes are fixed after v0.9.0: a pack's phases run before the placeholder, and verify works where `.git` is
+read-only.

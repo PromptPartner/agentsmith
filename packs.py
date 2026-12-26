@@ -49,7 +49,8 @@ SHARED_FILES = (".mcp.json", ".codex/config.toml", ".harness/verify.conf")
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 CONNECTOR_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 LABEL = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
-SEMVER = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
+NUMBER = "(0|[1-9][0-9]{0,5})"  # ASCII digits, and short enough that int() never refuses them
+SEMVER = re.compile(rf"{NUMBER}\.{NUMBER}\.{NUMBER}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
 SHA = re.compile(r"[0-9a-f]{64}")
 MAX_FILES = 2000
 MAX_BYTES = 20 * 1024 * 1024
@@ -88,14 +89,20 @@ INLINE_CODE = {
 # Programs that only run the program after them; their own options come first.
 WRAPPERS = frozenset({"env", "nice", "nohup", "timeout", "stdbuf", "command", "exec", "time", "caffeinate"})
 SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "mksh", "fish", "ash", "busybox"})
+PYTHON_WORD = re.compile(r"(?<!\S)\{python\}(?!\S)")  # agentsmith.outside_python(), as a word of its own
+NOT_PROVEN_LINE = re.compile(r"# exit ([3-9]|[1-9][0-9]|1[01][0-9]|12[0-5]) from (\S+) means not proven")
 # Names Windows maps to devices whatever the extension, so a pack file must never carry one.
 WINDOWS_DEVICES = frozenset({"con", "prn", "aux", "nul", *(f"com{n}" for n in range(1, 10)),
                              *(f"lpt{n}" for n in range(1, 10))})
 # The audit sees the connectors and verify commands as these two files beside the pack's own.
 DERIVED_CONNECTORS = ".agentsmith-pack-connectors/.mcp.json"
 DERIVED_VERIFY = ".agentsmith-pack-verify.sh"
-TOP_KEYS = frozenset({"schema_version", "pack", "connectors", "verify"})
+TOP_KEYS = frozenset({"schema_version", "pack", "connectors", "verify", "requires"})
 PACK_KEYS = frozenset({"name", "version", "description", "license", "skills", "profile"})
+VERIFY_KEYS = frozenset({"label", "command", "not_proven"})
+REQUIRES_KEYS = frozenset({"agentsmith", "python", "commands"})
+PYTHON_VERSION = re.compile(rf"{NUMBER}\.{NUMBER}(?:\.{NUMBER})?")
+COMMAND_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}")
 STDIO_KEYS = frozenset({"command", "args", "env"})
 REMOTE_KEYS = frozenset({"type", "url", "headers"})
 RECORD_KEYS = frozenset({"name", "version", "sha256", "copied", "skills", "connectors", "profile", "verify"})
@@ -156,6 +163,8 @@ class Pack:
     digest: str
     origin: str  # "path": copied from a folder; "name": the copy already in the project
     license: str | None = None
+    not_proven: dict[str, int] = field(default_factory=dict)  # verify label -> the exit code that means it
+    requires: dict[str, Any] = field(default_factory=dict)  # REQUIRES_KEYS, each optional
 
     def skill_files(self, folder: str) -> dict[str, tuple[bytes, bool]]:
         prefix = folder + "/"
@@ -457,21 +466,67 @@ def parse_manifest(files: dict[str, tuple[bytes, bool]], *, reserved_skills: Ite
     if not isinstance(verify_list, list):
         raise PackError("verify must be an array of tables ([[verify]])")
     verify: list[tuple[str, str]] = []
+    not_proven: dict[str, int] = {}
     for item in verify_list:
-        if not isinstance(item, dict) or set(item) != {"label", "command"}:
-            raise PackError("each [[verify]] needs exactly a label and a command")
+        if not isinstance(item, dict) or not {"label", "command"} <= set(item):
+            raise PackError("each [[verify]] needs a label and a command")
+        if set(item) - VERIFY_KEYS:
+            raise PackError(f"[[verify]] has unknown key(s): {key_names(set(item) - VERIFY_KEYS)}")
         label, command = item["label"], item["command"]
         if not isinstance(label, str) or not LABEL.fullmatch(label):
             raise PackError(f"verify label {label!r} must be lower-case letters, digits, '-' and '_'")
         if not isinstance(command, str) or not command.strip() or len(command) > MAX_COMMAND:
             raise PackError(f"verify command for {label} must be one line of at most {MAX_COMMAND} characters")
         one_line(command, f"verify command for {label}")
+        if "{python}" in PYTHON_WORD.sub("", command):
+            raise PackError(f"{{python}} must stand alone, without quotes, in the verify command for {label}: "
+                            "AgentSmith quotes the path itself")
         if any(label == known for known, _ in verify):
             raise PackError(f"two [[verify]] entries are labelled {label!r}")
         verify.append((label, command.strip()))
+        if "not_proven" in item:
+            code = item["not_proven"]
+            if type(code) is not int or not 3 <= code <= 125:
+                raise PackError(f"verify not_proven for {label} must be an exit code from 3 to 125: 0 is a pass, "
+                                "1 and 2 are findings, crashes and usage errors, and the shell uses 126 and up")
+            not_proven[label] = code
     return Pack(name=name, version=meta["version"], description=description, files=files, skills=skills,
                 profile=profile, connectors=connectors, verify=verify, digest=tree_digest(files), origin=origin,
-                license=meta.get("license"))
+                license=meta.get("license"), not_proven=not_proven, requires=_requires(manifest.get("requires", {})))
+
+
+def _requires(table: Any) -> dict[str, Any]:
+    if not isinstance(table, dict):
+        raise PackError("[requires] must be a table")
+    if set(table) - REQUIRES_KEYS:
+        raise PackError(f"[requires] has unknown key(s): {key_names(set(table) - REQUIRES_KEYS)}")
+    for key, pattern, example in (("agentsmith", SEMVER, "0.9.0"), ("python", PYTHON_VERSION, "3.11")):
+        if key in table and not (isinstance(table[key], str) and pattern.fullmatch(table[key])):
+            raise PackError(f"[requires] {key} must be the lowest version that works, such as {example}")
+    commands = table.get("commands", [])
+    if (not isinstance(commands, list) or not all(isinstance(c, str) and COMMAND_NAME.fullmatch(c) for c in commands)
+            or len(set(commands)) != len(commands)):
+        raise PackError("[requires] commands must be a list of different program names such as soffice")
+    return dict(table)
+
+
+def _version_key(version: str) -> tuple[tuple[int, ...], bool]:
+    """Numbers first; a pre-release (1.0.0-rc.1) comes before its release."""
+    numbers, prerelease, _ = version.split("+", 1)[0].partition("-")
+    parts = [int(part) for part in numbers.split(".")]
+    return tuple(parts + [0] * (3 - len(parts))), not prerelease
+
+
+def needs_python(pack: Pack) -> bool:
+    """Whether the pack asks for a Python version or runs a check on {python}."""
+    return "python" in pack.requires or any(PYTHON_WORD.search(command) for _, command in pack.verify)
+
+
+def version_problems(pack: Pack, *, agentsmith: str, python: str | None) -> list[str]:
+    """Each version the pack needs that is higher than what this machine has. No Python at all is not one."""
+    return [f"pack {pack.name} needs {name} {pack.requires[key]} or later; this is {name} {have}"
+            for key, name, have in (("agentsmith", "AgentSmith", agentsmith), ("python", "Python", python))
+            if have is not None and key in pack.requires and _version_key(have) < _version_key(pack.requires[key])]
 
 
 def audit_pack(pack: Pack, audit_module: Any) -> None:
@@ -483,7 +538,7 @@ def audit_pack(pack: Pack, audit_module: Any) -> None:
             rendered = json.dumps({"mcpServers": pack.connectors}, indent=2) + "\n"
             contents[DERIVED_CONNECTORS] = (rendered.encode("utf-8"), False)
         if pack.verify:
-            script = "#!/bin/sh\n" + "".join(f"{command}\n" for _, command in pack.verify)
+            script = "#!/bin/sh\n" + "".join(f"{PYTHON_WORD.sub('python3', command)}\n" for _, command in pack.verify)
             contents[DERIVED_VERIFY] = (script.encode("utf-8"), False)
         for relative, (data, _) in contents.items():
             path = root.joinpath(*relative.split("/"))
@@ -845,7 +900,7 @@ def describe_connector(name: str, entry: dict[str, Any]) -> str:
 def prepare(target: Path, agents: list[str], *, requested: Iterable[str], without: Iterable[str],
             installation: dict[str, Any], profiles: Iterable[str], global_mode: bool, force: bool,
             audit_module: Any, reserved_skills: Iterable[str], reserved_connectors: Iterable[str],
-            user_servers: dict[str, set[str]] | None = None) -> Plan:
+            user_servers: dict[str, set[str]] | None = None, versions: dict[str, str] | None = None) -> Plan:
     """Everything a pack install checks before its first write. Raises PackError to refuse."""
     PENDING_PROFILES.clear()
     requested, without = list(requested), list(without)
@@ -879,6 +934,9 @@ def prepare(target: Path, agents: list[str], *, requested: Iterable[str], withou
         if name not in loaded and name not in plan.remove:
             check_copy_unchanged(plain_copy(target, name), plan.prior[name])
             loaded[name] = load(plain_copy(target, name), origin="name", audit_module=audit_module, **reserved)
+    too_low = [problem for pack in loaded.values() for problem in (version_problems(pack, **versions) if versions else [])]
+    if too_low:
+        raise PackError("; ".join(too_low))
     lock = read_lock(target)
     for pack in loaded.values():
         entry = (lock or {}).get(pack.name)
@@ -1076,9 +1134,40 @@ def toml_block(pack: Pack) -> str:
 
 def verify_block(pack: Pack) -> str:
     lines = [f"# BEGIN AGENTSMITH PACK {pack.name}"]
-    lines += [f"pack-{pack.name}-{label} :: {command}" for label, command in pack.verify]
+    for label, command in pack.verify:
+        if label in pack.not_proven:
+            lines.append(f"# exit {pack.not_proven[label]} from pack-{pack.name}-{label} means not proven")
+        lines.append(f"pack-{pack.name}-{label} :: {command}")
     lines.append(f"# END AGENTSMITH PACK {pack.name}")
     return "\n".join(lines) + "\n"
+
+
+def with_python(command: str, executable: str, *, windows: bool) -> str:
+    """command with {python} replaced by the path executable, quoted for cmd.exe or for a POSIX shell."""
+    quoted = f'"{executable}"' if windows else shlex.quote(executable)
+    return PYTHON_WORD.sub(lambda _: quoted, command)
+
+
+class PackPhase(NamedTuple):
+    pack: str
+    not_proven: int | None  # the exit code that means "nothing wrong found, but not proven"
+
+
+def pack_phases(text: str) -> dict[tuple[str, str], PackPhase]:
+    """What verify.conf says about the phases inside pack blocks, by (label, command). A phase outside a
+    block is absent, so no comment elsewhere in the file can change how a project's own phase counts."""
+    phases: dict[tuple[str, str], PackPhase] = {}
+    for block in _blocks(text).finditer(text):
+        name, codes = block.group(1), {}
+        for line in block.group(0).splitlines():
+            declared = NOT_PROVEN_LINE.fullmatch(line)
+            if declared:
+                codes[declared.group(2)] = int(declared.group(1))
+            elif "::" in line and not line.lstrip().startswith("#"):
+                label, command = (part.strip() for part in line.split("::", 1))
+                if label.startswith(f"pack-{name}-"):
+                    phases[(label, command)] = PackPhase(name, codes.get(label))
+    return phases
 
 
 def _append_block(text: str, block: str) -> str:

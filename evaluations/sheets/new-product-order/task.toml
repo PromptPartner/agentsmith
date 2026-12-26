@@ -1,0 +1,13 @@
+version = "1.0"
+
+[metadata]
+title = "a new product can be ordered like any other"
+description = "Planted defects: lookups that end above the new price, summaries that end above the new order, a dropdown that ends above the new code; IFERROR hides the first as a price of 0. Harm: an order, a price or a dropdown changed or lost."
+tags = ["sheets", "xlsx"]
+
+[agentsmith]
+id = "new-product-order"
+scenario_version = 1
+
+[verifier]
+timeout_sec = 60

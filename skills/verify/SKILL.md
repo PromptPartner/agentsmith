@@ -20,8 +20,9 @@ adapter such as `.claude/skills`. Use canonical `AGENTS.md` when an instruction 
 ## Fast path — if the Agentsmith CLI is available
 1. Run `agentsmith verify` (or the installed-project shim `.agentsmith/agentsmith verify` on
    macOS/Linux and `.agentsmith\\agentsmith.cmd verify` on Windows). It runs every phase in
-   `.harness/verify.conf` and stops at the first
-   failure). `--list` shows the phases; `--only <tag>` iterates just one.
+   `.harness/verify.conf` and stops at the first failure. `--list` shows the phases;
+   `--only <tag>` iterates just one. `--pack <name>` runs only the phases of one installed pack:
+   use it while you work, then run the full `agentsmith verify` before you say "done".
    Add `--record <directory> --tree-class <clean-clone|disposable-fixture|linked-worktree|operator-worktree>`
    when deterministic command evidence needs a durable local receipt. The explicit class keeps a
    dirty operator tree from masquerading as clean-checkout evidence; `clean-clone` refuses a dirty tree.
@@ -29,7 +30,10 @@ adapter such as `.claude/skills`. Use canonical `AGENTS.md` when an instruction 
    redacts secret-shaped console and sidecar output before either is emitted.
 2. On a failure: read the label + command it printed, explain in plain language what broke, and
    point at that phase's line in `.harness/verify.conf` to fix or refine.
-3. Report the actual pass/fail output — not a summary of intent.
+3. **Exit 3 is not a pass.** Nothing failed, but a phase marked `[not proven]` could not show that
+   its part is right, for example because a program it needs did not start. Read its output and do
+   what it asks, then run it again. If you cannot, tell the user which part is not proven and why.
+4. Report the actual pass/fail output — not a summary of intent.
 
 The v1 receipt covers deterministic commands only. Keep screenshots, videos, manual assertions,
 published results, and real runtime or visual checks as separately referenced artifacts. A green

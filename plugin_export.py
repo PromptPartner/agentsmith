@@ -118,6 +118,9 @@ def build(pack: packs.Pack, audit_module: Any) -> Plugin:
     for label, _ in pack.verify:
         plugin.not_carried.append(f"verify phase {label}; a plugin has no place for checks, so nothing runs it")
 
+    if pack.requires:
+        plugin.not_carried.append("[requires]; a plugin has no place for it, so name what the pack needs in its README")
+
     servers: dict[str, Any] = {}
     for name, connector in pack.connectors.items():
         entry = server_entry(name, connector)

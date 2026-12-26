@@ -21,6 +21,9 @@
 #   lint       :: <your lint command>
 #   links      :: <your link/spell/render check>
 # Lines starting with # and blank lines are ignored. See verify.conf.example.
+#
+# A phase that a pack added may need `agentsmith verify`: only that runner fills in {python} and
+# knows the exit code for "not proven". This script then stops before the first phase and says so.
 
 set -euo pipefail
 
@@ -39,7 +42,7 @@ ONLY=""
 LIST_ONLY=false
 WAIT=false
 
-usage() { sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -59,15 +62,21 @@ if [ ! -f "$CONF" ]; then
 fi
 
 # Parse "Label :: command" lines (skip comments/blanks).
-LABELS=(); CMDS=()
-while IFS= read -r line; do
+LABELS=(); CMDS=(); IN_PACK=false; DECLARED="|"; NEEDS_CLI=""
+while IFS= read -r line || [ -n "$line" ]; do
   [ -z "${line//[[:space:]]/}" ] && continue
+  case "$line" in
+    "# BEGIN AGENTSMITH PACK "*) IN_PACK=true ;;
+    "# END AGENTSMITH PACK "*) IN_PACK=false ;;
+    "# exit "*" from "*" means not proven") name="${line#*" from "}"; DECLARED="$DECLARED${name%" means not proven"}|" ;;
+  esac
   case "$line" in \#*) continue ;; esac
   label="${line%%::*}"; cmd="${line#*::}"
   label="$(echo "$label" | sed 's/[[:space:]]*$//;s/^[[:space:]]*//')"
   cmd="$(echo "$cmd" | sed 's/^[[:space:]]*//')"
   [ -z "$cmd" ] && continue
   if [ -n "$ONLY" ] && [[ "$label" != *"$ONLY"* ]]; then continue; fi
+  if $IN_PACK && { [[ " $cmd " == *" {python} "* ]] || [[ "$DECLARED" == *"|$label|"* ]]; }; then NEEDS_CLI="$NEEDS_CLI $label"; fi
   LABELS+=("$label"); CMDS+=("$cmd")
 done < "$CONF"
 
@@ -83,6 +92,12 @@ if $LIST_ONLY; then
   echo "${BOLD}Configured phases:${RESET}"
   for i in "${!LABELS[@]}"; do printf '  %d. %s :: %s\n' "$((i+1))" "${LABELS[$i]}" "${CMDS[$i]}"; done
   exit 0
+fi
+
+if [ -n "$NEEDS_CLI" ]; then
+  echo "${RED}verify.sh: these pack phases need \`agentsmith verify\`:$NEEDS_CLI. Nothing ran, so this is not a pass.${RESET}"
+  echo "${YELLOW}Run \`agentsmith verify\` (or .agentsmith/agentsmith verify), or one phase of your own with --only.${RESET}"
+  exit 2
 fi
 
 # Hooks, `git rebase --exec` and wrappers export Git's repository variables (`git rev-parse
@@ -124,6 +139,17 @@ if [ "${AGENTSMITH_VERIFY_LOCK:-}" != "$LOCK" ]; then
     sleep 1
   done
   trap 'rm -f "$LOCK"' EXIT
+  # A gate in a sandbox that cannot write to the Git folder holds this lock instead.
+  SPARE="$ROOT_DIR/.harness/verify.lock"
+  while [ "$LOCK" != "$SPARE" ] && [ -f "$SPARE" ]; do
+    pid="$(sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' "$SPARE" 2>/dev/null || true)"
+    if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then break; fi
+    if ! $WAIT; then
+      echo "${RED}verify.sh: another verification gate is running in this worktree: pid $pid ($SPARE); wait for it to finish, or pass --wait${RESET}"
+      exit 2
+    fi
+    sleep 1
+  done
   export AGENTSMITH_VERIFY_LOCK="$LOCK"
 fi
 

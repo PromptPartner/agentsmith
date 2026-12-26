@@ -26,14 +26,15 @@ jobs:
     # Windows runs took 21-30 minutes in October 2026, and four hit a 30-minute cap mid-step; by
     # November they took 26-41 (p50 35). The work-graph lifecycle now runs in windows-work-graph.
     # macOS took 15-19 minutes in December 2026 and one slow runner hit the old 20-minute cap.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 45 || 30 }}
+    # macOS reached 30 minutes with the OpenClaw, Hermes and spreadsheet tests (2026-12-26).
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 30 || 45 }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
       - name: Python core compiles
-        run: python -m py_compile agentsmith.py project_memory.py config_audit.py ci_watch.py factory.py risk_map.py lenses.py inbox.py work_graph.py scripts/_fixture_git.py scripts/test-fixture-git-env.py native_launcher.py windows_verifier_sandbox.py evaluate.py config/statusline.py scripts/autonomous-run.py scripts/test-windows-verifier-sandbox.py scripts/first-loop-release-evidence.py scripts/work-graph-release-evidence.py scripts/generate-first-loop-proof.py scripts/test-agent-conformance.py scripts/test-guided-install.py scripts/test-autonomous-state.py scripts/test-autonomous-graph-base.py scripts/test-work-graph-contracts.py scripts/test-work-graph-status.py scripts/test-work-graph-dispatch.py scripts/test-work-graph-cli-surface.py scripts/test-work-graph-release-evidence.py scripts/test-doctor.py scripts/test-scaffolds.py scripts/test-evaluate.py scripts/test-first-verified-loop-contracts.py scripts/test-secret-scan.py scripts/test-statusline.py scripts/test-tracker-consent.py scripts/test-update.py scripts/test-installer-safety.py scripts/test-rule-tiers.py scripts/test-verify-receipts.py scripts/test-ci-watch.py scripts/test-deliver.py scripts/test-replay-evidence.py scripts/test-run-shape.py scripts/test-factory.py scripts/test-hidden-and-rework.py scripts/test-risk-map.py scripts/test-lenses.py scripts/test-inbox.py compatibility/test_registry.py guard_core.py guard.py scripts/test-guard.py guard_install.py scripts/test-guard-install.py artifact_audit.py scripts/test-artifact-audit.py office_checks.py scripts/test-office-checks.py eval_stats.py scripts/test-eval-stats.py eval_scenarios.py scripts/test-eval-scenarios.py checks.py scripts/test-checks.py scripts/test-subprocess-encoding.py eval_skills.py scripts/test-eval-skills.py packs.py scripts/test-packs.py scripts/test-data-scenarios.py scripts/_data_workbook.py plugin_export.py scripts/test-plugin-export.py
+        run: python -m py_compile agentsmith.py project_memory.py config_audit.py ci_watch.py factory.py risk_map.py lenses.py inbox.py work_graph.py scripts/_fixture_git.py scripts/test-fixture-git-env.py native_launcher.py windows_verifier_sandbox.py evaluate.py config/statusline.py scripts/autonomous-run.py scripts/test-windows-verifier-sandbox.py scripts/first-loop-release-evidence.py scripts/work-graph-release-evidence.py scripts/generate-first-loop-proof.py scripts/test-agent-conformance.py scripts/test-guided-install.py scripts/test-autonomous-state.py scripts/test-autonomous-graph-base.py scripts/test-work-graph-contracts.py scripts/test-work-graph-status.py scripts/test-work-graph-dispatch.py scripts/test-work-graph-cli-surface.py scripts/test-work-graph-release-evidence.py scripts/test-doctor.py scripts/test-scaffolds.py scripts/test-evaluate.py scripts/test-first-verified-loop-contracts.py scripts/test-secret-scan.py scripts/test-statusline.py scripts/test-tracker-consent.py scripts/test-update.py scripts/test-installer-safety.py scripts/test-rule-tiers.py scripts/test-verify-receipts.py scripts/test-ci-watch.py scripts/test-deliver.py scripts/test-replay-evidence.py scripts/test-run-shape.py scripts/test-factory.py scripts/test-hidden-and-rework.py scripts/test-risk-map.py scripts/test-lenses.py scripts/test-inbox.py compatibility/test_registry.py guard_core.py guard.py scripts/test-guard.py guard_install.py scripts/test-guard-install.py artifact_audit.py scripts/test-artifact-audit.py office_checks.py scripts/test-office-checks.py eval_stats.py scripts/test-eval-stats.py eval_scenarios.py scripts/test-eval-scenarios.py checks.py scripts/test-checks.py scripts/test-subprocess-encoding.py eval_skills.py scripts/test-eval-skills.py packs.py scripts/test-packs.py scripts/test-data-scenarios.py scripts/_data_workbook.py plugin_export.py scripts/test-plugin-export.py scripts/test-sheet-scenarios.py scripts/_sheet_workbooks.py assistant_targets.py scripts/test-assistants.py scripts/smoke-standalone-pack.py
       - name: Registry schema and contract
         run: python compatibility/test_registry.py
       - name: Strict cross-platform conformance
@@ -162,6 +163,10 @@ jobs:
         run: python scripts/test-eval-skills.py
       - name: Plugin export layout, refusals and what is not carried
         run: python scripts/test-plugin-export.py
+      - name: Spreadsheet scenarios grade their oracles, traps and unsafe runs
+        run: python scripts/test-sheet-scenarios.py
+      - name: OpenClaw and Hermes install, doctor, uninstall and guard plugins
+        run: python scripts/test-assistants.py
 
   # The Windows work-graph lifecycle took about 14 of the Windows compatibility job's 26-41 minutes
   # (p50 35, cap 45). It runs here in parallel, with the same checks; only its job is new.
@@ -329,8 +334,9 @@ jobs:
   posix-guardrails:
     name: existing guardrails (Ubuntu)
     runs-on: ubuntu-latest
-    # 15, not 10: the guard mutation sweep adds about a minute (38 seconds locally, 2026-12-02).
-    timeout-minutes: 15
+    # The guard mutation sweep is most of this job: one by one, its mutants took over 13 minutes (2026-12-26),
+    # so it runs in three parts at once.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
@@ -362,4 +368,4 @@ jobs:
           python3 scripts/test-replay-evidence.py
           python3 scripts/test-run-shape.py
           python3 scripts/test-hidden-and-rework.py
-          python3 scripts/test-guard-mutations.py
+          python3 scripts/test-guard-mutations.py --jobs 3

@@ -45,7 +45,8 @@ helpers and managed hooks native on macOS, Linux, and Windows without Git Bash o
   be overwritten.
 - `--with-guard` checks every Claude Code, Codex and FreeHand tool call before it runs. It blocks
   destructive Git, writes outside the project, secret reads and changes to the guard itself, and it
-  blocks the call when it cannot check it. It is a tripwire, not a boundary: a command it cannot see
+  blocks the call when it cannot check it. [OpenClaw and Hermes](37-personal-assistants.md) are
+  experimental, and for them the rule against writes outside the project is off. It is a tripwire, not a boundary: a command it cannot see
   through passes, and the sandbox is what stops it. Off by default; `--without-guard` removes it and
   puts the settings files back. See [the tool-call guard](../hooks/README.md#tool-call-guard).
 - Omitted `--safety` maps native clients to cautious approval/workspace settings;
@@ -67,7 +68,7 @@ emulate hooks or MCP to make matrix cells green.
 | `agentsmith profiles list [--json]` | List the shipped work profiles from their source files and name each verification preset. |
 | `agentsmith profiles recommend [--target <path>] [--json]` | Rank deterministic profile choices from repository evidence without calling a model or changing files. |
 | `agentsmith profiles switch --target <path> --profile <name[,name...]> [--dry-run]` | Preview or update only managed instructions and the existing profile selection; preserve foreign instruction bytes and custom verification. |
-| `agentsmith verify [--wait] [--record <directory> --tree-class <class>]` | Run `.harness/verify.conf`, one gate per worktree at a time; optionally retain a redacted receipt naming the tested tree and tree class. |
+| `agentsmith verify [--pack <name>] [--wait] [--record <directory> --tree-class <class>]` | Run `.harness/verify.conf`, one gate per worktree at a time; `--pack` runs one installed pack's phases only; optionally retain a redacted receipt naming the tested tree and tree class. |
 | `agentsmith verify discover [--target <path>] [--json] [--save <plan>]` | Build a read-only, schema-v1 coverage plan from allow-listed detectors; repository commands and hint bodies are never run. |
 | `agentsmith verify apply --plan <plan> [--target <path>] [--dry-run]` | Preview or apply a current target-bound plan, preserving foreign config and backing up changed bytes. |
 | `agentsmith handoff` | Scaffold durable session memory with branch/HEAD/dirty facts. |
@@ -117,7 +118,7 @@ surface stays small.
 | `agentsmith ci watch --pr <n>\|--sha <sha> [--json]` | Report-only watch of a commit's GitHub runs, ending in one named state with an exit code ([CI watch](30-ci-watch.md)). |
 | `agentsmith factory readiness\|numbers\|sweep\|export\|defect add\|minutes add` | Derived readiness checks, the six numbers and the rework and review numbers (rework causes, the making and verifying spend split, budget stops, approval theatre, lens addressed rate) for autonomous work, and `sweep`: one read-only pass that lists stalled runs, runs waiting on you and runs past their round cap, with an exit status for cron or launchd; read-only except export and the operator logs ([factory readiness](31-factory-readiness.md)). |
 | `agentsmith factory intake <issue> [--verdict ...] [--draft-spec <path>]` | Read one GitHub issue (read only), remove hidden text, label it untrusted, and record your verdict locally; optionally write a `status: draft` spec. Nothing is posted to the issue ([intake](31-factory-readiness.md#intake)). |
-| `agentsmith export plugin PACK --output FOLDER` | Not public yet. Audit a pack and write its skills and connectors as an Agent Plugins folder; the output names what a plugin cannot carry ([plugin export](36-plugin-export.md)). |
+| `agentsmith export plugin PACK --output FOLDER` | Experimental. Audit a pack and write its skills and connectors as an Agent Plugins folder; the output names what a plugin cannot carry ([plugin export](36-plugin-export.md)). |
 
 The [First Verified Loop public proof](demos/first-verified-loop/README.md) exercises the portable
 status, verification, receipt, handoff, and resume commands together. Its lifecycle artifacts also

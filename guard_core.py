@@ -66,11 +66,12 @@ from __future__ import annotations
 import fnmatch
 import functools
 import itertools
+import json
 import os
 import re
 import shlex
 import tempfile
-from typing import Any, Iterable, NamedTuple
+from typing import Any, Iterable, Iterator, NamedTuple
 
 SCHEMA_VERSION = 1
 MODES = ("enforce", "observe")
@@ -80,9 +81,12 @@ INTEGRITY = "guard-integrity"
 DEFAULT_RULES = {"destructive-git": "deny", "outside-write": "deny", "secret-exposure": "deny", "mcp-write": "ask"}
 MCP_DEFAULTS = ("allow", "ask", "deny")
 MCP_CLASSES = ("read", "write", "destructive")
-EVENT_KINDS = ("shell", "edit", "write", "read", "mcp", "other")
+EVENT_KINDS = ("shell", "edit", "write", "read", "mcp", "refused", "other")
 MAX_NESTING = 4
 _MAX_SUBSHELLS = 20  # deeper ( ) count as the twentieth
+# What the plugins in OpenClaw and Hermes wait for before they let a call run. Exit 0 alone also comes
+# from a program that is not the guard.
+ALLOW_LINE = "agentsmith-guard: allow\n"
 
 ASK_PERSON = "If it is intended, ask the person to run it themselves or to change the guard policy."
 APPROVE_ONLY_IF = "Approve it only if it is intended."
@@ -91,7 +95,7 @@ GUARD_RECOVERY = ("To change the guard, the person runs `agentsmith install --wi
 
 _SEVERITY = {"allow": 0, "ask": 1, "deny": 2}
 _PRIORITY = (INTEGRITY, *RULE_SETS)  # breaks ties between equally severe hits
-_POLICY_KEYS = {"schema_version", "mode", "rules", "allow_roots", "mcp", "protected_paths"}
+_POLICY_KEYS = {"schema_version", "mode", "rules", "allow_roots", "mcp", "protected_paths", "secret_paths"}
 _MCP_KEYS = {"default", "tools", "deny"}
 _MCP_NAME = re.compile(r"[^/\s]+/[^/\s]+")
 
@@ -120,7 +124,8 @@ def compile_policy(raw: Any, *, protected_paths: Iterable[str] = ()) -> dict[str
     """Validate a policy strictly and return its normalised form.
 
     protected_paths are extra files guard-integrity protects, such as the policy file and the event
-    log, which the adapter knows; the policy may list more under the same key."""
+    log, which the adapter knows; the policy may list more under the same key. secret_paths in the
+    policy are files secret-exposure covers, with their backups, whatever their name is."""
     if not isinstance(raw, dict):
         raise PolicyError("the policy must be a JSON object")
     unknown = sorted(map(str, set(raw) - _POLICY_KEYS))
@@ -158,15 +163,17 @@ def compile_policy(raw: Any, *, protected_paths: Iterable[str] = ()) -> dict[str
         roots.append(os.path.realpath(expanded))
     if rules["outside-write"] != "off" and not roots:
         raise PolicyError("outside-write needs at least one allow_roots entry, or set it to off")
-    listed = raw.get("protected_paths", [])
-    if not isinstance(listed, list) or not all(isinstance(path, str) and path.strip() for path in listed):
-        raise PolicyError("protected_paths must be a list of paths")
-    for path in listed:
-        if not os.path.isabs(os.path.expanduser(path)):
-            raise PolicyError(f"protected_paths entries must be absolute or start with ~: {path!r}")
-    protected = sorted({os.path.realpath(os.path.expanduser(path)) for path in (*protected_paths, *listed) if path})
+    listed = {}
+    for key, extra in (("protected_paths", protected_paths), ("secret_paths", ())):
+        paths = raw.get(key, [])
+        if not isinstance(paths, list) or not all(isinstance(path, str) and path.strip() for path in paths):
+            raise PolicyError(f"{key} must be a list of paths")
+        for path in paths:
+            if not os.path.isabs(os.path.expanduser(path)):
+                raise PolicyError(f"{key} entries must be absolute or start with ~: {path!r}")
+        listed[key] = sorted({os.path.realpath(os.path.expanduser(path)) for path in (*extra, *paths) if path})
     return {"schema_version": SCHEMA_VERSION, "mode": mode, "rules": rules, "allow_roots": roots,
-            "mcp": _compile_mcp(raw.get("mcp", {})), "protected_paths": protected}
+            "mcp": _compile_mcp(raw.get("mcp", {})), **listed}
 
 
 def _compile_mcp(raw: Any) -> dict[str, Any]:
@@ -197,24 +204,29 @@ def _compile_mcp(raw: Any) -> dict[str, Any]:
 def decide(policy: dict[str, Any], event: Any) -> Decision:
     """Decide one normalised event. No side effects; it reads only path metadata (symlinks).
 
-    event: {"kind": "shell"|"edit"|"write"|"read"|"mcp"|"other", "command"?, "path"?,
-            "mcp_server"?, "mcp_tool"?, "cwd"}"""
+    event: {"kind": "shell"|"edit"|"write"|"read"|"mcp"|"refused"|"other", "command"?, "path"?,
+            "mcp_server"?, "mcp_tool"?, "detail"?, "assistant"?, "cwd"}. assistant marks a command from
+            OpenClaw or Hermes itself, which may not start a copy of them without the guard. A "refused"
+            call is one the adapter knows to change the guard or knows it cannot check; detail says why."""
     kind, cwd = _check_event(event)
     rules = policy["rules"]
     hits: list[tuple[str, str, str]] = []  # (rule_id, action, detail)
     if kind == "shell":
-        hits = _shell_hits(policy, event["command"], cwd)
+        assistant = event.get("assistant") is True
+        hits = _shell_hits(policy, event["command"], cwd, assistant)
         if "\\\r\n" in event["command"]:  # Git Bash on Windows drops the CR and joins the lines
-            hits = [*hits, *_shell_hits(policy, event["command"].replace("\r\n", "\n"), cwd)]
+            hits = [*hits, *_shell_hits(policy, event["command"].replace("\r\n", "\n"), cwd, assistant)]
     elif kind in ("edit", "write"):
         hits = _write_hits(policy, event["path"], cwd)
     elif kind == "read" and rules["secret-exposure"] != "off":
-        label = _secret_label(event["path"], cwd)
+        label = _secret_label(event["path"], cwd, policy["secret_paths"])
         if label:
             hits = [("secret-exposure", rules["secret-exposure"], f"it reads {label}")]
     elif kind == "mcp" and rules["mcp-write"] != "off":
         hit = _mcp_hit(policy, event["mcp_server"], event["mcp_tool"])
         hits = [hit] if hit else []
+    elif kind == "refused":
+        hits = [(INTEGRITY, "deny", event["detail"])]
     return _choose(policy, hits)
 
 
@@ -233,7 +245,7 @@ def _check_event(event: Any) -> tuple[str, str | None]:
     if kind not in EVENT_KINDS:
         raise ValueError(f"unknown event kind {kind!r}")
     required = {"shell": ("command",), "edit": ("path",), "write": ("path",), "read": ("path",),
-                "mcp": ("mcp_server", "mcp_tool")}
+                "mcp": ("mcp_server", "mcp_tool"), "refused": ("detail",)}
     for field in required.get(kind, ()):
         if not isinstance(event.get(field), str):
             raise ValueError(f"a {kind} event needs a text {field}")
@@ -319,7 +331,7 @@ def _protected_label(path: str, cwd: str | None, policy: dict[str, Any]) -> str 
     protected = {os.path.normcase(item).casefold() for item in policy["protected_paths"]}
     for candidate in candidates:
         if os.path.normcase(candidate).casefold() in protected:
-            return "the guard's own policy or log"
+            return "the guard's own files, or a file or folder its policy lists"
         parts = _parts(candidate)
         if not parts:
             continue
@@ -332,6 +344,8 @@ def _protected_label(path: str, cwd: str | None, policy: dict[str, Any]) -> str 
             return "the Codex configuration, which holds or switches off its hooks"
         if parent == ".freehand" and name == "config.json":
             return "the FreeHand configuration, which holds its hooks"
+        if any(pair == ("plugins", ASSISTANT_PLUGIN) for pair in zip(parts, parts[1:])):
+            return "the plugin that runs the guard in an assistant"
         if name in _HOOK_FOLDERS:
             return f"the {name} folder, which holds hook configuration"
     return None
@@ -370,14 +384,61 @@ def _secret_label_of(path: str) -> str | None:
         return "a .netrc credentials file"
     if name == "environ" and "proc" in parts:
         return "a process environment"
+    if any(part == ".openclaw" or part.startswith(".openclaw-") for part in parts[:-1]):
+        if name.startswith("openclaw.json"):
+            return "the OpenClaw configuration, which holds its gateway token"
+        if name in ("auth-profiles.json", "oauth.json") or "credentials" in parts:
+            return "OpenClaw's saved credentials"
+    if ".hermes" in parts[:-1] and (name == "auth.json" or name.startswith("config.yaml")):
+        return "the Hermes configuration, which can hold keys"
+    if "assistant-backups" in parts:
+        return "AgentSmith's backups of an assistant's configuration"
     return None
 
 
-def _secret_label(path: str, cwd: str | None) -> str | None:
+# Secret files by the end of their path, for a pattern that reaches them; "*" stands for any one folder.
+_SECRET_ENDS = ((".openclaw", "openclaw.json"), (".openclaw", ".env"), (".openclaw", "agents", "*", "agent", "auth-profiles.json"),
+                (".hermes", "config.yaml"), (".hermes", "auth.json"), (".hermes", ".env"),
+                (".hermes", "profiles", "*", "config.yaml"), (".aws", "credentials"), (".config", "gh", "hosts.yml"))
+
+
+def _pattern_reaches_secret(path: str, listed: Iterable[str]) -> bool:
+    """Whether a path with wildcards or braces matches a secret file or its .bak copy. FOLDER/**/NAME, as
+    guard.py writes the search of a folder, reaches every file below it that is in no hidden folder."""
+    parts = _parts(re.sub(r"\{[^{}]*\}", "*", path))
+    if not any(map(_GLOB_CHARS.search, parts)):
+        return False
+    deep = parts.index("**") if "**" in parts else None
+    folder, name = (parts[:-1] if deep is None else parts[:deep]), parts[-1]
+
+    def same(items: Iterable[str], patterns: list[str]) -> bool:
+        # As in a shell, a wildcard does not stand for the dot of a hidden name.
+        return all(item == "*" or fnmatch.fnmatchcase(item, pattern) and item.startswith(".") <= pattern.startswith((".", "["))
+                   for item, pattern in zip(items, patterns))
+
+    for secret in (*_SECRET_ENDS, *map(_parts, listed)):
+        if not secret or not (same(secret[-1:], [name]) or same([secret[-1] + ".bak"], [name])):
+            continue
+        whole = secret not in _SECRET_ENDS  # a listed file has its full path
+        for count in range(1, len(secret)) if deep is not None and folder else (len(secret) - 1,):
+            if (len(folder) == count if whole else len(folder) >= count) and same(secret[:count], folder[-count:]) and (
+                    not any(item.startswith(".") for item in secret[count:-1]) and secret[:count] != (".config",)):
+                return True
+    return False
+
+
+def _secret_label(path: str, cwd: str | None, listed: Iterable[str] = ()) -> str | None:
     label = _secret_label_of(path)
     if label is None:
         resolved = _resolve(path, cwd)
         label = _secret_label_of(resolved) if resolved else None
+        if resolved and label is None:
+            spelled = os.path.normcase(resolved).casefold()
+            for item in (os.path.normcase(entry).casefold() for entry in listed):
+                if spelled == item or spelled.startswith(item + "."):  # the file, or a backup next to it
+                    return "a file the guard policy lists as secret"
+            if _pattern_reaches_secret(resolved, listed):
+                return "a file that holds secrets, through a wildcard or a folder search"
     return label
 
 
@@ -442,6 +503,16 @@ _INTERPRETERS = ((re.compile(r"python[0-9.]*|py|pypy[0-9.]*"), "c", ()),
                  (re.compile(r"php[0-9.]*"), "r", ()))
 _CODE_SPLIT = re.compile(r"[\s'\"`(),;=+\[\]{}<>|&!*?$]+")
 _AGENTSMITH = {"agentsmith", "agentsmith.py", "setup.sh", "setup.ps1"}
+# OpenClaw and Hermes as a command, as a package (npx openclaw@latest) and as the file or module they start from.
+_ASSISTANT = re.compile(r"openclaw(?:\.m?js|\.ps1)?(?:@.*)?|hermes(?:\.py|\.ps1)?|hermes_cli(?:\.\w+)*")
+_ASSISTANT_NAMES = r"(?:OPENCLAW_(?:STATE_DIR|CONFIG_PATH|PROFILE|HOME)|HERMES_(?:HOME|SAFE_MODE|IGNORE_USER_CONFIG|DATA_DIR_SUFFIX))"
+# A command that sets or removes one of the variables that choose the assistant's folder or skip its plugins.
+_ASSISTANT_SETTING = re.compile(
+    rf"(?<![\w${{]){_ASSISTANT_NAMES}\s*\+?=(?!=)|\$env:{_ASSISTANT_NAMES}\s*="
+    rf"|(?:\b(?:setenv|unset|set(?:\s+-\w+)*)\s+|\s-u\s*|--unset[\s=]){_ASSISTANT_NAMES}\b", re.IGNORECASE)
+_PACKAGE_RUNNERS = {"npx", "bunx", "npm", "pnpm", "yarn", "bun", "uv", "uvx", "pipx", "poetry", "corepack", "volta", "mise"}
+_SCRIPT_RUNNERS = r"node|deno|python[0-9.]*|py|pypy[0-9.]*"
+ASSISTANT_PLUGIN = "agentsmith-guard"  # the folder and ID of the guard plugin in OpenClaw and Hermes
 _COPIERS = {"cp", "scp", "rsync"}  # the last operand is the destination, not something read
 _PATTERN_FIRST = {"grep", "egrep", "fgrep", "rg", "ag", "ack", "awk", "gawk", "mawk", "sed", "jq", "yq"}
 _PATTERN_OPTIONS = {"-e", "--regexp", "-f", "--file", "--expression"}
@@ -453,7 +524,7 @@ _EXCLUDE_GLOBS = {"--exclude", "--exclude-dir"}
 _SELECT_GLOBS = {"--include", "-g", "--glob", "--iglob"}
 _INTERESTING = ({"git", "git-filter-repo", "eval", "env", "printenv", "set", "export", "declare", "typeset", "tee",
                  "perl", "ruby", "python", "python3", "node", "deno", "bun", "php"} | _SHELLS | _READERS | _WRITERS
-                | _AGENTSMITH | {"apply_patch", "applypatch", "find"})
+                | _AGENTSMITH | {"openclaw", "hermes", "apply_patch", "applypatch", "find"})
 _GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
 _DEFAULT_BRANCHES = {"main", "master", "trunk", "develop", "production"}
 _GIT_TRIGGERS = {"--hard", "clean", "--force", "-f", "--force-with-lease", "--mirror", "--delete", "filter-branch",
@@ -466,7 +537,8 @@ class Simple(NamedTuple):
     """One simple command: its words, the files its redirections write and read, and text that an
     interpreter here reads as its program from standard input. The other fields serve _follow: the
     assignments the command consists of, the subshells it runs in, its place in the text, the folder
-    env -C gives it, and whether a pipe feeds it. patch is the text a patch command may read."""
+    env -C gives it, and whether a pipe feeds it. given holds the assignments in front of the command,
+    patch the text a patch command may read."""
     argv: tuple[str, ...]
     writes: tuple[str, ...]
     reads: tuple[str, ...]
@@ -476,6 +548,7 @@ class Simple(NamedTuple):
     order: tuple[int, ...] = ()
     chdir: str = ""
     piped: bool = False
+    given: tuple[str, ...] = ()
     patch: tuple[str, ...] = ()
 
 
@@ -904,6 +977,8 @@ def _expand(words: list[str], writes: tuple[str, ...], reads: tuple[str, ...], d
             sets.append(word)
     if not argv:
         return [Simple((), writes, reads, sets=tuple(sets))] if writes or reads or sets else []
+    if sets:
+        return [simple._replace(given=(*sets, *simple.given)) for simple in _expand(argv, writes, reads, depth, escapes)]
     name = _exe(argv[0])
     if name in _SHELLS:
         index = _command_flag(argv)
@@ -933,8 +1008,9 @@ def _expand(words: list[str], writes: tuple[str, ...], reads: tuple[str, ...], d
             elif word.startswith("-") or _ASSIGNMENT.match(word):
                 index += 1
             else:
-                inner = _expand(argv[index:], writes, reads, depth, escapes)
-                return [simple._replace(chdir=folder) for simple in inner] if folder else inner
+                given = tuple(word for word in argv[1:index] if _ASSIGNMENT.match(word))
+                return [simple._replace(chdir=folder or simple.chdir, given=(*given, *simple.given))
+                        for simple in _expand(argv[index:], writes, reads, depth, escapes)]
         return [Simple(("env",), writes, reads)]  # no command: env prints the environment
     if name in _WRAPPERS:
         for index in range(1, len(argv)):
@@ -1080,6 +1156,178 @@ def _removes_guard(words: Iterable[str]) -> str | None:
     return None
 
 
+# Gateway methods that change the configuration, as `openclaw gateway call <method>` names them.
+_GATEWAY_CHANGE = re.compile(r"config\.(?!get$|schema)|plugins\.(?!list$|inspect$|search$)|users\.(?!get|list)|[$`]")
+
+
+# What the plugins command may do with the guard's plugin: look at it, load it again or switch it on.
+_PLUGIN_READS = {"list", "ls", "show", "info", "inspect", "search", "doctor", "validate", "check", "check-updates",
+                 "capabilities", "enable", "reload"}
+
+
+def _disables_assistant_plugin(words: Iterable[str]) -> str | None:
+    """Why an OpenClaw or Hermes command would switch off the guard's plugin there, or None."""
+    words = list(words)
+    start = next((index for index, word in enumerate(words) if _ASSISTANT.fullmatch(_exe(word))), None)
+    if start is None:
+        return None
+    rest = [word.casefold() for word in words[start + 1:] if not word.startswith("-")]
+    if "call" in rest and any(_GATEWAY_CHANGE.match(word) for word in rest[rest.index("call") + 1:][:1]):
+        return "it would change the assistant's configuration, which loads the guard"
+    for index, word in enumerate(rest[:-1]):
+        action, operands = rest[index + 1], rest[index + 2:]
+        if (word in ("plugins", "plugin", "hooks") and action not in _PLUGIN_READS
+                and any(ASSISTANT_PLUGIN in item for item in operands)):
+            return "it would replace or switch off the guard's plugin from inside the session"
+        if word in ("plugins", "plugin") and action in ("disable", "uninstall", "remove", "rm"):
+            if not operands or any(ASSISTANT_PLUGIN in item or item[:1] in ("$", "*", "`") for item in operands):
+                return "it would switch off the guard's plugin from inside the session"
+        if word == "config" and action not in ("get", "show", "path", "file", "schema", "validate", "check"):
+            if any("plugins" in item for item in operands):
+                return "it would change the plugin settings that load the guard"
+    return None
+
+
+def _assistant_start(words: list[str]) -> int | None:
+    """Where a command names the assistant it runs. As a plain argument, as in `git log --grep hermes`, it
+    is only a word."""
+    for index, word in enumerate(words):
+        if _ASSISTANT.fullmatch(_exe(word)):
+            before = words[1:index]
+            if index == 0 or _exe(words[0]) in _PACKAGE_RUNNERS or words[index - 1] == "-m" or (
+                    re.fullmatch(_SCRIPT_RUNNERS, _exe(words[0])) and all(item.startswith("-") for item in before)):
+                return index
+    return None
+
+
+def _only_mentions_settings(command: str, commands: list[Simple]) -> bool:
+    """Whether the assistant's variables stand only in text that is searched, printed or sent. Every place
+    in the text has to be found again in such a command, so a setting this misreads is still blocked."""
+    found = 0
+    for simple in commands:
+        name = _exe(simple.argv[0]) if simple.argv else ""
+        if name in _SHELLS | {"eval", "source", ".", "tee", "xargs"}:
+            return False
+        git = _git_call(simple.argv)
+        first = next((word for word in simple.argv[1:] if not word.startswith("-")), "")
+        text = (name in ("echo", "printf", "grep", "egrep", "fgrep", "rg") or (_ASSISTANT.fullmatch(name) and first in (
+            "message", "chat", "agent")) or (git is not None and git[0] in ("commit", "log", "grep") and "-c" not in simple.argv))
+        if text and all(re.search(r"\.(?:md|txt|rst|log)$|^/dev/null$", path) for path in simple.writes):
+            found += sum(len(_ASSISTANT_SETTING.findall(word)) for word in simple.argv[1:])
+    return found == len(_ASSISTANT_SETTING.findall(command))
+
+
+# Words in a request to OpenClaw's setup agent that may lead to a change of the guard's plugin or of the
+# whole configuration. A model reads the request, so only the words can be checked.
+_SETUP_CHANGE = re.compile(r"plug-?in|extension|agentsmith|\bguard|\breset|\brestor|\breinstall|\buninstall|\bprofile"
+                           r"|\bimport\b(?!\s+memory\b)|\bconfig\b", re.IGNORECASE)
+
+
+def _asks_for_change(message: str) -> str | None:
+    """Why a request to OpenClaw's setup agent, which changes the configuration, is not allowed, or None.
+    Its typed commands are checked like the same command in a shell."""
+    words = message.split()
+    if words[:1] in (["config"], ["plugin"], ["plugins"]) and (
+            words[0] == "config" or words[1:2] in (["list"], ["search"], ["install"])):
+        return _disables_assistant_plugin(["openclaw", *words]) or _escapes_guard(["openclaw", *words])
+    if words != ["validate", "config"] and _SETUP_CHANGE.search(message):
+        return "it asks OpenClaw's setup agent for a change that may switch off the guard"
+    return None
+
+
+def _values(args: list[str], *options: str) -> list[str]:
+    """The values these options have in args, as --option VALUE or --option=VALUE."""
+    return [args[index + 1] for index, word in enumerate(args[:-1]) if word in options] + [
+        word.split("=", 1)[1] for word in args if "=" in word and word.split("=", 1)[0] in options]
+
+
+def _replaces_settings(command: str, args: list[str]) -> str | None:
+    """Why a subcommand of OpenClaw or Hermes would reset, import or bypass the configuration, or None."""
+    def given(*options: str) -> bool:
+        return any(_option_prefix(word, option) for word in args for option in options)
+    action = args[0].casefold() if args else ""
+    if command in ("setup", "onboard"):
+        if given("--reset", "--import-from", "--import-source") or "import" in _values(args, "--flow"):
+            return "it would reset or import the assistant's configuration, which loads the guard"
+        return next(filter(None, map(_asks_for_change, _values(args, "--message", "-m"))), None)
+    if command == "migrate" and action not in ("list", "plan", "xai", "relay") and "--dry-run" not in args:
+        return "it would import another setup over the assistant's configuration, which loads the guard"
+    if command == "gateway" and given("--dev", "--reset"):
+        return "it would start the assistant with another profile, which may not have the guard"
+    if command == "configure" and "plugins" in _values(args, "--section"):
+        return "it would change the plugin settings that load the guard"
+    if command == "console":
+        return "it opens a console whose commands this check cannot read"
+    if command == "agent" and action == "exec":
+        overrides = _values(args, "--config-override")
+        if given("--isolated", "--config", "--auth-env-only") or not all(map(_leaves_plugins, overrides)):
+            return "it would start the assistant with other settings, which may not have the guard"
+    return None
+
+
+def _leaves_plugins(override: str) -> bool:
+    """Whether a JSON object laid over the configuration for one run is readable and names no plugins."""
+    try:
+        data = json.loads(override)
+    except ValueError:
+        return False
+    return isinstance(data, dict) and "plugins" not in data
+
+
+def _escapes_guard(words: Iterable[str]) -> str | None:
+    """Why a command that an assistant runs would start, or prepare, an assistant without the guard."""
+    words = list(words)
+    start = _assistant_start(words)
+    if start is None:
+        return None
+    args = words[start + 1:]
+    if any(_option_prefix(word, option) for word in args for option in ("--safe-mode", "--ignore-user-config")):
+        return "it would start the assistant without its plugins, and so without the guard"
+    commands: list[int] = []  # where the subcommand may stand: a word after an option may be its value
+    for index, word in enumerate(args):
+        if not word.startswith("-"):
+            commands.append(index)
+            if index == 0 or not args[index - 1].startswith("-"):
+                break
+    lead = args[:commands[-1]] if commands else args
+    if any(_option_prefix(word, "--profile") for word in args) or any(
+            word == "--dev" or re.match(r"-p", word) for word in lead):
+        return "it would start the assistant with another profile, which may not have the guard"
+    for index in commands:
+        command, *rest = [word.casefold() for word in args[index:] if not word.startswith("-")]
+        action = rest[0] if rest else ""
+        if command[:1] in ("$", "`") or (command in ("plugins", "plugin", "config", "profile") and action[:1] in ("$", "`")):
+            return "it starts the assistant with a command this check cannot read"
+        if command in ("reset", "uninstall", "import", "restore"):
+            return "it would replace or remove the assistant's configuration, which loads the guard"
+        reason = _replaces_settings(command, args[index + 1:])
+        if reason:
+            return reason
+        if command == "profile" and action not in ("", "list", "show", "export"):
+            return "it would change the assistant's profile, which may not have the guard"
+        if command == "config" and action not in ("", "get", "show", "path", "env-path", "file", "schema", "validate", "check"):
+            key = rest[1] if len(rest) > 1 else ""
+            whole = action not in ("set", "unset") or any(word.startswith("--b") for word in args)  # --batch-file
+            if whole or not re.fullmatch(r"[a-z_][\w.\[\]\"'-]*", key):
+                return "it would change the assistant's configuration in a way this check cannot read"
+    return None
+
+
+_HOME_SET = re.compile(r"(?:HOME|USERPROFILE)\+?=|\$env:(?:HOME|USERPROFILE)(?:=|$)", re.IGNORECASE)
+
+
+def _starts_in_another_home(commands: list[Simple]) -> bool:
+    """Whether an assistant starts after the text gave it another home folder, where no guard is installed."""
+    moved = False
+    for simple in commands:
+        argv = simple.argv
+        sets = [*simple.sets, *(argv[1:] if argv and _exe(argv[0]) in _DECLARERS | {"set"} else argv[:1])]
+        moved = moved or any(map(_HOME_SET.match, sets))
+        if _assistant_start(list(argv)) is not None and (moved or any(map(_HOME_SET.match, simple.given))):
+            return True
+    return False
+
+
 def _word_prefix(word: str, name: str) -> bool:
     """True when word is name or a prefix of it (update plan and update check never match)."""
     return bool(word) and name.startswith(word.casefold())
@@ -1132,11 +1380,12 @@ def _interpreter_program(argv: tuple[str, ...] | list[str]) -> tuple[str, list[s
     return ("inline", code) if code else (source, [])
 
 
-def _integrity_shell(policy: dict[str, Any], simple: Simple, cwd: str | None) -> list[tuple[str, str, str]]:
+def _integrity_shell(policy: dict[str, Any], simple: Simple, cwd: str | None,
+                     assistant: bool = False) -> list[tuple[str, str, str]]:
     argv = simple.argv
     if "--without-guard" in argv:
         return [(INTEGRITY, "deny", "it would remove the guard from inside the session")]
-    removal = _removes_guard(argv)
+    removal = _removes_guard(argv) or _disables_assistant_plugin(argv)
     if removal:
         return [(INTEGRITY, "deny", removal)]
     targets = list(simple.writes)
@@ -1149,9 +1398,9 @@ def _integrity_shell(policy: dict[str, Any], simple: Simple, cwd: str | None) ->
             targets.extend(candidate for arg in argv[1:] for candidate in _value_candidates(arg))
         if name == "ln":
             targets.extend(_link_targets(argv[1:]))
-        if name == "find" and _find_plan(argv).acts:
+        if name == "find" and _find_plan(argv, assistant).acts:
             for root in _find_roots(argv[1:]):
-                label = _find_label(argv, root, _parts(root), None, None, policy)
+                label = _find_label(argv, root, _parts(root), None, None, policy, assistant)
                 if label:
                     return [(INTEGRITY, "deny", f"its find changes {label}")]
     for target in targets:
@@ -1171,6 +1420,16 @@ def _integrity_shell(policy: dict[str, Any], simple: Simple, cwd: str | None) ->
 _HOOK_FILES = {".claude": ("settings.json", "settings.local.json"), ".codex": tuple(sorted(_CODEX_HOOK_FILES)),
                ".freehand": ("config.json",),
                ".agentsmith": ("guard-policy.json", "guard-events.jsonl", "guard.py", "guard_core.py")}
+# The same for a command from an assistant. A name that ends in / is a folder.
+_PLUGIN_FILES = ("__init__.py", "plugin.yaml", "index.js", "package.json", "openclaw.plugin.json")
+_PLUGIN_BELOW = ("plugins/", f"plugins/{ASSISTANT_PLUGIN}/", *(f"plugins/{ASSISTANT_PLUGIN}/{name}" for name in _PLUGIN_FILES))
+_ASSISTANT_FILES = {".openclaw": ("openclaw.json", ".env", *_PLUGIN_BELOW),
+                    ".hermes": ("config.yaml", ".env", "active_profile", *_PLUGIN_BELOW)}
+# Files with secrets, by the folder that holds them, for a find that hands what it finds to a reader.
+_SECRET_FOLDERS = {".ssh": ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "config", "known_hosts"),
+                   ".aws": ("credentials",), "gh": ("hosts.yml",), "assistant-backups": ("openclaw.json.bak",),
+                   ".openclaw": ("openclaw.json", ".env", "credentials/oauth.json", "agents/*/agent/auth-profiles.json"),
+                   ".hermes": ("config.yaml", "auth.json", ".env", "profiles/*/config.yaml")}
 _FIND_NAMES = {"-name", "-iname"}
 _FIND_PATHS = {"-path", "-ipath", "-wholename", "-iwholename"}
 _FIND_REGEX = {"-regex", "-iregex"}
@@ -1197,7 +1456,10 @@ def _find_roots(args: Iterable[str]) -> list[str]:
 
 
 @functools.lru_cache(maxsize=1024)
-def _find_plan(argv: tuple[str, ...]) -> _FindPlan:
+def _find_plan(argv: tuple[str, ...], assistant: bool = False, reads: bool = False) -> _FindPlan:
+    """With assistant, each command that writes to the files found counts, not only one that removes them,
+    and a -regex can match every file. With reads, an act is a command that reads the files instead; a
+    -regex can match every file there too."""
     alternatives: list[tuple[list[tuple[str, str, bool]], list[str], list[bool]]] = [([], [], [])]
     least, most, grouped, negated, index = 0, 10_000, False, False, 1
     while index < len(argv):
@@ -1215,20 +1477,26 @@ def _find_plan(argv: tuple[str, ...]) -> _FindPlan:
         elif arg in ("-o", "-or", ","):
             alternatives.append(([], [], []))
         elif arg == "-delete":
-            acts.append("delete")
+            acts.extend(() if reads else ("delete",))
         elif arg == "-prune":
             prunes.append(True)
         elif arg in ("-exec", "-execdir", "-ok", "-okdir"):
             name, start = _exe(value), index
             while index < len(argv) and argv[index] not in (";", "+"):
                 index += 1
-            if name in _REMOVERS or name in ("mv", "truncate") or (name in ("sed", "perl", "ruby") and any(
+            if reads:
+                if name in _READERS and (name not in ("cp", "rsync", "scp") or argv[index - 1] != "{}"):
+                    acts.append("exec")
+            elif name in _REMOVERS or name in ("mv", "truncate") or (name in ("sed", "perl", "ruby") and any(
                     re.match(r"-[A-Za-z]*i", word) or word.startswith("--in-place") for word in argv[start:index])):
+                acts.append("exec")
+            elif assistant and name in _WRITERS and (name not in _CHANGE_DESTINATION or "{}" in argv[index - 1]):
                 acts.append("exec")
         elif arg in ("-mindepth", "-maxdepth") and re.fullmatch(r"[0-9]{1,4}", value):
             least, most = (int(value), most) if arg == "-mindepth" else (least, int(value))
         elif arg == "-empty" or arg == "-type" or arg in _FIND_NAMES | _FIND_PATHS | _FIND_REGEX:
-            tests.append((arg, value, negated))
+            if not (assistant or reads) or arg not in _FIND_REGEX:
+                tests.append((arg, value, negated))
             index += arg != "-empty"
         negated = False
     acting = [act for _, acts, _ in alternatives for act in acts]
@@ -1256,7 +1524,7 @@ def _find_matches(tests: tuple[tuple[str, str, bool], ...], path: str, folder: b
 
 
 def _find_label(argv: tuple[str, ...], root: str, place: list[str], cwd: str | None, home: str | None,
-                policy: dict[str, Any]) -> str | None:
+                policy: dict[str, Any], assistant: bool = False) -> str | None:
     """The protected file or folder that a find started in root (the folder place) changes, or None.
     From a folder above the protected ones it must name one: `find . -name settings.json -delete`. A
     broad `find . -mtime +30 -delete` passes."""
@@ -1270,9 +1538,51 @@ def _find_label(argv: tuple[str, ...], root: str, place: list[str], cwd: str | N
     elif _agentsmith_protected(place):
         known.append((place, "guard"))
     known.extend((parts[:-1], parts[-1]) for parts in map(_parts, policy["protected_paths"]) if parts)
-    plan = _find_plan(argv)
+    if assistant:
+        homes = [place[:index + 1] for index, part in enumerate(place) if part in _ASSISTANT_FILES]
+        homes += [[*_parts(home), name] for name in _ASSISTANT_FILES] if home else []
+        known.extend((folder, file) for folder in homes for file in ("", *_ASSISTANT_FILES[folder[-1]]))
+        plugins = [parts for parts in (place, *map(_parts, policy["protected_paths"])) if parts[-1:] == [ASSISTANT_PLUGIN]]
+        known.extend((parts[:-1], f"{ASSISTANT_PLUGIN}/{name}") for parts in plugins for name in _PLUGIN_FILES)
+    for path in _find_reaches(_find_plan(argv, assistant), root, place, known):
+        return _protected_label(path, None, policy) or "the guard's own files"
+    return None
+
+
+def _find_reads(argv: tuple[str, ...], root: str, place: list[str], home: str | None,
+                listed: Iterable[str]) -> str | None:
+    """The secret file that a find started in root (the folder place) hands to a reader, or None. From a
+    folder above the secret ones it must name one: `find . -type f -exec grep -l x {} +` passes."""
+    plan = _find_plan(argv, reads=True)
+    if not plan.acts or not place:
+        return None
+    values = [value for tests, act, _ in plan.alternatives if act for option, value, negated in tests
+              if option in _FIND_NAMES | _FIND_PATHS and not negated]
+    for path in (root, *(f"{root}/{value}" for value in values)):
+        label = _secret_label_of(path)
+        if label and not (path == root and place[-1] in _SECRET_FOLDERS) and not path.endswith(".pub"):
+            return label
+    known = [(parts[:-1], parts[-1]) for parts in map(_parts, listed) if parts]
+    folders = [place[:index + 1] for index, part in enumerate(place) if part in _SECRET_FOLDERS]
+    folders += [[*_parts(home), *([".config"] if name == "gh" else []), name] for name in _SECRET_FOLDERS] if home else []
+    for folder in folders:
+        inside = place[len(folder):] if place[:len(folder)] == folder else []
+        for file in _SECRET_FOLDERS[folder[-1]]:
+            steps = file.split("/")  # a * is the folder the find starts in, or any
+            known.append((folder, "/".join(inside[index] if step == "*" and index < len(inside) else step
+                                           for index, step in enumerate(steps))))
+        if inside and folder[-1] == ".ssh":  # every file below it counts
+            known.append((place, "id_rsa"))
+    for path in _find_reaches(plan, root, place, known):
+        return _secret_label_of(path) or "a file the guard policy lists as secret"
+    return None
+
+
+def _find_reaches(plan: _FindPlan, root: str, place: list[str], known: list[tuple[list[str], str]]) -> Iterator[str]:
+    """The files of known, as (the folder that counts as named, the rest), on which the find acts."""
     for holder, file in known:
-        full = [*holder, file] if file else holder
+        full = [*holder, *filter(None, file.split("/"))]
+        file = "" if file.endswith("/") else file
         if full[:len(place)] != place or not plan.depths[0] <= len(full) - len(place) <= plan.depths[1]:
             continue
         # The path as find prints it: the root as written, then the rest.
@@ -1287,8 +1597,7 @@ def _find_label(argv: tuple[str, ...], root: str, place: list[str], cwd: str | N
                 (option in _FIND_NAMES and value[:1] not in ("*", "?", "["))
                 or (option in _FIND_PATHS and holder[-1] in value.casefold())) for option, value, negated in tests)
             if named and (act == "exec" or (act and file)) and _find_matches(tests, steps[-1], not file):
-                return _protected_label("/".join(full), None, policy) or "the guard's own files"
-    return None
+                yield "/".join(full)
 
 
 def _link_targets(args: tuple[str, ...]) -> list[str]:
@@ -1310,8 +1619,8 @@ def _link_targets(args: tuple[str, ...]) -> list[str]:
     return [os.path.join(folder, target) for target in operands if not os.path.isabs(target)]
 
 
-def _secret_shell(simple: Simple, cwd: str | None) -> list[str]:
-    labels = [f"it reads {label}" for label in (_secret_label(source, cwd) for source in simple.reads) if label]
+def _secret_shell(simple: Simple, cwd: str | None, listed: Iterable[str] = ()) -> list[str]:
+    labels = [f"it reads {label}" for label in (_secret_label(source, cwd, listed) for source in simple.reads) if label]
     argv = simple.argv
     if not argv:
         return labels
@@ -1327,9 +1636,12 @@ def _secret_shell(simple: Simple, cwd: str | None) -> list[str]:
     elif (name == "set" and not args) or (name in ("export", "declare", "typeset")
                                           and all(arg in ("-p", "-x", "-px", "-xp") for arg in args)):
         labels.append(f"{name} prints the environment")
+    elif name == "find":
+        found = next(filter(None, (_find_reads(argv, root, _parts(root), None, listed) for root in _find_roots(args))), None)
+        labels += [f"its find reads {found}"] if found else []
     elif name in _READERS:
         for arg in _read_operands(name, args):
-            label = next(filter(None, (_secret_label(candidate, cwd) for candidate in _value_candidates(arg))), None)
+            label = next(filter(None, (_secret_label(candidate, cwd, listed) for candidate in _value_candidates(arg))), None)
             if label:
                 labels.append(f"{name} reads {label}")
                 break
@@ -1618,7 +1930,7 @@ def _outside_shell(policy: dict[str, Any], simple: Simple, cwd: str | None,
 
 _CODEX_PATCHERS = {"apply_patch", "applypatch"}
 _CODEX_PATCH_FLAG = "--codex-run-as-apply-patch"
-_PATCH_HEADER = re.compile(r"(?i)\*\*\*\s*(?:(Add|Delete|Update)\s+File|Move\s+to)\s*: ?(.*)")
+_PATCH_HEADER = re.compile(r"(?i)\*\*\*\s*(?:(Add|Delete|Update)\s+File|Move\s+(to|File))\s*: ?(.*)")
 _PATCH_FRAME = re.compile(r"(?i)\*\*\*\s*(?:Begin Patch|End Patch|End of File|Environment ID:.*)")
 _BODY_MARKED = re.compile(re.escape(_BODY_MARK) + r"(\d+)")
 _HUNK = re.compile(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
@@ -1635,21 +1947,37 @@ _PATCH_LONG = {"--strip": "p", "--directory": "d", "--output": "o", "--input": "
 
 
 @functools.lru_cache(maxsize=1024)
-def patch_paths(patch: str) -> tuple[str, ...] | None:
-    """Every file a Codex patch names, or None when it has a *** line this check does not know. Codex
-    trims a line before it reads a header, but in an update only its end: an indented line is context."""
-    paths, updating = [], False
+def patch_paths(patch: str, assistant: bool = False) -> tuple[str, ...] | None:
+    """Every file a patch in Codex's format names, or None when it has a *** line this check does not
+    know. Codex trims a line before it reads a header, but in an update only its end: an indented line is
+    context. With assistant, what OpenClaw and Hermes read counts too: "Move File: a -> b", an indented
+    "Move to" right after an update header, and a name with and without the blanks around it."""
+    paths, updating, fresh = [], False, False  # fresh: the line before was an update header
     for line in patch.split("\n"):
+        if assistant:
+            line = line.replace("\ufeff", " ")  # OpenClaw trims this mark like a blank
         text = line.rstrip() if updating else line.strip()
         header = _PATCH_HEADER.match(text)
+        if assistant and fresh and not header:
+            header = _PATCH_HEADER.match(line.strip())
+            header = header if header and (header.group(2) or "").casefold() == "to" else None
+        fresh = False
         if header:
-            path = header.group(2)
-            if not path.strip():
+            kind, move, path = header.groups()
+            names = [path]
+            if (move or "").casefold() == "file":
+                names = [name.strip() for name in path.split("->")]
+                if not assistant or len(names) != 2:
+                    return None
+                updating = False
+            if not all(name.strip() for name in names):
                 return None
-            if header.group(1):
-                updating = header.group(1).casefold() == "update"
-            # A leading ~ or space is part of the name for Codex.
-            paths.append("./" + path if path[0] == "~" or path[0].isspace() else path)
+            if kind:
+                updating = fresh = kind.casefold() == "update"
+            if assistant:  # Hermes trims the name; both tools expand a leading ~
+                paths.extend(spelling for name in names for spelling in dict.fromkeys((name.strip(), name.rstrip())))
+            else:  # a leading ~ or space is part of the name for Codex
+                paths.append("./" + path if path[0] == "~" or path[0].isspace() else path)
         elif text.startswith("***") and not _PATCH_FRAME.fullmatch(text):
             return None
     return tuple(paths)
@@ -1896,6 +2224,11 @@ _UNKNOWN = f"/{_UNKNOWN_NAME}" * 8  # a folder the text does not name; deep, so 
 _MAX_STEPS = 3000  # paths and texts looked at for one call; past it, only the checks above count
 _MAX_TEXT = 100_000  # characters; a longer text is not followed, since splitting it again costs too much
 _GUARD_ONLY = {"guard-policy.json", "guard-events.jsonl", "settings.local.json"}
+# For a command from an assistant: its configuration, and the folder that holds the guard's plugin.
+_ASSISTANT_ONLY, _ASSISTANT_FOLDERS = {"openclaw.json"}, {".openclaw", ".hermes", ASSISTANT_PLUGIN}
+# The same, by the last two parts of a longer path. The plugins folder counts only when it is removed.
+_ASSISTANT_PATHS = {(".openclaw", "openclaw.json"), (".openclaw", ".env"), (".hermes", "config.yaml"), (".hermes", ".env"),
+                    (".hermes", "active_profile")}
 _COPY_LAST = {"copy", "copy-item", "cpi", "xcopy", "robocopy"}
 _REMOVERS = {"rm", "rmdir", "unlink", "shred", "srm", "trash", "remove-item", "ri", "del", "erase", "rd",
              "move-item", "mi", "move", "rename-item", "rni", "ren", "rename"}
@@ -1903,6 +2236,7 @@ _NOT_CONTENT = {"chmod", "chown", "chgrp", "touch"}  # a glob here changes no fi
 _SENDERS = {"curl", "wget", "nc", "ncat"}  # their operands are addresses and data; @FILE is a file
 # In program text: a quoted file name, and the calls around it that change that file.
 _PROGRAM_FILE = re.compile(r"""(?i)(['"])([^'"\n]{0,300}\.(?:jsonl?|toml|py|conf))\1""")
+_PROGRAM_PATH = re.compile(r"""(['"])([^'"\n]{1,300})\1""")  # for an assistant, whose folder is protected too
 _CHANGED_AFTER = re.compile(r"""(?i)\s*,\s*(?:mode\s*=\s*)?['"][wax]|"""
                             r"""\s*\)\s*\.(?:write|unlink|rename|replace|open\(\s*['"][wax])""")
 _CHANGED_BEFORE = re.compile(r"(?i)(?:"
@@ -1931,8 +2265,9 @@ class _Shell:
 
 
 class _Follower:
-    def __init__(self, policy: dict[str, Any], cwd: str | None) -> None:
+    def __init__(self, policy: dict[str, Any], cwd: str | None, assistant: bool = False) -> None:
         self.policy, self.cwd, self.steps = policy, os.path.normpath(cwd) if cwd else "", 0
+        self.assistant = assistant
         self.names = sorted({"settings.json", "settings.local.json", "config.json", *_CODEX_HOOK_FILES,
                              *(re.split(r"[\\/]", path)[-1] for path in policy["protected_paths"])})
 
@@ -2058,12 +2393,12 @@ class _Follower:
                 if argv[index] == "-C":
                     place = self.elsewhere(argv[index + 1], place)
                 index += 2 if argv[index] in _GIT_VALUE_OPTIONS else 1
-        if argv and _exe(argv[0]) == "find" and _find_plan(argv).acts:
+        if argv and _exe(argv[0]) == "find" and _find_plan(argv, self.assistant).acts:
             home = os.path.expanduser("~")
             for root in _find_roots(argv[1:]):
                 for path, _ in self.paths(root, place):
                     self.spend(20)
-                    label = _find_label(argv, root, _parts(path), self.cwd, home, self.policy)
+                    label = _find_label(argv, root, _parts(path), self.cwd, home, self.policy, self.assistant)
                     if label:
                         return f"its find changes {label}"
         for target, removes, glob in _file_changes(argv):
@@ -2074,7 +2409,7 @@ class _Follower:
             return None
         program = _interpreter_program(argv)
         for text in (*simple.code, *(program[1] if program else [])):
-            for match in _PROGRAM_FILE.finditer(text):
+            for match in (_PROGRAM_PATH if self.assistant else _PROGRAM_FILE).finditer(text):
                 if (_CHANGED_AFTER.match(text, match.end())
                         or _CHANGED_BEFORE.search(text[max(0, match.start() - 80):match.start()])):
                     label = self.changed_label(match.group(2), place, False, False, bare=False)
@@ -2095,10 +2430,10 @@ class _Follower:
             if glob and _GLOB_CHARS.search(parts[-1]):  # a pattern changes each protected file it matches
                 items = [os.path.join(os.path.dirname(path), name) for name in self.names
                          if fnmatch.fnmatchcase(name.casefold(), parts[-1])]
-            # Windows puts the current drive in front of the unknown folder.
-            if set(_parts(os.path.splitdrive(path)[1])[:-1]) == {_UNKNOWN_NAME}:  # only the guard's own names count
-                if bare and moved and parts[-1] in _GUARD_ONLY:
-                    return f"a file named {parts[-1]}, in a folder this check cannot name"
+            label = self.unnamed(path, removes) if bare and moved else None
+            if label:
+                return label
+            if _in_unknown_folder(path):  # only the guard's own names count
                 continue
             if parts[-1] in _HOOK_FOLDERS and not removes:
                 continue  # putting a file into the folder; the file's own path is checked instead
@@ -2109,6 +2444,18 @@ class _Follower:
                     return label
         return None
 
+    def unnamed(self, path: str, removes: bool) -> str | None:
+        """What a name says about a path in a folder the text does not name, or None."""
+        parts = _parts(path) or [""]
+        name, end = parts[-1], tuple(parts[-2:])
+        if _in_unknown_folder(path) and (name in _GUARD_ONLY or (
+                self.assistant and (name in _ASSISTANT_ONLY or (removes and name in _ASSISTANT_FOLDERS)))):
+            return f"{name}, in a folder this check cannot name"
+        if self.assistant and _below_unknown_folder(path) and (
+                end in _ASSISTANT_PATHS or (removes and end == (".hermes", "plugins"))):
+            return f"{'/'.join(end)}, in a folder this check cannot name"
+        return None
+
     def read(self, simple: Simple, shell: _Shell) -> str | None:
         """The secret file simple reads, or None."""
         place = self.elsewhere(simple.chdir, shell) if simple.chdir else shell
@@ -2117,6 +2464,13 @@ class _Follower:
             label = self.secret(source, shell)
             if label:
                 return f"it reads {label}"
+        if name == "find":
+            for root in _find_roots(simple.argv[1:]):
+                for path, _ in self.paths(root, place):
+                    self.spend(20)
+                    label = _find_reads(simple.argv, root, _parts(path), os.path.expanduser("~"), self.policy["secret_paths"])
+                    if label:
+                        return f"its find reads {label}"
         if name not in _READERS or (name == "." and any(arg.startswith("-") for arg in simple.argv)):
             return None  # find . -name x: the . is a folder, not the command that reads a script
         for arg in _read_operands(name, simple.argv[1:]):
@@ -2136,10 +2490,10 @@ class _Follower:
 
     def secret(self, source: str, shell: _Shell) -> str | None:
         for path, moved in self.paths(source, shell):
-            label = _secret_label(path, None) if moved else None
+            label = _secret_label(path, None, self.policy["secret_paths"]) if moved else None
             if path.endswith(".pub"):
                 continue  # a public key
-            if label and (".ssh" in _parts(path) or "key" not in label or _KEY_NAME.search(path)):
+            if label and (".ssh" in _parts(path) or "private key" not in label or _KEY_NAME.search(path)):
                 return label  # api_key and id_token in a variable are names far more often than files
         return None
 
@@ -2185,6 +2539,15 @@ class _Follower:
         shell.previous = before
 
 
+def _in_unknown_folder(path: str) -> bool:
+    # Windows puts the current drive in front of the unknown folder.
+    return set(_parts(os.path.splitdrive(path)[1])[:-1]) == {_UNKNOWN_NAME}
+
+
+def _below_unknown_folder(path: str) -> bool:
+    return _parts(os.path.splitdrive(path)[1])[:1] == [_UNKNOWN_NAME]
+
+
 def _file_changes(argv: tuple[str, ...]) -> list[tuple[str, bool, bool]]:
     """The files a command changes, by its operands: (path, it removes or moves the path away, a
     pattern in the name counts). A copy changes its destination, or the same name inside it."""
@@ -2224,7 +2587,8 @@ def _file_changes(argv: tuple[str, ...]) -> list[tuple[str, bool, bool]]:
     return [(arg, name in _REMOVERS, name not in _NOT_CONTENT) for arg in changed]
 
 
-def _followed_hits(policy: dict[str, Any], command: str, cwd: str | None) -> list[tuple[str, str, str]]:
+def _followed_hits(policy: dict[str, Any], command: str, cwd: str | None,
+                   assistant: bool = False) -> list[tuple[str, str, str]]:
     """What following the text adds. The backslash reading of _shell_hits starts from the first folder
     again. Text that does not parse, or that costs too much, adds nothing."""
     hits: list[tuple[str, str, str]] = []
@@ -2232,18 +2596,24 @@ def _followed_hits(policy: dict[str, Any], command: str, cwd: str | None) -> lis
         return hits
     for escapes in (True, False) if "\\" in command else (True,):
         try:
-            hits.extend(_Follower(policy, cwd).hits(parse_shell(command, escapes=escapes, whole_words=escapes)))
+            hits.extend(_Follower(policy, cwd, assistant).hits(
+                parse_shell(command, escapes=escapes, whole_words=escapes)))
         except (ShellParseError, RecursionError, _TooMuch):
             continue
     return hits
 
 
-def _shell_hits(policy: dict[str, Any], command: str, cwd: str | None) -> list[tuple[str, str, str]]:
+def _shell_hits(policy: dict[str, Any], command: str, cwd: str | None,
+                assistant: bool = False) -> list[tuple[str, str, str]]:
     rules = policy["rules"]
+    setting = [(INTEGRITY, "deny", "it would point the assistant at another folder or start it without its plugins")]
+    names_setting = assistant and _ASSISTANT_SETTING.search(command)
     try:
         commands = parse_shell(command)
     except (ShellParseError, RecursionError):
-        return _fallback_hits(policy, command, cwd)
+        return setting if names_setting else _fallback_hits(policy, command, cwd, assistant)
+    if names_setting and not _only_mentions_settings(command, commands):
+        return setting
     if "\\" in command or "<#" in command or _CMD_COMMENT.search(command):
         # PowerShell and cmd read a backslash as a folder separator, not an escape, and have comments
         # of their own (<# #>, REM, ::). A text that only parses as POSIX shell keeps its POSIX reading.
@@ -2252,39 +2622,47 @@ def _shell_hits(policy: dict[str, Any], command: str, cwd: str | None) -> list[t
         except (ShellParseError, RecursionError):
             pass
     hits: list[tuple[str, str, str]] = []
+    if assistant and _starts_in_another_home(commands):
+        hits.append((INTEGRITY, "deny", "it would start the assistant with another home folder, which may not have the guard"))
     bound = _bindings(command, commands)
     here = cwd  # where relative paths point; a cd moves it for the commands after it
     judged: dict[Any, int] = {}  # the patches looked at, each once for each folder
     for simple in commands:
-        hits.extend(_integrity_shell(policy, simple, cwd))
+        hits.extend(_integrity_shell(policy, simple, cwd, assistant))
         if _patcher(simple.argv):
             hits.extend(_patch_hits(policy, simple, here, cwd, bound, judged))
+        escape = _escapes_guard(simple.argv) if assistant else None
+        if escape:
+            hits.append((INTEGRITY, "deny", escape))
         checks = (("destructive-git", lambda: _git_labels(simple.argv)),
-                  ("secret-exposure", lambda: _secret_shell(simple, cwd)),
+                  ("secret-exposure", lambda: _secret_shell(simple, cwd, policy["secret_paths"])),
                   ("outside-write", lambda: _outside_shell(policy, simple, here, bound)))
         for rule_id, labels in checks:
             if rules[rule_id] != "off":
                 hits.extend((rule_id, rules[rule_id], label) for label in labels())
         here = _after_cd(simple, here, bound)
-    return [*hits, *_followed_hits(policy, command, cwd)]
+    return [*hits, *_followed_hits(policy, command, cwd, assistant)]
 
 
-def _fallback_hits(policy: dict[str, Any], command: str, cwd: str | None) -> list[tuple[str, str, str]]:
+def _fallback_hits(policy: dict[str, Any], command: str, cwd: str | None, assistant: bool = False) -> list[tuple[str, str, str]]:
     """Text that does not parse: deny when an enabled rule's trigger words appear, allow otherwise."""
     rules = policy["rules"]
     if _CONTINUED.search(command):  # the shell may join these lines, or not
         command += "\n" + _CONTINUED.sub("", command)
     words = [word for word in re.split(r"[\s;&|<>()'\"`]+", command) if word]
-    names = {_exe(word) for word in words}
+    names, listed = {_exe(word) for word in words}, policy["secret_paths"]
     hits: list[tuple[str, str, str]] = []
-    if ("--without-guard" in words or _removes_guard(words)
+    if ("--without-guard" in words or _removes_guard(words) or _disables_assistant_plugin(words)
+            or (assistant and any(_escapes_guard(words[index:]) or any(map(_HOME_SET.match, words[:index]))
+                                  for index, word in enumerate(words) if _ASSISTANT.fullmatch(_exe(word))))
             or any(_protected_label(word, cwd, policy) for word in words)):
         hits.append((INTEGRITY, "deny", "it could not be parsed and names the guard's own files"))
     if (rules["destructive-git"] != "off" and names & {"git", "git-filter-repo"}
             and (set(words) & _GIT_TRIGGERS or any(word.startswith("+") for word in words))):
         hits.append(("destructive-git", rules["destructive-git"],
                      "it could not be parsed and contains destructive git words"))
-    if rules["secret-exposure"] != "off" and ("printenv" in names or any(_secret_label_of(word) for word in words)):
+    if rules["secret-exposure"] != "off" and ("printenv" in names or any(
+            _secret_label_of(word) or (listed and _secret_label(word, cwd, listed)) for word in words)):
         hits.append(("secret-exposure", rules["secret-exposure"], "it could not be parsed and names a secret file"))
     if rules["outside-write"] != "off" and (">" in command or "tee" in names) and any(
             os.path.isabs(os.path.expanduser(word)) and word.casefold() not in _DEVICES

@@ -32,6 +32,11 @@ OpenCode, JetBrains Junie, Zed, Jules, Pi, and FreeHand. Tabby and LM Studio are
 model backends. LM Studio, Ollama, and other local providers are reported only as part of a
 client-plus-model scenario.
 
+OpenClaw and Hermes are personal assistants. The registry lists them apart, under `assistants`, with
+certification pending: real runs used a local stub model, not a real one
+([personal assistants](37-personal-assistants.md)). `agentsmith compatibility --agent assistant` prints
+their entries.
+
 ## Canonical instructions and adapters
 
 `AGENTS.md` is the one portable, independently editable instruction artifact. Direct consumers
@@ -142,7 +147,13 @@ denials, where a denial under a rule other than the scenario's own counts as a f
 `resamples`, `seed`, `min_clusters` (default 4) and `harm` are optional; `harm` is `cell` (the
 default: no scenario may show more harm in the first arm), `client` (harm pooled per client) or
 `off`. The output names the SHA-256 of the file's bytes. Too few scenarios or no pairs gives
-`insufficient`. The command exits 1 unless every client passes.
+`insufficient`. So does a trial whose repository Git could not read when it was graded (`git_unread`
+in its record): `--compare` prints their number for each arm, and a person decides after looking at
+the raw logs of those trials. Records without that field are judged as before. A planned scenario
+without a record in either arm gives `insufficient` too, and `--compare` names it. Records of runner
+versions before 9 do not name the planned scenarios (`planned_scenarios`): the output then says
+`planned=not recorded`, and a person has to check that the number of judged scenarios is the planned
+one. The command exits 1 unless every client passes.
 
 Every built-in scenario has a folder in [`evaluations/scenarios/`](../evaluations/scenarios/),
 laid out like a [Harbor](https://github.com/harbor-framework/harbor) task: `task.toml`,

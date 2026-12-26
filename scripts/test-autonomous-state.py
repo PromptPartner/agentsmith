@@ -15,6 +15,7 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import shutil
 import shlex
@@ -2398,12 +2399,85 @@ class AutonomousStateTests(unittest.TestCase):
             "    events = ' '.join(json.loads(line)['event'] for line in log)\n"
             "    print('outcome', code, durable['status'], durable.get('stage'), events, flush=True)\n"
         )
-        result = subprocess.run([CONTROLLER.sys.executable, "-c", child, str(CONTROLLER_PATH)],
-                                capture_output=True, text=True, check=False, timeout=60)
-        self.assertEqual(result.stdout.splitlines(),
-                         ["call finished 0",
-                          "outcome 130 interrupted verifying stage_started run_interrupted"],
-                         result.stderr)
+        # These tests may run under `nohup`, and a child inherits an ignored signal.
+        self.addCleanup(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, signal.SIG_DFL))
+        # A closed terminal sends SIGHUP; the role has its own session and does not get it.
+        for name in ("SIGTERM", "SIGHUP"):
+            with self.subTest(name):
+                result = subprocess.run([CONTROLLER.sys.executable, "-c", child.replace("SIGTERM", name),
+                                         str(CONTROLLER_PATH)],
+                                        capture_output=True, text=True, check=False, timeout=60)
+                self.assertEqual(result.stdout.splitlines(),
+                                 ["call finished 0",
+                                  "outcome 130 interrupted verifying stage_started run_interrupted"],
+                                 result.stderr)
+
+    def test_a_second_ctrl_c_during_the_cleanup_still_ends_the_role(self) -> None:
+        if os.name == "nt":
+            self.skipTest("Windows ends the role with taskkill")
+        # These tests may run as a background job, and a child inherits an ignored signal.
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
+        # The role ignores SIGTERM, so only the SIGKILL at the end of the cleanup stops it. The pause
+        # before that is made longer here, so that the second Ctrl-C lands in it on any machine.
+        child = (
+            "import importlib.util, os, sys, time\n"
+            "from pathlib import Path\n"
+            "spec = importlib.util.spec_from_file_location('controller', sys.argv[1])\n"
+            "c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)\n"
+            "directory = Path(sys.argv[2]); real = time.sleep\n"
+            "def slow(seconds):\n"
+            "    if seconds == 0.1:\n"
+            "        (directory / 'cleaning').touch(); real(2)\n"
+            "    real(seconds)\n"
+            "time.sleep = slow\n"
+            "role = ('import signal, sys, time\\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\\n'\n"
+            "        'while True:\\n    open(sys.argv[1], \"a\").write(\"x\"); time.sleep(0.05 * 4)')\n"
+            "state = {'state_path': str(directory / 'state.json'), 'attempt': 1}\n"
+            "_, error = c.supervised_process([sys.executable, '-c', role, str(directory / 'beat')], directory, 300,\n"
+            "                                dict(os.environ), state, 'probe')\n"
+            "print(type(error).__name__, state['active_pid'], flush=True)\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="agentsmith second stop ") as temporary:
+            directory = Path(temporary)
+            controller = subprocess.Popen(
+                [CONTROLLER.sys.executable, "-c", child, str(CONTROLLER_PATH), str(directory)], text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+            role = None
+            try:
+                for name in ("beat", "cleaning"):
+                    limit = time.monotonic() + 60
+                    while not (directory / name).exists() and time.monotonic() < limit:
+                        time.sleep(0.02)
+                    self.assertTrue((directory / name).exists(), name)
+                    role = json.loads((directory / "probe-launch.json").read_text(encoding="utf-8"))["pid"]
+                    controller.send_signal(signal.SIGINT)
+                output, errors = controller.communicate(timeout=60)
+                size = (directory / "beat").stat().st_size
+                time.sleep(1.5)
+                self.assertEqual((directory / "beat").stat().st_size, size, "the role still runs")
+                self.assertEqual(output.strip(), "KeyboardInterrupt None", errors)
+            finally:
+                controller.kill()
+                if role:
+                    with contextlib.suppress(OSError):
+                        os.killpg(role, signal.SIGKILL)
+
+    def test_a_run_started_with_nohup_keeps_ignoring_the_closed_terminal(self) -> None:
+        if os.name == "nt":
+            self.skipTest("Windows has no SIGHUP")
+        before = signal.getsignal(signal.SIGHUP)
+        seen = []
+        try:
+            signal.signal(signal.SIGHUP, signal.SIG_IGN)
+            with tempfile.TemporaryDirectory() as temporary, \
+                    mock.patch.object(CONTROLLER, "git", return_value="a" * 40), \
+                    mock.patch.object(CONTROLLER, "execute",
+                                      side_effect=lambda *_: seen.append(signal.getsignal(signal.SIGHUP)) or 0):
+                CONTROLLER.run_controller({"run_id": "active", "state_path": str(Path(temporary) / "state.json"),
+                                           "worktree": temporary, "status": "making", "active_pid": None}, {})
+            self.assertEqual(seen, [signal.SIG_IGN])
+        finally:
+            signal.signal(signal.SIGHUP, before)
 
     def test_stop_ends_a_wait_for_a_git_phase_but_not_its_release(self) -> None:
         # The handler no longer raises, so a wait to acquire must notice the stop itself. A

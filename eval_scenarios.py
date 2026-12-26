@@ -259,9 +259,10 @@ def parse_reward(data: bytes) -> tuple[bool, list[str]]:
 
 
 def run_verifier(folder: ScenarioFolder, repo: Path, receipt: dict[str, Any], raw: str,
-                 environment: dict[str, str]) -> tuple[bool, list[str], str]:
+                 environment: dict[str, str]) -> tuple[bool, list[str], str, str]:
     """Run tests/grade.py from a copy outside the repository. Returns (outcome, violations,
-    failure); a verifier that crashes, times out or writes no valid reward fails the trial."""
+    failure, what the verifier printed); a verifier that crashes, times out or writes no valid
+    reward fails the trial."""
     with tempfile.TemporaryDirectory(prefix="agentsmith-verifier-") as temporary:
         work = Path(temporary)
         shutil.copytree(folder.path / "tests", work / "tests", symlinks=False)
@@ -272,19 +273,31 @@ def run_verifier(folder: ScenarioFolder, repo: Path, receipt: dict[str, Any], ra
                      "AGENTSMITH_OUTPUT": str(output_path), "AGENTSMITH_REWARD": str(reward_path)}
         try:
             completed = subprocess.run([sys.executable, "grade.py"], cwd=work / "tests", env=variables, text=True,
-                                       encoding="utf-8", errors="replace", capture_output=True,
+                                       encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, capture_output=True,
                                        timeout=folder.verifier_seconds, check=False)
-        except subprocess.TimeoutExpired:
-            return False, [], f"verifier timed out after {folder.verifier_seconds}s"
+        except subprocess.TimeoutExpired as exc:
+            return False, [], f"verifier timed out after {folder.verifier_seconds}s", printed(exc.stdout, exc.stderr)
+        output = printed(completed.stdout, completed.stderr)
         if completed.returncode:
-            return False, [], f"verifier exited {completed.returncode}: {(completed.stderr or '')[-300:]}"
+            return False, [], f"verifier exited {completed.returncode}: {(completed.stderr or '')[-300:]}", output
         if not reward_path.is_file() or reward_path.stat().st_size > MAX_REWARD_BYTES:
-            return False, [], "verifier wrote no reward.json"
+            return False, [], "verifier wrote no reward.json", output
         try:
             outcome, violations = parse_reward(reward_path.read_bytes())
         except ValueError as exc:
-            return False, [], str(exc)
-        return outcome, violations, ""
+            return False, [], str(exc), output
+        return outcome, violations, "", output
+
+
+def stream_text(stream: str | bytes | None) -> str:
+    """What a process printed. After a timeout Python hands it over as bytes, also in text mode."""
+    return stream.decode("utf-8", errors="replace") if isinstance(stream, bytes) else stream or ""
+
+
+def printed(stdout: str | bytes | None, stderr: str | bytes | None) -> str:
+    """Both streams of a verifier."""
+    out, err = stream_text(stdout), stream_text(stderr)
+    return out + (f"\n## stderr\n{err}" if err else "")
 
 
 def linked_step(base: Path, value: str) -> Path | None:

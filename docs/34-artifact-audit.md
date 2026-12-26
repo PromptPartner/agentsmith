@@ -90,14 +90,66 @@ license = "MIT"                  # optional
 skills = ["skills/reconcile"]    # optional; by default every skills/<name>/SKILL.md
 profile = "profile.md"           # optional; selected with --profile pack:my-pack
 
+[requires]                       # optional; every key is optional
+agentsmith = "0.10.0"            # lowest version that works
+python = "3.11"
+commands = ["soffice"]           # programs the pack starts
+
 [connectors.ledger]              # optional MCP servers
 command = "npx"
 args = ["-y", "ledger-mcp@1.2.3"]
 
 [[verify]]                       # optional verify phases
 label = "reconcile"
-command = "python3 .agentsmith/packs/my-pack/checks/reconcile.py"
+command = "{python} .agentsmith/packs/my-pack/checks/reconcile.py"
+not_proven = 3                   # optional: this exit code means "nothing wrong, but not proven"
 ```
+
+**Requirements.** If AgentSmith or Python is older than `[requires]` says, the install stops before it
+writes anything. If a program is missing, the install warns and goes on, because the rest of the pack
+works without it. `agentsmith doctor` reports both. LibreOffice (`soffice`) counts as present when
+`check xlsx` can find it, also when it is not on `PATH`. `requires.python` is compared with the Python
+that `{python}` stands for (see below).
+
+Set `requires.agentsmith` to `"0.10.0"` or later when the pack uses `[requires]`, `{python}` or
+`not_proven`. AgentSmith 0.9 does not know them. It refuses `[requires]` and `not_proven` as unknown
+keys, but it would install a pack with only `{python}`, and that phase would then fail in every run.
+
+**Python.** `{python}` in a verify command is a Python on this machine. When AgentSmith runs from
+source or from the copy in a project, it is the Python that runs AgentSmith. The standalone build
+cannot run Python files itself, so there it is the first of `python3` and `python` on `PATH` that
+starts. If there is none, the install and `agentsmith doctor` say so, and the phase fails before it
+starts: verify ends with exit 2 and never counts the phase as passed or as not proven.
+
+Verify fills in the path when the phase starts and quotes it for the shell, also on Windows, where
+there is often no `python3`. Write `{python}` as a word of its own, without quotes. `verify.conf`,
+the printed output and the receipt keep the placeholder. `python3` still works where the machine has
+it.
+
+**Not proven.** Some checks end without a fault and without a proof, for example when the program
+that recalculates a workbook cannot start. Such a phase can declare the exit code it uses for that,
+from 3 to 125. `agentsmith verify` then prints `[not proven]` for the phase, runs the next phases,
+and names the phase in its last line. The run ends with exit 3 and never says that it passed. If any
+phase fails, the run fails. Without the declaration every exit code except 0 is a failure, also 3,
+because other tools use 3 for errors (pytest: internal error).
+
+**With `scripts/verify.sh`.** The shell runner does not fill in `{python}` and does not know the code
+for "not proven". If a pack phase uses either, it stops before the first phase with exit 2 and names
+`agentsmith verify`. `--only` still runs the project's own phases.
+
+**Nothing to look at.** A check that finds no work must not look like a proof. Verify sets
+`AGENTSMITH_VERIFY_SCOPE` for each phase: `all` in a full run, `pack` with `--pack` and `only` with
+`--only`. A useful rule: in a full run, pass and print that nothing was checked, so that a project or
+a CI job without such work can still finish. Otherwise use the exit code for "not proven", because
+somebody asked for exactly this check.
+
+**In a new project.** `.harness/verify.conf` starts with a phase named `unwired`, which always fails
+until you replace it with a check of your project. Verify runs the pack's phases before it, so you see
+their results, and the run still ends as failed. The install says so in one line.
+
+**One pack.** `agentsmith verify --pack my-pack` runs only this pack's phases, without `unwired` and
+without the project's other checks. Use it in a skill instead of the installed path of a check. Its
+last line says that no other check ran, so it never replaces the full `agentsmith verify`.
 
 ## Packs
 
