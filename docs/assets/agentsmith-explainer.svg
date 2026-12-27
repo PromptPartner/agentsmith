@@ -1,55 +1,76 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="980" viewBox="0 0 1400 980" role="img" aria-labelledby="title desc">
-  <title id="title">AgentSmith — the open-source agent harness</title>
-  <desc id="desc">State December 2026, tuned for Claude Opus 5.6 and GPT-6.3. Claude Code or Codex works with lean project rules and the project's own checks. Define the task, make a bounded change, verify checks and the real path, keep a receipt, hand off, and prefer a check over a new rule.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="980" viewBox="0 0 1400 980" role="img" aria-labelledby="title desc" xml:lang="en">
+  <title id="title">AgentSmith: the open-source agent harness</title>
+  <desc id="desc">AgentSmith in four steps: you say what you need, the AI gets your rules, it works and checks, you get the result with proof. Mistakes become new rules or checks that a person approves. Tested with Claude Code and Codex · rules for 16 more agents · OpenClaw and Hermes: experimental.</desc>
   <defs>
     <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10" fill="none" stroke="#ffa600" stroke-width="1.5"/></marker>
     <style>
-      text{font-family:Arial,Helvetica,sans-serif;fill:#f8fafc}
-      .muted{fill:#bdc7d9}.gold{fill:#ffa600}.card{fill:#172238;stroke:#455575;stroke-width:2}
+      text{font-family:Arial,Helvetica,"PingFang SC","Microsoft YaHei",sans-serif;fill:#f8fafc}
+      .muted{fill:#bdc7d9}.gold{fill:#ffa600}.dark{fill:#090e1a}.card{fill:#172238;stroke:#455575;stroke-width:2}
       .edge{fill:none;stroke:#ffa600;stroke-width:2.5;marker-end:url(#arrow)}
-      .heading{font-size:25px;font-weight:700}.body{font-size:21px}.small{font-size:19px}
+      .h1{font-size:46px;font-weight:700}.slogan{font-size:30px;font-weight:700}.heading{font-size:23px;font-weight:700}.big{font-size:27px;font-weight:700}.body{font-size:19px}.small{font-size:18px}
     </style>
   </defs>
   <rect width="1400" height="980" fill="#090e1a"/>
-  <text x="700" y="65" text-anchor="middle" font-size="48" font-weight="700">AgentSmith</text>
-  <text x="700" y="108" text-anchor="middle" font-size="25" class="muted">The open-source agent harness</text>
-  <text x="700" y="154" text-anchor="middle" font-size="29" font-weight="700" class="gold">Proof before done.</text>
-  <text x="700" y="180" text-anchor="middle" font-size="18" class="muted">State: December 2026 · tuned for Claude Opus 5.6 and GPT-6.3</text>
-  <rect x="50" y="202" width="270" height="92" rx="18" class="card"/>
-  <text x="185" y="240" text-anchor="middle" class="heading">Your task</text>
-  <text x="185" y="272" text-anchor="middle" class="small muted">Scope + definition of done</text>
-  <rect x="425" y="190" width="550" height="115" rx="20" fill="#ffa600"/>
-  <text x="700" y="236" text-anchor="middle" font-size="27" font-weight="700" style="fill:#090e1a">Claude Code or Codex + AgentSmith</text>
-  <text x="700" y="275" text-anchor="middle" font-size="23" style="fill:#090e1a">Lean rules · your checks · receipts</text>
-  <rect x="1080" y="202" width="270" height="92" rx="18" class="card"/>
-  <text x="1215" y="240" text-anchor="middle" class="heading">Inspect the result</text>
-  <text x="1215" y="272" text-anchor="middle" class="small muted">Changes + retained evidence</text>
-  <path d="M325 248 H405" class="edge"/><path d="M982 248 H1060" class="edge"/>
-  <rect x="50" y="357" width="410" height="287" rx="22" class="card"/>
-  <text x="80" y="402" class="heading gold">1  Understand and bound</text>
-  <text x="80" y="451" class="body">Read existing code and callers.</text>
-  <text x="80" y="491" class="body">Define scope and completion checks.</text>
-  <text x="80" y="531" class="body">Make small, reviewable changes.</text>
-  <text x="80" y="580" class="small muted">Choose native permissions explicitly.</text>
-  <text x="80" y="611" class="small muted">Enable optional secret-scanning hooks.</text>
-  <rect x="495" y="357" width="410" height="287" rx="22" class="card"/>
-  <text x="525" y="402" class="heading gold">2  Verify and keep proof</text>
-  <text x="525" y="451" class="body">Reproduce the failure before fixing.</text>
-  <text x="525" y="491" class="body">Run all configured project checks.</text>
-  <text x="525" y="531" class="body">Exercise the user-visible path.</text>
-  <text x="525" y="580" class="small muted">Record check results in a receipt.</text>
-  <text x="525" y="611" class="small muted">Inspect what the evidence covers.</text>
-  <rect x="940" y="357" width="410" height="287" rx="22" class="card"/>
-  <text x="970" y="402" class="heading gold">3  Continue and improve</text>
-  <text x="970" y="451" class="body">Save decisions and a clear handoff.</text>
-  <text x="970" y="491" class="body">Resume from project-owned records.</text>
-  <text x="970" y="531" class="body">Capture observed failures.</text>
-  <text x="970" y="580" class="small muted">Prefer a check or hook to a new rule.</text>
-  <text x="970" y="611" class="small muted">Validate the change before adopting it.</text>
-  <text x="700" y="693" text-anchor="middle" class="small muted">Lean rules say what the agent cannot know. Your checks enforce the rest.</text>
-  <path d="M50 723 H1350" stroke="#455575" stroke-width="2"/>
-  <text x="700" y="770" text-anchor="middle" class="heading">Try the difference on one task</text>
-  <text x="700" y="809" text-anchor="middle" class="body muted">Disposable demo: failing check → bounded fix → checks + real path → receipt → handoff / resume</text>
-  <text x="700" y="914" text-anchor="middle" class="small muted">Then explore finite maker/checker runs with approved scope and explicit limits. Smaller or local models: --tier guided.</text>
-  <text x="700" y="948" text-anchor="middle" font-size="17" class="muted">English diagram · updated 2026-12-03 · lean rule tier</text>
+  <text x="700" y="62" text-anchor="middle" class="h1">AgentSmith</text>
+  <text x="700" y="98" text-anchor="middle" class="body muted">The open-source agent harness</text>
+  <text x="700" y="146" text-anchor="middle" class="slogan gold">AI does the work. AgentSmith makes it work like a good employee.</text>
+  <rect x="50" y="180" width="300" height="104" rx="18" class="card"/>
+  <text x="200.0" y="224" text-anchor="middle" class="heading">Your task</text>
+  <text x="200.0" y="258" text-anchor="middle" class="small muted">In normal words</text>
+  <rect x="420" y="180" width="560" height="104" rx="18" fill="#ffa600"/>
+  <text x="700.0" y="224" text-anchor="middle" class="big dark">Your AI agent + AgentSmith</text>
+  <text x="700.0" y="258" text-anchor="middle" class="body dark">Your rules · what “done” means · checks</text>
+  <rect x="1050" y="180" width="300" height="104" rx="18" class="card"/>
+  <text x="1200.0" y="224" text-anchor="middle" class="heading">Result + proof</text>
+  <text x="1200.0" y="258" text-anchor="middle" class="small muted">You can see if it is right</text>
+  <path d="M356 232 H410" class="edge"/><path d="M986 232 H1040" class="edge"/>
+  <rect x="50" y="330" width="310" height="178" rx="20" class="card"/>
+  <circle cx="86" cy="368" r="18" fill="#ffa600"/>
+  <text x="86" y="375" text-anchor="middle" class="heading dark">1</text>
+  <text x="70" y="421" text-anchor="start" class="heading">You say what you need</text>
+  <text x="70" y="455" text-anchor="start" class="small muted">A list, an offer, a report,</text>
+  <text x="70" y="482" text-anchor="start" class="small muted">a campaign or software.</text>
+  <path d="M361 419 H377" stroke="#ffa600" stroke-width="2.5"/>
+  <rect x="380" y="330" width="310" height="178" rx="20" class="card"/>
+  <circle cx="416" cy="368" r="18" fill="#ffa600"/>
+  <text x="416" y="375" text-anchor="middle" class="heading dark">2</text>
+  <text x="400" y="421" text-anchor="start" class="heading">The AI gets your rules</text>
+  <text x="400" y="455" text-anchor="start" class="small muted">How you work, when to ask,</text>
+  <text x="400" y="482" text-anchor="start" class="small muted">what “done” means here.</text>
+  <path d="M691 419 H707" stroke="#ffa600" stroke-width="2.5"/>
+  <rect x="710" y="330" width="310" height="178" rx="20" class="card"/>
+  <circle cx="746" cy="368" r="18" fill="#ffa600"/>
+  <text x="746" y="375" text-anchor="middle" class="heading dark">3</text>
+  <text x="730" y="421" text-anchor="start" class="heading">It works and checks</text>
+  <text x="730" y="455" text-anchor="start" class="small muted">Rows missing? Source real?</text>
+  <text x="730" y="482" text-anchor="start" class="small muted">Does the software run?</text>
+  <path d="M1021 419 H1037" stroke="#ffa600" stroke-width="2.5"/>
+  <rect x="1040" y="330" width="310" height="178" rx="20" class="card"/>
+  <circle cx="1076" cy="368" r="18" fill="#ffa600"/>
+  <text x="1076" y="375" text-anchor="middle" class="heading dark">4</text>
+  <text x="1060" y="421" text-anchor="start" class="heading">You get the proof</text>
+  <text x="1060" y="455" text-anchor="start" class="small muted">The result, plus what was</text>
+  <text x="1060" y="482" text-anchor="start" class="small muted">checked and what was not.</text>
+  <path d="M1195 512 V604 Q1195 626 1173 626 H557 Q535 626 535 604 V518" class="edge"/>
+  <rect x="150" y="596" width="1100" height="60" rx="30" fill="#172238" stroke="#ffa600" stroke-width="2"/>
+  <text x="700" y="633" text-anchor="middle" class="body">When something goes wrong, the mistake becomes a new rule or check. A person approves it.</text>
+  <text x="700" y="714" text-anchor="middle" class="heading">Work you can hand over</text>
+  <rect x="50" y="738" width="310" height="52" rx="26" class="card"/>
+  <text x="205" y="771" text-anchor="middle" class="body">Data and spreadsheets</text>
+  <rect x="380" y="738" width="310" height="52" rx="26" class="card"/>
+  <text x="535" y="771" text-anchor="middle" class="body">Documents and offers</text>
+  <rect x="710" y="738" width="310" height="52" rx="26" class="card"/>
+  <text x="865" y="771" text-anchor="middle" class="body">Research</text>
+  <rect x="1040" y="738" width="310" height="52" rx="26" class="card"/>
+  <text x="1195" y="771" text-anchor="middle" class="body">Marketing</text>
+  <rect x="50" y="806" width="310" height="52" rx="26" class="card"/>
+  <text x="205" y="839" text-anchor="middle" class="body">Office work</text>
+  <rect x="380" y="806" width="310" height="52" rx="26" class="card"/>
+  <text x="535" y="839" text-anchor="middle" class="body">Design</text>
+  <rect x="710" y="806" width="310" height="52" rx="26" class="card"/>
+  <text x="865" y="839" text-anchor="middle" class="body">Software and IT</text>
+  <rect x="1040" y="806" width="310" height="52" rx="26" class="card"/>
+  <text x="1195" y="839" text-anchor="middle" class="body">Security reviews</text>
+  <text x="700" y="912" text-anchor="middle" class="heading gold">Proof before done.</text>
+  <text x="700" y="948" text-anchor="middle" class="small muted">Tested with Claude Code and Codex · rules for 16 more agents · OpenClaw and Hermes: experimental</text>
 </svg>

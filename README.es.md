@@ -12,11 +12,55 @@
 
 # AgentSmith — el arnés de código abierto para agentes de IA
 
+**La IA hace el trabajo. Con AgentSmith trabaja como un buen empleado.**
+
 **Pruebas antes de dar por terminado el trabajo.**
 
-Para cualquier trabajo que encargues a un agente de IA: código, datos, documentos, investigación,
-diseño, marketing, operaciones y seguridad. Un perfil de trabajo define qué significa «terminado»
-para cada tipo.
+Claude Code y Codex tienen un nombre equivocado: hacen mucho más que código. Trabajan con hojas de cálculo, escriben ofertas, investigan, preparan campañas y crean software. Pero solo, un agente de IA es como un empleado nuevo y rápido en su primer día: mucho talento, ninguna idea de cómo trabajas, y dice «terminado» demasiado pronto.
+
+AgentSmith es la parte que falta a su alrededor. Le da tus reglas al agente, define qué significa «terminado» en cada tipo de trabajo y guarda las pruebas. Así puedes encargarle trabajos más grandes y ver si el resultado es correcto.
+
+## Cómo funciona
+
+1. **Dices qué necesitas,** con palabras normales.
+2. **La IA recibe tus reglas** y sabe qué significa «terminado» en este tipo de trabajo.
+3. **Hace el trabajo y lo comprueba.** ¿Faltan filas? ¿Existe la fuente? ¿Funciona de verdad el software?
+4. **Recibes el resultado con las pruebas:** qué se comprobó y qué no.
+
+Con el software puede ir más lejos: un agente lo crea, otro lo comprueba y al final decide una persona.
+
+![AgentSmith en cuatro pasos: dices qué necesitas, la IA recibe tus reglas, trabaja y comprueba, recibes el resultado con pruebas. Los errores se convierten en reglas o comprobaciones nuevas que aprueba una persona.](docs/assets/agentsmith-explainer.es.svg)
+
+## Qué puedes encargar
+
+| Trabajo | Por ejemplo | Antes de estar «terminado» |
+|---|---|---|
+| Datos y hojas de cálculo | Limpiar una lista, crear un informe mensual | Ninguna fila perdida, totales correctos, un registro seguido de principio a fin |
+| Documentos y ofertas | Propuestas, informes, manuales | Los datos coinciden con las fuentes, los enlaces funcionan, se abrió el archivo final |
+| Investigación | Mercados, competidores, diligencia debida | Cada afirmación importante tiene una fuente que la respalda |
+| Marketing | Campañas, boletines, páginas web | Datos y audiencia revisados, una persona aprueba el envío |
+| Trabajo de oficina | Clasificar, planificar, resumir | Nada olvidado, lugar correcto, aprobación si hace falta |
+| Diseño | Presentaciones, diagramas, imágenes | Revisado como archivo final, encaja con la marca |
+| Software e informática | Funciones, correcciones, servidores | Las pruebas pasan y se ejecutó de verdad |
+| Revisiones de seguridad | Sistemas y derechos de acceso | Hallazgos reproducidos, correcciones probadas de nuevo |
+
+Algunas de estas comprobaciones son comandos que se ejecutan solos. Otras son pasos de revisión para el agente y para ti. Los detalles están en los [perfiles de trabajo](#perfiles-de-trabajo).
+
+## Aprende de los errores, y tú mantienes el control
+
+Cuando algo sale mal, `agentsmith new-feedback` abre un registro con cinco pasos: qué pasó, por qué fue posible, la corrección más pequeña, dónde queda y cómo sabes que funciona. La mejor corrección es una comprobación, porque el agente no puede olvidarla. No es una IA que se reescribe a sí misma: una persona aprueba cada cambio.
+
+PromptPartner usa su propia versión de este arnés desde hace más de 12 meses y la mejora cada mes. El repositorio público empezó en julio de 2026.
+
+## Con qué agentes funciona
+
+| Agente | Qué obtienes hoy |
+|---|---|
+| Claude Code, Codex | Todas las funciones. Los registros de prueba con los programas reales son [públicos](compatibility/evaluations) |
+| 16 más, como Cursor, GitHub Copilot y Gemini CLI | Las reglas en el lugar donde las lee cada herramienta. Aún sin probar con los programas reales |
+| OpenClaw, Hermes | Experimental: reglas, skills y una protección que bloquea acciones peligrosas, en un espacio de trabajo. [Qué funciona hoy](docs/37-personal-assistants.md) |
+
+## Qué incluye la versión actual
 
 > **Estado: diciembre de 2026.** Ajustado para **Claude Opus 5.6** en Claude Code y **GPT-6.3** en Codex.
 > Las reglas predeterminadas **lean** contienen solo lo que un modelo de vanguardia no puede saber o no
@@ -48,8 +92,6 @@ el test fallido, la verificación, el resultado del flujo real, el comprobante y
 
 Cuando tus comprobaciones sean fiables, explora las [ejecuciones finitas de creador y verificador](docs/21-autonomous-runs.md)
 con un alcance aprobado y límites explícitos.
-
-![Introducción a AgentSmith: reglas del proyecto y comprobaciones configuradas, cambios acotados, verificación y pruebas conservadas, continuidad y mejora, y una demo concreta.](docs/assets/agentsmith-explainer.es.svg)
 
 ## Configurar AgentSmith
 
