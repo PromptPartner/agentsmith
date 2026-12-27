@@ -37,7 +37,7 @@ import urllib.error
 import urllib.request
 
 
-VERSION = "0.11.1"
+VERSION = "0.12.0"
 OFFICIAL_REMOTE = "https://github.com/PromptPartner/agentsmith.git"
 ROOT = Path(__file__).resolve().parent
 # core/, profiles/ and skills/ sit at the top of a checkout or a standalone build. A project's runtime
@@ -122,6 +122,7 @@ RUNTIME_FILES = (
     ".agentsmith/risk_map.py",
     ".agentsmith/lenses.py",
     ".agentsmith/ci_watch.py",
+    ".agentsmith/cross_check.py",
     ".agentsmith/factory.py",
     ".agentsmith/agentsmith",
     ".agentsmith/agentsmith.cmd",
@@ -2147,7 +2148,7 @@ def copy_runtime(target: Path, *, dry_run: bool) -> Path:
             contained_copy(source, config_destination / source.name)
         for helper_name in ("native_launcher.py", "evaluate.py", "work_graph.py",
                             "windows_verifier_sandbox.py", "project_memory.py", "config_audit.py",
-                            "ci_watch.py", "factory.py", "risk_map.py", "lenses.py", "inbox.py",
+                            "ci_watch.py", "cross_check.py", "factory.py", "risk_map.py", "lenses.py", "inbox.py",
                             "guard.py", "guard_core.py", "guard_install.py",
                             "artifact_audit.py", "office_checks.py", "eval_stats.py",
                             "eval_scenarios.py", "checks.py", "packs.py", "eval_skills.py",
@@ -7924,6 +7925,58 @@ def parse_verify_conf(path: Path) -> list[tuple[str, str]]:
     return phases
 
 
+LEAST_RESULTS_LINE = re.compile(r"# at least ([1-9][0-9]{0,8}) results: (\S.*)")
+TERMINAL_COLOUR = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def least_results(conf: Path) -> dict[tuple[str, str], tuple[int, str]]:
+    """How many results each phase must show, by (label, command), from the line directly above it:
+    "# at least 20 results: PATTERN". A comment that starts with "at least" and has a colon or the word
+    "result" was meant as one. If it cannot work it is an error: read as an ordinary comment, it would
+    leave a check that proves less than its author thinks."""
+    declared: dict[tuple[str, str], tuple[int, str]] = {}
+    waiting: tuple[int, str] | None = None
+    where = 0
+    for number, raw in enumerate([*conf.read_text(encoding="utf-8").splitlines(), ""], 1):
+        line = raw.strip()
+        if waiting is not None:
+            if line.startswith("#") or "::" not in line or not line.split("::", 1)[1].strip():
+                raise CliError(f"{conf} line {where}: '# at least N results: PATTERN' must stand directly above its phase")
+            label, command = line.split("::", 1)
+            phase = (label.strip(), command.strip())
+            if declared.get(phase, waiting) != waiting:
+                raise CliError(f"{conf} line {where}: the same phase has two different '# at least' lines")
+            declared[phase], waiting = waiting, None
+        elif re.match(r"#\s*at\s+least\b.*(:|result)", line, re.IGNORECASE):
+            where = number
+            match = LEAST_RESULTS_LINE.fullmatch(raw.lstrip())  # a space at the end belongs to the pattern
+            if match is None:
+                raise CliError(f"{conf} line {number}: write '# at least N results: PATTERN', with N of 1 or more")
+            try:
+                re.compile(match.group(2))
+            except re.error as exc:
+                raise CliError(f"{conf} line {number}: the '# at least' pattern is not a valid regular expression: {exc}") from exc
+            waiting = (int(match.group(1)), match.group(2))
+    return declared
+
+
+def results_seen(pattern: str, *outputs: Path) -> int:
+    """The results in a phase's output. A pattern with a group reads a number from each match and adds them
+    up; one without a group counts the lines it matches."""
+    compiled, seen = re.compile(pattern), 0
+    for output in outputs:
+        with output.open(encoding="utf-8", errors="replace") as lines:
+            for line in lines:
+                line = TERMINAL_COLOUR.sub("", line).rstrip("\r\n")
+                if not compiled.groups:
+                    seen += compiled.search(line) is not None
+                    continue
+                for match in compiled.finditer(line):
+                    number = (match.group(1) or "").replace(",", "")
+                    seen += int(number) if re.fullmatch(r"[0-9]{1,12}", number) else 0
+    return seen
+
+
 VERIFICATION_CATEGORIES = (
     "build",
     "type_check",
@@ -9495,8 +9548,13 @@ def verify_phase_status(return_code: int, detail: Any) -> str:
     return "not-proven" if detail is not None and return_code == detail.not_proven else "failed"
 
 
-def report_not_proven(label: str, return_code: int) -> None:
+def report_not_proven(label: str, return_code: int, results: dict[str, Any] | None = None) -> None:
     sys.stdout.flush()
+    if results is not None and return_code == 0:
+        print(f"[not proven] {label}: the command ended without an error, but {results['seen']} results seen, "
+              f"at least {results['at_least']} expected (pattern: {redact_secret_text(results['pattern'])[0]}). "
+              "It may have checked nothing.", flush=True)
+        return
     print(f"[not proven] {label}: exit {return_code}. It found nothing wrong, but it could not prove its result; "
           "its output above says why.", flush=True)
 
@@ -9532,6 +9590,9 @@ def report_finished_verification(total: int, not_proven: list[str], pack: str | 
 def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phases: list[tuple[str, str]],
                          tree_class: str | None, details: dict[tuple[str, str], Any]) -> int:
     not_proven: list[str] = []
+    least = least_results(conf)
+    if least:
+        print_any_text()
     if args.record:
         record_dir = Path(args.record).expanduser()
         if not record_dir.is_absolute():
@@ -9615,6 +9676,12 @@ def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phase
                 phase["duration_seconds"] = round(time.monotonic() - phase_started, 6)
                 phase["exit_code"] = return_code
                 phase["status"] = verify_phase_status(return_code, details.get((label, command)))
+                if (label, command) in least:
+                    expected, pattern = least[label, command]
+                    phase["results"] = {"pattern": pattern, "at_least": expected,
+                                        "seen": results_seen(pattern, stdout_path, stderr_path)}
+                    if phase["status"] == "passed" and phase["results"]["seen"] < expected:
+                        phase["status"] = "not-proven"
                 phase["redactions"] = sorted(set(phase["redactions"]) | output_categories)
                 phase["output_hashes"] = {
                     "stdout": file_sha256(stdout_path),
@@ -9627,7 +9694,7 @@ def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phase
                     return report_failed_phase(safe_label, command, return_code, not_proven, packs=bool(details))
                 if phase["status"] == "not-proven":
                     not_proven.append(safe_label)
-                    report_not_proven(safe_label, return_code)
+                    report_not_proven(safe_label, return_code, phase.get("results"))
                 write_verification_receipt(receipt_path, receipt)
                 active_phase = None
         except KeyboardInterrupt:
@@ -9652,14 +9719,25 @@ def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phase
         return report_finished_verification(len(phases), not_proven, args.pack)
     for index, (label, command) in enumerate(phases, 1):
         print(f"[{index}/{len(phases)}] {label}\n  {command}", flush=True)
-        result = subprocess.run(verify_shell_command(command, details.get((label, command))), cwd=root, shell=True,
-                                env=verify_phase_env(args))
-        status = verify_phase_status(result.returncode, details.get((label, command)))
+        shell_line = verify_shell_command(command, details.get((label, command)))
+        results: dict[str, Any] | None = None
+        if (label, command) in least:
+            # Only a phase that declares results is captured; every other one keeps the terminal itself.
+            expected, pattern = least[label, command]
+            with tempfile.TemporaryDirectory(prefix="agentsmith-verify-") as temporary:
+                captured = Path(temporary) / "stdout.txt", Path(temporary) / "stderr.txt"
+                return_code, _ = recorded_verify_phase(shell_line, root, *captured, verify_phase_env(args))
+                results = {"pattern": pattern, "at_least": expected, "seen": results_seen(pattern, *captured)}
+        else:
+            return_code = subprocess.run(shell_line, cwd=root, shell=True, env=verify_phase_env(args)).returncode
+        status = verify_phase_status(return_code, details.get((label, command)))
+        if status == "passed" and results is not None and results["seen"] < results["at_least"]:
+            status = "not-proven"
         if status == "failed":
-            return report_failed_phase(label, command, result.returncode, not_proven, packs=bool(details))
+            return report_failed_phase(label, command, return_code, not_proven, packs=bool(details))
         if status == "not-proven":
             not_proven.append(label)
-            report_not_proven(label, result.returncode)
+            report_not_proven(label, return_code, results)
     return report_finished_verification(len(phases), not_proven, args.pack)
 
 
@@ -10579,6 +10657,59 @@ def cmd_risk(args: argparse.Namespace) -> int:
     return 0
 
 
+def positive_number(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        value = 0.0
+    if not 0 < value < 1e6:
+        raise argparse.ArgumentTypeError("must be a number above 0")
+    return value
+
+
+def print_any_text() -> None:
+    """Show a character that this console cannot encode as "?" instead of ending with a traceback."""
+    for stream in (sys.stdout, sys.stderr):
+        with contextlib.suppress(AttributeError, ValueError, OSError):
+            stream.reconfigure(errors="replace")
+
+
+def redacted_strings(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: redacted_strings(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [redacted_strings(item) for item in value]
+    return redact_secret_text(value)[0] if isinstance(value, str) else value
+
+
+def secrets_beside(records: Iterable[tuple[str, int, str]], rules: list[re.Pattern[str]]) -> list[tuple[str, int, str]]:
+    """Scan what is left of each line without its allowed values, so that one cannot hide a secret beside it."""
+    def left(line: str) -> str:
+        for rule in rules:
+            line = rule.sub("", line)
+        return line
+    return scan_secret_records(((name, number, left(line)) for name, number, line in records), [])
+
+
+def cmd_cross_check(args: argparse.Namespace) -> int:
+    sys.dont_write_bytecode = True  # new compiled files would make a clean project look changed
+    print_any_text()
+    import cross_check
+    target = Path(args.target or os.getcwd()).expanduser()
+    try:
+        report = cross_check.review(
+            target, by=args.by, base=args.base, model=args.model or "", max_usd=args.max_usd, minutes=args.timeout_minutes,
+            find_secrets=lambda records, rules: secrets_beside(records, secret_allow_rules(rules)),
+            accept_new_exceptions=args.accept_new_exceptions,
+            say=lambda text: print(text, file=sys.stderr, flush=True))
+    except (cross_check.CrossCheckError, OSError, ValueError, LookupError) as exc:  # exit 1 is only for a verdict
+        print(f"[error] cross-check: {redact_secret_text(str(exc))[0]}", file=sys.stderr)
+        return 2
+    report = redacted_strings(report)  # before it becomes JSON, whose own quoting would hide a secret or be cut off
+    print(json.dumps(report, indent=2) if args.json else cross_check.render(report), end="\n" if args.json else "")
+    return 0 if report["verdict"] == "approved" else 1
+
+
 def cmd_inbox(args: argparse.Namespace) -> int:
     sys.dont_write_bytecode = True  # listing writes nothing, not even compiled files
     import inbox
@@ -10740,7 +10871,7 @@ def cmd_ci_watch(args: argparse.Namespace) -> int:
         return 2
     try:
         report = ci_watch.watch(ci_watch.Gh(), args.repo, pr=args.pr, sha=args.sha, base=args.base,
-                                cap_seconds=args.cap_minutes * 60, stall_seconds=args.stall_minutes * 60)
+                                required=tuple(args.require), cap_seconds=args.cap_minutes * 60, stall_seconds=args.stall_minutes * 60)
     except ci_watch.GhError as exc:
         print(f"[error] ci watch: {exc}", file=sys.stderr)
         return 2
@@ -11264,6 +11395,20 @@ def parser() -> argparse.ArgumentParser:
     classify.add_argument("--head", required=True, help="commit to classify")
     classify.add_argument("--target", help="Git repository (default: current directory)")
     classify.add_argument("--json", action="store_true", help="schema-versioned, byte-stable report")
+    cross_parser = sub.add_parser(
+        "cross-check", help="let the other AI (Codex or Claude) read your last commits and give a verdict",
+        description="Send a copy of the current commit to the other vendor's AI, which may only read it. It uses your own "
+                    "account there. Exit 0: approved. Exit 1: changes needed. Exit 2: no clear answer, never an approval.")
+    cross_parser.add_argument("--by", choices=("codex", "claude"),
+                              help="the reviewer (default: the one that is not running this command)")
+    cross_parser.add_argument("--base", help="branch or commit where the change starts (default: origin/HEAD)")
+    cross_parser.add_argument("--target", help="Git repository (default: current directory)")
+    cross_parser.add_argument("--model", help="the reviewer's model (default: the client's own default)")
+    cross_parser.add_argument("--max-usd", type=positive_number, default=0.0, help="spending limit, only with --by claude")
+    cross_parser.add_argument("--accept-new-exceptions", action="store_true",
+                              help="also use secret-scan exceptions that this change itself adds; read them first")
+    cross_parser.add_argument("--timeout-minutes", type=positive_number, default=20.0, help="wall-clock limit (default 20)")
+    cross_parser.add_argument("--json", action="store_true", help="schema-versioned report")
     inbox_parser = sub.add_parser(
         "inbox", help="list everything that waits on you, derived from runs, graphs, specs and Git",
         description="List escalated, interrupted, dead and awaiting-human runs, accepted work not yet landed, integration "
@@ -11378,7 +11523,7 @@ def parser() -> argparse.ArgumentParser:
     # Kept as text so building the parser imports nothing; scripts/test-ci-watch.py checks it
     # against ci_watch.STATES.
     exit_codes = ("green=0, red-at-diff=10, red-on-base=11, flaky=12, environment=13, runner-stalled=14, "
-                  "no-run-registered=15, conflict=16, cap-reached=17, head-moved=18")
+                  "no-run-registered=15, conflict=16, cap-reached=17, head-moved=18, required-missing=19")
     ci_watch_parser = ci_sub.add_parser(
         "watch",
         description="Follow the workflow runs registered for one commit until one end state. Checks merge "
@@ -11391,6 +11536,9 @@ def parser() -> argparse.ArgumentParser:
     ci_target.add_argument("--sha", help="full commit SHA to watch")
     ci_watch_parser.add_argument("--repo", help="OWNER/NAME (default: the repository gh finds here)")
     ci_watch_parser.add_argument("--base", help="base branch for red-on-base (default: the PR's base, else the default branch)")
+    ci_watch_parser.add_argument("--require", action="append", default=[], metavar="NAME",
+                                 help="a workflow or job that must have run and passed; repeatable. Without it, "
+                                      "green covers only the runs that GitHub registered")
     ci_watch_parser.add_argument("--cap-minutes", type=float, default=60, help="wall-clock cap for the whole watch (default 60)")
     ci_watch_parser.add_argument("--stall-minutes", type=float, default=30,
                                  help="no progress for this long is runner-stalled (default 30)")
@@ -11477,7 +11625,7 @@ def parser() -> argparse.ArgumentParser:
 def normalize_legacy_argv(argv: list[str]) -> list[str]:
     if not argv:
         return ["install", "--wizard"]
-    commands = {"install", "update", "agents", "doctor", "status", "profiles", "wizard", "compatibility", "verify", "validate-integration", "graph", "demo", "resume", "handoff", "new-feedback", "new-research", "secret-scan", "hook", "memory", "audit-config", "ci", "factory", "risk", "lens", "inbox", "evaluate", "audit", "check", "pack", "export"}
+    commands = {"install", "update", "agents", "doctor", "status", "profiles", "wizard", "compatibility", "verify", "validate-integration", "graph", "demo", "resume", "handoff", "new-feedback", "new-research", "secret-scan", "hook", "memory", "audit-config", "cross-check", "ci", "factory", "risk", "lens", "inbox", "evaluate", "audit", "check", "pack", "export"}
     if argv[0] in commands or argv[0] in {"-h", "--help", "--version"}:
         return argv
     if "--doctor" in argv:
@@ -12005,6 +12153,8 @@ def run(argv: list[str] | None = None) -> int:
         return cmd_audit(args)
     if args.command == "risk":
         return cmd_risk(args)
+    if args.command == "cross-check":
+        return cmd_cross_check(args)
     if args.command == "inbox":
         return cmd_inbox(args)
     if args.command == "lens":

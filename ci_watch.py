@@ -27,6 +27,7 @@ STATES: dict[str, tuple[int, str]] = {
     "no-run-registered": (15, "No workflow run exists for {sha}; check that the push reached GitHub and that a workflow triggers on it."),
     "conflict": (16, "The pull request conflicts with {base}; resolve the conflict and push before any run counts."),
     "cap-reached": (17, "Runs were still going after {minutes} minutes; run the watch again later."),
+    "required-missing": (19, "Everything that ran for {sha} passed, but required {job} did not run; check its name and its trigger, this is not green."),
     "head-moved": (18, "The pull request's head moved to {new} during the watch; watch the new head {new}."),
 }
 # Most actionable first: when jobs fail for different reasons, the report names the first.
@@ -202,7 +203,7 @@ def _head_repository(info: dict[str, Any]) -> str:
 
 
 def watch(gh: Gh, repo: str | None, *, pr: int | None = None, sha: str | None = None,
-          base: str | None = None, cap_seconds: float = 3600, stall_seconds: float = 1800,
+          base: str | None = None, required: tuple[str, ...] = (), cap_seconds: float = 3600, stall_seconds: float = 1800,
           poll_seconds: float = 30, now: Callable[[], float] = time.time,
           sleep: Callable[[float], None] = time.sleep) -> dict[str, Any]:
     """Watch until one end state. Exactly one of `pr` and `sha` is given."""
@@ -213,6 +214,8 @@ def watch(gh: Gh, repo: str | None, *, pr: int | None = None, sha: str | None = 
     deadline = started + cap_seconds
     runs_report: list[dict[str, Any]] = []
     seen_runs = listed = False
+    finished_at: float | None = None
+    finished_runs: set[tuple[int, Any]] = set()
 
     def read(method: Callable[..., Any], *args: Any) -> Any:
         """Every gh read runs inside the cap: with a timeout of the time left, then a deadline check."""
@@ -285,8 +288,15 @@ def watch(gh: Gh, repo: str | None, *, pr: int | None = None, sha: str | None = 
                 if moment - started >= min(REGISTRATION_SECONDS, cap_seconds):
                     return finish("no-run-registered")
             elif all(_finished(view) for view in views.values()):
-                return _completed(read, gh, repo, views, runs_report, base, finish)
+                missing = _not_run(required, views)
+                known = {(run_id, view.get("attempt")) for run_id, view in views.items()}
+                if finished_at is None or known != finished_runs:
+                    finished_at, finished_runs = moment, known  # a new run can trigger the required one
+                last_poll = moment + poll_seconds >= deadline
+                if not missing or not _all_passed(views) or last_poll or moment - finished_at >= REGISTRATION_SECONDS:
+                    return _completed(read, gh, repo, views, runs_report, base, finish, missing)
             else:
+                finished_at = None
                 for run_id, view in views.items():
                     if not _finished(view) and moment - last_progress(view) > stall_seconds:
                         return finish("runner-stalled", run=run_id, minutes=(moment - last_progress(view)) / 60)
@@ -296,8 +306,23 @@ def watch(gh: Gh, repo: str | None, *, pr: int | None = None, sha: str | None = 
         return finish("no-run-registered" if listed and not seen_runs else "cap-reached", minutes=cap_seconds / 60)
 
 
+def _all_passed(views: dict[int, dict[str, Any]]) -> bool:
+    return all(view.get("conclusion") in PASSING and not _failing(view.get("jobs") or []) for view in views.values())
+
+
+def _not_run(required: tuple[str, ...], views: dict[int, dict[str, Any]]) -> list[str]:
+    """The required workflow and job names without a success. Skipped is not a success: it did not run.
+    A name that a workflow has means the workflow; a job of the same name does not stand in for it."""
+    workflows = {str(view.get("workflowName")) for view in views.values()}
+    succeeded = {str(view.get("workflowName")) for view in views.values() if view.get("conclusion") == "success"}
+    succeeded |= {str(job.get("name")) for view in views.values() for job in view.get("jobs") or []
+                  if job.get("conclusion") == "success"} - workflows
+    return [name for name in dict.fromkeys(required) if name not in succeeded]
+
+
 def _completed(read: Callable[..., Any], gh: Gh, repo: str, views: dict[int, dict[str, Any]],
-               runs_report: list[dict[str, Any]], base: str, finish: Callable[..., dict[str, Any]]) -> dict[str, Any]:
+               runs_report: list[dict[str, Any]], base: str, finish: Callable[..., dict[str, Any]],
+               missing: list[str]) -> dict[str, Any]:
     base_runs: dict[Any, dict[str, Any] | None] = {}
     found: list[tuple[str, str, int]] = []
     for row, (run_id, view) in zip(runs_report, views.items()):
@@ -322,7 +347,7 @@ def _completed(read: Callable[..., Any], gh: Gh, repo: str, views: dict[int, dic
             row["failing_jobs"].append({"id": job.get("databaseId"), "name": job.get("name"), "category": category})
             found.append((category, job.get("name") or "", run_id))
     if not found:
-        return finish("green")
+        return finish("required-missing", job=", ".join(f"'{name}'" for name in missing)) if missing else finish("green")
     category, job, run_id = min(found, key=lambda item: (FAILURE_ORDER.index(item[0]), item[2], item[1]))
     return finish(category, job=job, run=run_id)
 

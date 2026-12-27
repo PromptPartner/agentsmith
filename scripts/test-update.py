@@ -83,7 +83,7 @@ class UpdateCheckTests(unittest.TestCase):
             if not destination.exists():
                 shutil.copytree(ROOT / directory, destination)
         for helper in ("native_launcher.py", "evaluate.py", "work_graph.py",
-                       "windows_verifier_sandbox.py", "project_memory.py", "config_audit.py", "ci_watch.py", "risk_map.py", "lenses.py", "inbox.py",
+                       "windows_verifier_sandbox.py", "project_memory.py", "config_audit.py", "ci_watch.py", "cross_check.py", "risk_map.py", "lenses.py", "inbox.py",
                        "factory.py", "guard.py", "guard_core.py", "guard_install.py",
                        "artifact_audit.py", "office_checks.py", "packs.py"):
             shutil.copy2(ROOT / helper, self.seed / helper)

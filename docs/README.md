@@ -62,3 +62,5 @@ Product templates, demos, and the [spec format](specs/README.md) remain public. 
 - [Inbox](31-inbox.md) — everything that waits on the operator, derived on every call; local issue claims.
 
 - [Review lenses](32-review-lenses.md) — report-only specialist reviews: triggers, depth, briefs and the trial record (frozen since December 2026).
+- [Several agents on one machine](40-several-agents-one-machine.md) — house rules for parallel agents, dangerous tests that refuse to run on your own machine, and a reviewer that breaks the change on purpose.
+- [Cross-check](41-cross-check.md) — let the other vendor's AI read a commit and give a verdict; what is sent, and what it can and cannot do.

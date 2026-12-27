@@ -23,7 +23,8 @@
 # Lines starting with # and blank lines are ignored. See verify.conf.example.
 #
 # A phase that a pack added may need `agentsmith verify`: only that runner fills in {python} and
-# knows the exit code for "not proven". This script then stops before the first phase and says so.
+# knows the exit code for "not proven". The same holds for a phase below a line such as
+# "# at least 20 results: Ran (\d+) tests". This script then stops before the first phase and says so.
 
 set -euo pipefail
 
@@ -42,7 +43,7 @@ ONLY=""
 LIST_ONLY=false
 WAIT=false
 
-usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -62,7 +63,7 @@ if [ ! -f "$CONF" ]; then
 fi
 
 # Parse "Label :: command" lines (skip comments/blanks).
-LABELS=(); CMDS=(); IN_PACK=false; DECLARED="|"; NEEDS_CLI=""
+LABELS=(); CMDS=(); IN_PACK=false; DECLARED="|"; NEEDS_CLI=""; COUNTS=false
 while IFS= read -r line || [ -n "$line" ]; do
   [ -z "${line//[[:space:]]/}" ] && continue
   case "$line" in
@@ -70,15 +71,19 @@ while IFS= read -r line || [ -n "$line" ]; do
     "# END AGENTSMITH PACK "*) IN_PACK=false ;;
     "# exit "*" from "*" means not proven") name="${line#*" from "}"; DECLARED="$DECLARED${name%" means not proven"}|" ;;
   esac
-  case "$line" in \#*) continue ;; esac
+  [[ "$line" =~ ^[[:space:]]*#[[:space:]]*[Aa][Tt][[:space:]]+[Ll][Ee][Aa][Ss][Tt][^[:alnum:]_].*(:|[Rr][Ee][Ss][Uu][Ll][Tt]) ]] && COUNTS=true
+  [[ "$line" =~ ^[[:space:]]*# ]] && continue
+  counts=$COUNTS; COUNTS=false
   label="${line%%::*}"; cmd="${line#*::}"
   label="$(echo "$label" | sed 's/[[:space:]]*$//;s/^[[:space:]]*//')"
   cmd="$(echo "$cmd" | sed 's/^[[:space:]]*//')"
   [ -z "$cmd" ] && continue
   if [ -n "$ONLY" ] && [[ "$label" != *"$ONLY"* ]]; then continue; fi
   if $IN_PACK && { [[ " $cmd " == *" {python} "* ]] || [[ "$DECLARED" == *"|$label|"* ]]; }; then NEEDS_CLI="$NEEDS_CLI $label"; fi
+  if $counts; then NEEDS_CLI="$NEEDS_CLI $label"; fi
   LABELS+=("$label"); CMDS+=("$cmd")
 done < "$CONF"
+if $COUNTS; then NEEDS_CLI="$NEEDS_CLI (a results line with no phase below)"; fi
 
 TOTAL=${#LABELS[@]}
 if [ "$TOTAL" -eq 0 ]; then
@@ -95,7 +100,7 @@ if $LIST_ONLY; then
 fi
 
 if [ -n "$NEEDS_CLI" ]; then
-  echo "${RED}verify.sh: these pack phases need \`agentsmith verify\`:$NEEDS_CLI. Nothing ran, so this is not a pass.${RESET}"
+  echo "${RED}verify.sh: these phases need \`agentsmith verify\`:$NEEDS_CLI. Nothing ran, so this is not a pass.${RESET}"
   echo "${YELLOW}Run \`agentsmith verify\` (or .agentsmith/agentsmith verify), or one phase of your own with --only.${RESET}"
   exit 2
 fi
