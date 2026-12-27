@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="930" viewBox="0 0 1400 930" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
+  <title id="title">自主权要靠表现赢得</title>
+  <desc id="desc">AI 一步一步获得更多自由，而且必须先做得好。 1  你看着: 一次一个任务。 每个结果你都看。 2  只做报告: 说明它会做什么， 但不做任何更改。 3  小而安全的操作: 容易撤销。每一步都由 第二个智能体检查。 4  独立工作: 在明确的限制内。 遇到困难时来问你。 出现意外？ 当天回到第 1 步。 进入第 4 步之前，这些必须就绪: 预算上限, 测试过的停止开关, 独立的检查者, “禁止触碰”清单. 这是一份指南，不会自动升级。每一步都由你决定。</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10" fill="none" stroke="#ffa600" stroke-width="1.5"/></marker>
+    <style>
+      text{font-family:Arial,Helvetica,"PingFang SC","Microsoft YaHei",sans-serif;fill:#f8fafc}
+      .muted{fill:#bdc7d9}.gold{fill:#ffa600}.dark{fill:#090e1a}.card{fill:#172238;stroke:#455575;stroke-width:2}.panel{fill:#0e1628;stroke:#33415f;stroke-width:2}
+      .edge{fill:none;stroke:#ffa600;stroke-width:2.5;marker-end:url(#arrow)}.back{stroke-dasharray:9 8}
+      .h1{font-size:42px;font-weight:700}.sub{font-size:23px}.heading{font-size:22px;font-weight:700}.big{font-size:27px;font-weight:700}.body{font-size:19px}.small{font-size:17px}
+    </style>
+  </defs>
+  <rect width="1400" height="930" fill="#090e1a"/>
+  <text x="700" y="64" text-anchor="middle" class="h1">自主权要靠表现赢得</text>
+  <text x="700" y="104" text-anchor="middle" class="sub gold">AI 一步一步获得更多自由，而且必须先做得好。</text>
+  <rect x="50" y="520" width="316" height="170" rx="14" class="card"/>
+  <text x="70" y="562" text-anchor="start" class="big">1  你看着</text>
+  <text x="70" y="598" text-anchor="start" class="body muted">一次一个任务。</text>
+  <text x="70" y="625" text-anchor="start" class="body muted">每个结果你都看。</text>
+  <text x="70" y="672" text-anchor="start" class="small gold">十次结果正确后，进入下一步。</text>
+  <rect x="378" y="420" width="316" height="270" rx="14" class="card"/>
+  <text x="398" y="462" text-anchor="start" class="big">2  只做报告</text>
+  <text x="398" y="498" text-anchor="start" class="body muted">说明它会做什么，</text>
+  <text x="398" y="525" text-anchor="start" class="body muted">但不做任何更改。</text>
+  <text x="398" y="614" text-anchor="start" class="small gold">何时升级</text>
+  <text x="398" y="640" text-anchor="start" class="body">它的报告在大约</text>
+  <text x="398" y="665" text-anchor="start" class="body">两周内都正确。</text>
+  <rect x="706" y="320" width="316" height="370" rx="14" class="card"/>
+  <text x="726" y="362" text-anchor="start" class="big">3  小而安全的操作</text>
+  <text x="726" y="398" text-anchor="start" class="body muted">容易撤销。每一步都由</text>
+  <text x="726" y="425" text-anchor="start" class="body muted">第二个智能体检查。</text>
+  <text x="726" y="614" text-anchor="start" class="small gold">何时升级</text>
+  <text x="726" y="640" text-anchor="start" class="body">小操作一直</text>
+  <text x="726" y="665" text-anchor="start" class="body">进展顺利。</text>
+  <rect x="1034" y="220" width="316" height="470" rx="14" fill="#ffa600"/>
+  <text x="1054" y="262" text-anchor="start" class="big dark">4  独立工作</text>
+  <text x="1054" y="298" text-anchor="start" class="body dark">在明确的限制内。</text>
+  <text x="1054" y="325" text-anchor="start" class="body dark">遇到困难时来问你。</text>
+  <path d="M1060 212 C1040 170 330 200 205 510" class="edge back"/>
+  <text x="80" y="235" text-anchor="start" class="heading">出现意外？</text>
+  <text x="80" y="265" text-anchor="start" class="body muted">当天回到第 1 步。</text>
+  <text x="700" y="752" text-anchor="middle" class="heading">进入第 4 步之前，这些必须就绪</text>
+  <rect x="50" y="776" width="310" height="54" rx="27" class="card"/>
+  <text x="205" y="810" text-anchor="middle" class="body">预算上限</text>
+  <rect x="380" y="776" width="310" height="54" rx="27" class="card"/>
+  <text x="535" y="810" text-anchor="middle" class="body">测试过的停止开关</text>
+  <rect x="710" y="776" width="310" height="54" rx="27" class="card"/>
+  <text x="865" y="810" text-anchor="middle" class="body">独立的检查者</text>
+  <rect x="1040" y="776" width="310" height="54" rx="27" class="card"/>
+  <text x="1195" y="810" text-anchor="middle" class="body">“禁止触碰”清单</text>
+  <text x="700" y="882" text-anchor="middle" class="small muted">这是一份指南，不会自动升级。每一步都由你决定。</text>
+</svg>
