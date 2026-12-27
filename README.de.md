@@ -10,15 +10,31 @@
   </p>
 </div>
 
-# AgentSmith — das Open-Source-Harness für KI-Agenten
+# AgentSmith — der Open-Source Agent Harness für Claude Code, Codex und mehr
 
 **Die KI macht die Arbeit. Mit AgentSmith arbeitet sie wie ein guter Mitarbeiter.**
 
 **Erst der Beleg, dann „fertig“.**
 
-Claude Code und Codex haben die falschen Namen: Sie können viel mehr als Code. Sie bearbeiten Tabellen, schreiben Angebote, recherchieren, bereiten Kampagnen vor und bauen Software. Aber allein ist ein KI-Agent wie ein schneller neuer Mitarbeiter am ersten Tag: viel Talent, keine Ahnung, wie du arbeitest, und „fertig“ kommt zu früh.
+**Deine KI sagt „fertig“. Woher weißt du, dass es stimmt?**
 
-AgentSmith ist der fehlende Teil darum herum. Es gibt dem Agenten deine Regeln, legt für jede Art von Arbeit fest, was „fertig“ heißt, und bewahrt die Belege auf. So kannst du größere Arbeiten übergeben und siehst trotzdem, ob das Ergebnis stimmt.
+Claude Code und Codex haben die falschen Namen: Sie können viel mehr als Code. Sie bearbeiten Tabellen, schreiben Angebote, recherchieren, bereiten Kampagnen vor und bauen Software. Sie sind schnell und klingen sicher. Aber die fehlenden Zeilen, die falsche Quelle und die kaputte Seite musst du selbst finden, oft erst, wenn die Datei schon verschickt ist.
+
+Mit AgentSmith zeigt die KI, wie sie gearbeitet hat. Es gibt dem Agenten deine Regeln, legt für jede Art von Arbeit fest, was „fertig“ heißt, und bewahrt die Belege auf. Du gibst größere Arbeiten ab und siehst, was geprüft wurde, bevor dein Name darauf steht.
+
+## Warum ein starkes Modell allein nicht reicht
+
+Auch der beste neue Mitarbeiter der Welt kennt deine Firma am ersten Tag nicht. Ein klügeres Modell ändert daran nichts. Es kennt deine Preisregeln nicht. Es weiß nicht, welcher Fehler dich einen Kunden kostet und was du unterschreiben würdest.
+
+|  | Der KI-Agent allein | Mit AgentSmith |
+|---|---|---|
+| Deine Regeln | Er weiß, was du ihm gerade sagst | Einmal aufgeschrieben, in jeder Sitzung geladen |
+| „Fertig“ | Der Agent entscheidet | Du entscheidest, für jede Art von Arbeit |
+| Beleg | Du hast nur sein Wort | Du siehst, was geprüft wurde und was nicht |
+| Ein Fehler | Er kann nächste Woche wiederkommen | Er wird zu einer neuen Regel oder Prüfung, die du freigibst |
+| Riskante Aktionen | Hängt von den Einstellungen des Programms ab | Er muss anhalten und fragen. Ein optionaler Schutz blockiert zerstörende Git-Befehle und das Lesen geheimer Dateien |
+
+Für eine kleine, klare Aufgabe brauchst du das vielleicht nicht, und [unser eigener Test](compatibility/evaluations/head-to-head/2026-12-02-results.md) sagt das auch. AgentSmith ist für Arbeit, bei der ein Fehler dich etwas kostet.
 
 ## So funktioniert es
 
@@ -30,6 +46,26 @@ AgentSmith ist der fehlende Teil darum herum. Es gibt dem Agenten deine Regeln, 
 Bei Software geht es auf Wunsch weiter: Ein Agent baut, ein zweiter prüft, und am Ende entscheidet ein Mensch.
 
 ![AgentSmith in vier Schritten: Du sagst, was du brauchst, die KI bekommt deine Regeln, sie arbeitet und prüft, du bekommst das Ergebnis mit Beleg. Aus Fehlern werden neue Regeln oder Prüfungen, die ein Mensch freigibt.](docs/assets/agentsmith-explainer.de.svg)
+
+## Drei Kreisläufe: denken, arbeiten, lernen
+
+Ein guter Mitarbeiter tippt nicht sofort los und hört nicht beim ersten Entwurf auf. AgentSmith gibt der KI dieselbe Gewohnheit:
+
+1. **Denken.** Die KI recherchiert mit echten Quellen und schreibt einen Plan. Ein zweiter Prüfer sieht ihn an, und du gibst ihn frei.
+2. **Arbeiten.** Sie macht die Arbeit, prüft, korrigiert und prüft noch einmal. Nach zu vielen Fehlversuchen muss sie anhalten und dich fragen.
+3. **Lernen.** Ein Fehler wird zu einer neuen Regel oder Prüfung. Du gibst sie frei, und die nächste Aufgabe beginnt besser.
+
+![Drei Kreisläufe. Denken: Frage, Recherche, Plan, zweite Prüfung, deine Freigabe. Arbeiten: machen, prüfen, korrigieren, noch einmal prüfen. Lernen: Ein Fehler wird zu einer neuen Regel oder Prüfung.](docs/assets/agentsmith-loops.de.svg)
+
+Eine kleine Aufgabe kann direkt bei „Arbeiten“ beginnen. Die Skills für Recherche und Planung sind optional: Du ergänzt sie mit `--with-skills`. Mehr dazu: [Loops and earned autonomy](docs/39-loops-and-autonomy.md) (Englisch).
+
+## Selbstständigkeit muss sich die KI verdienen
+
+Einem neuen Mitarbeiter gibst du am ersten Tag nicht alle Schlüssel. Für eine KI gilt dasselbe. Zuerst schaust du zu, dann berichtet sie nur, dann macht sie kleine und sichere Schritte, und erst danach arbeitet sie allein in klaren Grenzen. Nach einer Überraschung geht es am selben Tag zurück zu Schritt eins.
+
+![Vier Stufen zu mehr Selbstständigkeit: Du schaust zu, sie berichtet nur, kleine sichere Schritte, sie arbeitet allein. Nach einer Überraschung geht es zurück zu Stufe eins.](docs/assets/agentsmith-autonomy.de.svg)
+
+Das ist ein Leitfaden, und du entscheidest über jeden Schritt. Läufe ohne Aufsicht gibt es heute für Software, mit Budget, Stoppschalter und einem getrennten Prüfer. Ein Mensch übernimmt das Ergebnis.
 
 ## Was du übergeben kannst
 
@@ -50,7 +86,7 @@ Einige dieser Prüfungen sind Befehle, die von selbst laufen. Andere sind Prüfs
 
 Wenn etwas schiefgeht, legt `agentsmith new-feedback` ein Protokoll mit fünf Schritten an: was passiert ist, warum es möglich war, die kleinste Korrektur, wo sie liegt und woran du erkennst, dass sie wirkt. Die beste Korrektur ist eine Prüfung, denn eine Prüfung kann der Agent nicht vergessen. Das ist keine KI, die sich selbst umschreibt: Ein Mensch gibt jede Änderung frei.
 
-PromptPartner nutzt seit mehr als 12 Monaten eine eigene Version dieses Harness und verbessert sie jeden Monat. Das öffentliche Repository gibt es seit Juli 2026.
+PromptPartner nutzt seit Anfang 2026 eine eigene Version dieses Harness und verbessert sie jeden Monat. Das öffentliche Repository gibt es seit Juli 2026.
 
 ## Mit welchen Agenten es funktioniert
 
@@ -59,6 +95,40 @@ PromptPartner nutzt seit mehr als 12 Monaten eine eigene Version dieses Harness 
 | Claude Code, Codex | Alle Funktionen. Die Testprotokolle mit den echten Programmen sind [öffentlich](compatibility/evaluations) |
 | 16 weitere, zum Beispiel Cursor, GitHub Copilot und Gemini CLI | Die Regeln dort, wo das jeweilige Werkzeug sie liest. Noch nicht mit den echten Programmen getestet |
 | OpenClaw, Hermes | Experimentell: Regeln, Skills und ein Schutz, der gefährliche Aktionen blockiert, in einem Arbeitsbereich. [Was heute funktioniert](docs/37-personal-assistants.md) |
+
+## Häufige Fragen
+
+### Sind Claude Code und Codex allein nicht gut genug?
+
+Für eine kleine, klare Aufgabe reichen sie oft aus. Wir haben fünf kleine Programmieraufgaben getestet, und beide Modelle waren ohne AgentSmith etwa gleich gut. Das haben wir [veröffentlicht](compatibility/evaluations/head-to-head/2026-12-02-results.md). Aber auch ein starkes Modell kennt deine Regeln nicht, und wenn es „fertig“ sagt, hast du nur sein Wort. AgentSmith liefert die Regeln, die Prüfungen und den Beleg dazu.
+
+### Macht das nächste Modell das nicht überflüssig?
+
+Einige Regeln ja, und die streichen wir. Für Opus 5.5 und GPT-6.2 haben wir die Standardregeln [nach einem Test](compatibility/evaluations/head-to-head/2026-12-03-tiers-results.md) auf etwa 100 Zeilen gekürzt. Es bleibt, was kein Modell wissen kann: wie du arbeitest, was „fertig“ für dich heißt und was deine Freigabe braucht.
+
+### Ist Claude Code nicht schon ein Agent Harness?
+
+Doch. Claude Code und Codex sind Harnesses: Sie geben einem Modell Werkzeuge, Dateien und einen Arbeitsplatz. AgentSmith ist die Schicht darüber. Es ergänzt deine Regeln, deine Prüfungen und den Beleg, und das alles bleibt, wenn du das Programm oder das Modell wechselst.
+
+### Warum sagt eine KI „fertig“, obwohl es nicht stimmt?
+
+Ein Sprachmodell schreibt Text, der passt. „Alle Tests bestanden“ ist schnell geschrieben, auch wenn kein Test lief. Deshalb fragt AgentSmith nicht nur den Agenten. `agentsmith verify` führt deine Prüfungen als echte Befehle aus und speichert das Ergebnis.
+
+### Kann ich nicht einfach eine CLAUDE.md oder AGENTS.md schreiben?
+
+Das kannst du, und es ist ein guter Anfang. AgentSmith schreibt diese Dateien für dich und ergänzt, was eine Textdatei nicht kann: Prüfungen, die laufen, einen Beleg für jedes Ergebnis und einen festen Weg, aus einem Fehler eine neue Prüfung zu machen.
+
+### Ich programmiere nicht. Ist das etwas für mich?
+
+Ja. Es gibt Arbeitsprofile für Daten, Dokumente, Recherche, Marketing, Betrieb und Design. Zur Einrichtung öffnest du einmal ein Terminal, oder du bittest deinen KI-Agenten darum. Bei Software laufen heute die meisten Prüfungen automatisch. Bei anderer Arbeit sind mehr davon Prüfschritte für den Agenten und für dich.
+
+### Macht es die KI klüger?
+
+Nein. Es macht die Arbeit überprüfbar. Deine Prüfungen laufen als echte Befehle, du siehst, was getestet wurde, und du entscheidest, was „fertig“ heißt.
+
+### Wo ist der Haken?
+
+Die Einrichtung braucht etwas Zeit, und Regeln und Prüfungen verbrauchen ein paar Tokens mehr. AgentSmith selbst ist kostenlos, hat eine MIT-Lizenz und läuft auf deinem Computer, ohne Konto. Du bezahlst dein KI-Programm wie bisher, und es geht mit deinen Daten um wie bisher. Die Einrichtung zeigt den Plan, bevor sie etwas schreibt, und du kannst AgentSmith wieder [deinstallieren](INSTALL.md). PromptPartner hat es für die eigene Arbeit gebaut und nutzt weiterhin eine eigene Version.
 
 ## Was in der aktuellen Version steckt
 

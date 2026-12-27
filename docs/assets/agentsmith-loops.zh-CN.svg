@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="900" viewBox="0 0 1400 900" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
+  <title id="title">三个循环：思考、工作、学习</title>
+  <desc id="desc">循环进行，直到检查通过，或者 AI 来问你。 1  思考 问题, 研究, 计划, 第二次审查. 由你批准 计划. 2  工作 执行工作, 检查, 修正, 再次检查. 尝试次数过多？ 停下来问你。 结果 + 证据 检查了什么. 3  学习 错误变成新的规则或检查，由你批准，下一个任务有更好的起点。</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10" fill="none" stroke="#ffa600" stroke-width="1.5"/></marker>
+    <style>
+      text{font-family:Arial,Helvetica,"PingFang SC","Microsoft YaHei",sans-serif;fill:#f8fafc}
+      .muted{fill:#bdc7d9}.gold{fill:#ffa600}.dark{fill:#090e1a}.card{fill:#172238;stroke:#455575;stroke-width:2}.panel{fill:#0e1628;stroke:#33415f;stroke-width:2}
+      .edge{fill:none;stroke:#ffa600;stroke-width:2.5;marker-end:url(#arrow)}.back{stroke-dasharray:9 8}
+      .h1{font-size:42px;font-weight:700}.sub{font-size:23px}.heading{font-size:22px;font-weight:700}.big{font-size:27px;font-weight:700}.body{font-size:19px}.small{font-size:17px}
+    </style>
+  </defs>
+  <rect width="1400" height="900" fill="#090e1a"/>
+  <text x="700" y="64" text-anchor="middle" class="h1">三个循环：思考、工作、学习</text>
+  <text x="700" y="104" text-anchor="middle" class="sub gold">循环进行，直到检查通过，或者 AI 来问你。</text>
+  <rect x="50" y="140" width="560" height="410" rx="24" class="panel"/>
+  <text x="75" y="182" text-anchor="start" class="big gold">1  思考</text>
+  <rect x="72" y="430" width="240" height="92" rx="16" class="card"/>
+  <text x="192" y="470" text-anchor="middle" class="heading">问题</text>
+  <text x="192" y="499" text-anchor="middle" class="small muted">你需要什么？</text>
+  <rect x="72" y="210" width="240" height="92" rx="16" class="card"/>
+  <text x="192" y="250" text-anchor="middle" class="heading">研究</text>
+  <text x="192" y="279" text-anchor="middle" class="small muted">真实来源，留下笔记</text>
+  <rect x="348" y="210" width="240" height="92" rx="16" class="card"/>
+  <text x="468" y="250" text-anchor="middle" class="heading">计划</text>
+  <text x="468" y="279" text-anchor="middle" class="small muted">步骤清楚，标准清楚</text>
+  <rect x="348" y="430" width="240" height="92" rx="16" class="card"/>
+  <text x="468" y="470" text-anchor="middle" class="heading">第二次审查</text>
+  <text x="468" y="499" text-anchor="middle" class="small muted">由另一位审查者完成</text>
+  <path d="M192 424 V310" class="edge "/>
+  <path d="M316 256 H340" class="edge "/>
+  <path d="M468 308 V422" class="edge "/>
+  <path d="M344 476 H320" class="edge back"/>
+  <text x="330" y="360" text-anchor="middle" class="body">有不清楚的地方？</text>
+  <text x="330" y="387" text-anchor="middle" class="body muted">再来一轮。</text>
+  <rect x="790" y="140" width="560" height="410" rx="24" class="panel"/>
+  <text x="815" y="182" text-anchor="start" class="big gold">2  工作</text>
+  <rect x="812" y="430" width="240" height="92" rx="16" class="card"/>
+  <text x="932" y="470" text-anchor="middle" class="heading">执行工作</text>
+  <text x="932" y="499" text-anchor="middle" class="small muted">一个明确的任务</text>
+  <rect x="812" y="210" width="240" height="92" rx="16" class="card"/>
+  <text x="932" y="250" text-anchor="middle" class="heading">检查</text>
+  <text x="932" y="279" text-anchor="middle" class="small muted">真实的检查</text>
+  <rect x="1088" y="210" width="240" height="92" rx="16" class="card"/>
+  <text x="1208" y="250" text-anchor="middle" class="heading">修正</text>
+  <text x="1208" y="279" text-anchor="middle" class="small muted">只改有错的地方</text>
+  <rect x="1088" y="430" width="240" height="92" rx="16" class="card"/>
+  <text x="1208" y="470" text-anchor="middle" class="heading">再次检查</text>
+  <text x="1208" y="499" text-anchor="middle" class="small muted">直到检查通过</text>
+  <path d="M932 424 V310" class="edge "/>
+  <path d="M1056 256 H1080" class="edge "/>
+  <path d="M1208 308 V422" class="edge "/>
+  <path d="M1084 476 H1060" class="edge back"/>
+  <text x="1070" y="360" text-anchor="middle" class="body">还有错误？</text>
+  <text x="1070" y="387" text-anchor="middle" class="body muted">再来一轮。</text>
+  <rect x="625" y="440" width="150" height="72" rx="16" fill="#ffa600"/>
+  <text x="700" y="470" text-anchor="middle" class="body dark">由你批准</text>
+  <text x="700" y="495" text-anchor="middle" class="body dark">计划</text>
+  <path d="M592 476 H617" class="edge "/>
+  <path d="M778 476 H804" class="edge "/>
+  <rect x="812" y="600" width="240" height="84" rx="16" class="card"/>
+  <text x="932" y="636" text-anchor="middle" class="heading">尝试次数过多？</text>
+  <text x="932" y="664" text-anchor="middle" class="small muted">停下来问你。</text>
+  <rect x="1088" y="600" width="240" height="84" rx="16" fill="#ffa600"/>
+  <text x="1208" y="636" text-anchor="middle" class="heading dark">结果 + 证据</text>
+  <text x="1208" y="664" text-anchor="middle" class="small dark">检查了什么</text>
+  <path d="M1208 526 V592" class="edge "/>
+  <path d="M1120 526 C1110 566 1010 556 980 592" class="edge back"/>
+  <rect x="50" y="740" width="1300" height="76" rx="38" fill="#0e1628" stroke="#ffa600" stroke-width="2"/>
+  <text x="90" y="787" text-anchor="start" class="big gold">3  学习</text>
+  <text x="770" y="785" text-anchor="middle" class="body">错误变成新的规则或检查，由你批准，下一个任务有更好的起点。</text>
+  <path d="M1208 688 V732" class="edge "/>
+  <path d="M192 738 V558" class="edge "/>
+  <text x="700" y="862" text-anchor="middle" class="small muted">小而明确的任务可以直接进入“工作”。研究和规划技能是可选部分。</text>
+</svg>
