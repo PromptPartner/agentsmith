@@ -12,10 +12,55 @@
 
 # AgentSmith — das Open-Source-Harness für KI-Agenten
 
+**Die KI macht die Arbeit. Mit AgentSmith arbeitet sie wie ein guter Mitarbeiter.**
+
 **Erst der Beleg, dann „fertig“.**
 
-Für jede Arbeit, die du einem KI-Agenten übergibst: Code, Daten, Dokumente, Recherche, Design,
-Marketing, Betrieb und Sicherheit. Ein Arbeitsprofil legt fest, was „fertig“ für jede Art bedeutet.
+Claude Code und Codex haben die falschen Namen: Sie können viel mehr als Code. Sie bearbeiten Tabellen, schreiben Angebote, recherchieren, bereiten Kampagnen vor und bauen Software. Aber allein ist ein KI-Agent wie ein schneller neuer Mitarbeiter am ersten Tag: viel Talent, keine Ahnung, wie du arbeitest, und „fertig“ kommt zu früh.
+
+AgentSmith ist der fehlende Teil darum herum. Es gibt dem Agenten deine Regeln, legt für jede Art von Arbeit fest, was „fertig“ heißt, und bewahrt die Belege auf. So kannst du größere Arbeiten übergeben und siehst trotzdem, ob das Ergebnis stimmt.
+
+## So funktioniert es
+
+1. **Du sagst, was du brauchst,** in normalen Worten.
+2. **Die KI bekommt deine Regeln** und erfährt, was „fertig“ bei dieser Art von Arbeit heißt.
+3. **Sie macht die Arbeit und prüft sie.** Fehlen Zeilen? Gibt es die Quelle wirklich? Läuft die Software tatsächlich?
+4. **Du bekommst das Ergebnis mit dem Beleg:** was geprüft wurde und was nicht.
+
+Bei Software geht es auf Wunsch weiter: Ein Agent baut, ein zweiter prüft, und am Ende entscheidet ein Mensch.
+
+![AgentSmith in vier Schritten: Du sagst, was du brauchst, die KI bekommt deine Regeln, sie arbeitet und prüft, du bekommst das Ergebnis mit Beleg. Aus Fehlern werden neue Regeln oder Prüfungen, die ein Mensch freigibt.](docs/assets/agentsmith-explainer.de.svg)
+
+## Was du übergeben kannst
+
+| Arbeit | Zum Beispiel | Bevor sie „fertig“ ist |
+|---|---|---|
+| Daten und Tabellen | Liste bereinigen, Monatsbericht erstellen | Keine Zeile verloren, Summen stimmen, ein Datensatz von Anfang bis Ende verfolgt |
+| Dokumente und Angebote | Angebote, Berichte, Handbücher | Fakten passen zu den Quellen, Links funktionieren, die fertige Datei wurde geöffnet |
+| Recherche | Märkte, Wettbewerb, Due Diligence | Jede wichtige Aussage hat eine Quelle, die sie stützt |
+| Marketing | Kampagnen, Newsletter, Webseiten | Fakten und Zielgruppe geprüft, ein Mensch gibt den Versand frei |
+| Büroarbeit | Sortieren, Planen, Zusammenfassen | Nichts vergessen, richtiger Ort, Freigabe, wo nötig |
+| Design | Folien, Diagramme, Bilder | Als fertige Datei angesehen, passt zur Marke |
+| Software und IT | Funktionen, Korrekturen, Server | Tests bestanden und wirklich ausgeführt |
+| Sicherheitsprüfungen | Systeme und Zugriffsrechte | Befunde nachgestellt, Korrekturen erneut getestet |
+
+Einige dieser Prüfungen sind Befehle, die von selbst laufen. Andere sind Prüfschritte für den Agenten und für dich. Die Details stehen bei den [Arbeitsprofilen](#arbeitsprofile).
+
+## Es lernt aus Fehlern, und du behältst die Kontrolle
+
+Wenn etwas schiefgeht, legt `agentsmith new-feedback` ein Protokoll mit fünf Schritten an: was passiert ist, warum es möglich war, die kleinste Korrektur, wo sie liegt und woran du erkennst, dass sie wirkt. Die beste Korrektur ist eine Prüfung, denn eine Prüfung kann der Agent nicht vergessen. Das ist keine KI, die sich selbst umschreibt: Ein Mensch gibt jede Änderung frei.
+
+PromptPartner nutzt seit mehr als 12 Monaten eine eigene Version dieses Harness und verbessert sie jeden Monat. Das öffentliche Repository gibt es seit Juli 2026.
+
+## Mit welchen Agenten es funktioniert
+
+| Agent | Was du heute bekommst |
+|---|---|
+| Claude Code, Codex | Alle Funktionen. Die Testprotokolle mit den echten Programmen sind [öffentlich](compatibility/evaluations) |
+| 16 weitere, zum Beispiel Cursor, GitHub Copilot und Gemini CLI | Die Regeln dort, wo das jeweilige Werkzeug sie liest. Noch nicht mit den echten Programmen getestet |
+| OpenClaw, Hermes | Experimentell: Regeln, Skills und ein Schutz, der gefährliche Aktionen blockiert, in einem Arbeitsbereich. [Was heute funktioniert](docs/37-personal-assistants.md) |
+
+## Was in der aktuellen Version steckt
 
 > **Stand: Dezember 2026.** Abgestimmt auf **Claude Opus 5.6** in Claude Code und **GPT-6.3** in Codex.
 > Die schlanken Standardregeln (**lean**) enthalten nur, was ein aktuelles Spitzenmodell nicht wissen
@@ -47,8 +92,6 @@ fehlschlagendem Test, Verifikation, Ausgabe des tatsächlichen Ablaufs, Prüfpro
 
 Wenn deine Prüfungen verlässlich sind, erkunde [endliche Maker/Checker-Durchläufe](docs/21-autonomous-runs.md)
 mit freigegebenem Umfang und ausdrücklichen Grenzen.
-
-![AgentSmith: Claude Code oder Codex arbeitet mit Projektregeln und konfigurierten Prüfungen. Aufgabe verstehen und begrenzen, Ergebnis prüfen und Belege bewahren, Entscheidungen übergeben und Verbesserungen validieren. Eine Demo zeigt den Ablauf vom fehlschlagenden Test bis zur Fortsetzung.](docs/assets/agentsmith-explainer.de.svg)
 
 ## AgentSmith einrichten
 

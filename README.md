@@ -12,10 +12,55 @@
 
 # AgentSmith — the open-source agent harness
 
+**AI does the work. AgentSmith makes it work like a good employee.**
+
 **Proof before done.**
 
-Turn agent work into results you can check: code, data, documents, research, design, marketing,
-operations and security. A work profile sets what “done” means for each kind.
+Claude Code and Codex have the wrong names: they can do much more than code. They work through spreadsheets, write offers, do research, prepare campaigns and build software. But alone, an AI agent is like a fast new employee on day one: a lot of talent, no idea how you work, and “done” comes too early.
+
+AgentSmith is the missing part around it. It gives the agent your rules, says what “done” means for each kind of work, and keeps the proof. So you can hand over bigger work and still see if the result is right.
+
+## How it works
+
+1. **You say what you need,** in normal words.
+2. **The AI gets your rules** and learns what “done” means for this kind of work.
+3. **It does the work and checks it.** Are rows missing? Is the source real? Does the software really run?
+4. **You get the result with the proof:** what was checked, and what was not.
+
+For software it can go further: one agent builds, a second one checks, and a person decides at the end.
+
+![AgentSmith in four steps: you say what you need, the AI gets your rules, it works and checks, you get the result with proof. Mistakes become new rules or checks that a person approves.](docs/assets/agentsmith-explainer.svg)
+
+## What you can hand over
+
+| Work | For example | Before it is “done” |
+|---|---|---|
+| Data and spreadsheets | Clean a list, build a monthly report | No rows lost, totals match, one record followed from start to end |
+| Documents and offers | Proposals, reports, manuals | Facts match the sources, links work, the finished file was opened |
+| Research | Markets, competitors, due diligence | Each important claim has a source that says it |
+| Marketing | Campaigns, newsletters, web pages | Facts and audience checked, a person approves the sending |
+| Office work | Sorting, planning, summaries | Nothing left out, right place, approval where needed |
+| Design | Slides, diagrams, images | Looked at as a finished file, fits the brand |
+| Software and IT | Features, fixes, servers | Tests pass and the real thing was run |
+| Security reviews | Systems and access rights | Findings reproduced, fixes tested again |
+
+Some of these checks are commands that run by themselves. Others are review steps for the agent and for you. The [work profiles](#work-profiles) show the details.
+
+## It learns from mistakes, with you in control
+
+When something goes wrong, `agentsmith new-feedback` starts a record with five steps: what happened, why it was possible, the smallest fix, where the fix lives, and how you know that it works. The best fix is a check, because an agent cannot forget a check. This is not an AI that rewrites itself: a person approves each change.
+
+PromptPartner has used its own version of this harness for more than 12 months and improves it every month. The public repository started in July 2026.
+
+## Which agents it works with
+
+| Agent | What you get today |
+|---|---|
+| Claude Code, Codex | All features. The test records with the real programs are [public](compatibility/evaluations) |
+| 16 more, such as Cursor, GitHub Copilot and Gemini CLI | The rules in the place each tool reads them. Not yet tested with the real programs |
+| OpenClaw, Hermes | Experimental: rules, skills and a guard that blocks dangerous actions, in one workspace. [What works today](docs/37-personal-assistants.md) |
+
+## What is in the current version
 
 > **State: December 2026.** Tuned for **Claude Opus 5.6** in Claude Code and **GPT-6.3** in Codex.
 > The default **lean** rules hold only what a frontier model cannot know or must not decide alone;
@@ -50,8 +95,6 @@ actually change.
   assistant workspace. It does not run checked work there yet. [What works today](docs/37-personal-assistants.md).
 - **Guided tier for other models.** `--tier guided` adds the full process rules for smaller or
   local models that measurably need them.
-
-![AgentSmith, state December 2026: lean rules and your project's checks around Claude Code or Codex; understand and bound the task, verify and keep proof, then continue and improve.](docs/assets/agentsmith-explainer.svg)
 
 **Try the difference on one task.** [Run the disposable demo](docs/02-your-first-hour.md):
 reproduce a failure, make a bounded fix, and inspect the proof. Or

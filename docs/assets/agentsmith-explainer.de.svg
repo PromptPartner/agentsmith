@@ -1,55 +1,76 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="980" viewBox="0 0 1400 980" role="img" aria-labelledby="title desc">
-  <title id="title">AgentSmith — das Open-Source-Harness für KI-Agenten</title>
-  <desc id="desc">Claude Code oder Codex arbeitet mit Projektregeln und konfigurierten Prüfungen. Aufgabe definieren, Änderung begrenzen, Prüfungen und tatsächlichen Ablauf testen, Belege bewahren, Arbeit übergeben und Verbesserungen aus beobachteten Fehlern validieren. Teste die Demo der ersten verifizierten Schleife in einer Wegwerfumgebung. Anweisungen lenken das Verhalten; konfigurierte Prüfungen setzen bestimmte Grenzen durch.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="980" viewBox="0 0 1400 980" role="img" aria-labelledby="title desc" xml:lang="de">
+  <title id="title">AgentSmith: das Open-Source-Harness für KI-Agenten</title>
+  <desc id="desc">AgentSmith in vier Schritten: Du sagst, was du brauchst, die KI bekommt deine Regeln, sie arbeitet und prüft, du bekommst das Ergebnis mit Beleg. Aus Fehlern werden neue Regeln oder Prüfungen, die ein Mensch freigibt. Getestet mit Claude Code und Codex · Regeln für 16 weitere Agenten · OpenClaw und Hermes: experimentell.</desc>
   <defs>
     <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10" fill="none" stroke="#ffa600" stroke-width="1.5"/></marker>
     <style>
-      text{font-family:Arial,Helvetica,sans-serif;fill:#f8fafc}
-      .muted{fill:#bdc7d9}.gold{fill:#ffa600}.card{fill:#172238;stroke:#455575;stroke-width:2}
+      text{font-family:Arial,Helvetica,"PingFang SC","Microsoft YaHei",sans-serif;fill:#f8fafc}
+      .muted{fill:#bdc7d9}.gold{fill:#ffa600}.dark{fill:#090e1a}.card{fill:#172238;stroke:#455575;stroke-width:2}
       .edge{fill:none;stroke:#ffa600;stroke-width:2.5;marker-end:url(#arrow)}
-      .heading{font-size:25px;font-weight:700}.body{font-size:21px}.small{font-size:19px}
+      .h1{font-size:46px;font-weight:700}.slogan{font-size:30px;font-weight:700}.heading{font-size:23px;font-weight:700}.big{font-size:27px;font-weight:700}.body{font-size:19px}.small{font-size:18px}
     </style>
   </defs>
   <rect width="1400" height="980" fill="#090e1a"/>
-  <text x="700" y="65" text-anchor="middle" font-size="48" font-weight="700">AgentSmith</text>
-  <text x="700" y="108" text-anchor="middle" font-size="25" class="muted">Das Open-Source-Harness für KI-Agenten</text>
-  <text x="700" y="154" text-anchor="middle" font-size="29" font-weight="700" class="gold">Erst der Beleg, dann „fertig“.</text>
-  <text x="700" y="180" text-anchor="middle" font-size="18" class="muted">Für jede Arbeit, die du einem KI-Agenten übergibst</text>
-  <rect x="50" y="202" width="270" height="92" rx="18" class="card"/>
-  <text x="185" y="240" text-anchor="middle" class="heading">Deine Aufgabe</text>
-  <text x="185" y="272" text-anchor="middle" class="small muted" style="font-size:17px">Umfang + Definition von „fertig“</text>
-  <rect x="425" y="190" width="550" height="115" rx="20" fill="#ffa600"/>
-  <text x="700" y="236" text-anchor="middle" font-size="27" font-weight="700" style="fill:#090e1a">Claude Code oder Codex + AgentSmith</text>
-  <text x="700" y="275" text-anchor="middle" font-size="21" style="fill:#090e1a">Projektregeln · konfigurierte Prüfungen · Übergaben</text>
-  <rect x="1080" y="202" width="270" height="92" rx="18" class="card"/>
-  <text x="1215" y="240" text-anchor="middle" class="heading">Ergebnis prüfen</text>
-  <text x="1215" y="272" text-anchor="middle" class="small muted" style="font-size:17px">Änderungen + gesicherte Belege</text>
-  <path d="M325 248 H405" class="edge"/><path d="M982 248 H1060" class="edge"/>
-  <rect x="50" y="357" width="410" height="287" rx="22" class="card"/>
-  <text x="80" y="402" class="heading gold">1  Verstehen und begrenzen</text>
-  <text x="80" y="451" class="body">Bestehenden Code und Aufrufer lesen.</text>
-  <text x="80" y="491" class="body" style="font-size:18px">Umfang und Abschlussprüfungen klären.</text>
-  <text x="80" y="531" class="body" style="font-size:19px">Kleine, überprüfbare Änderungen machen.</text>
-  <text x="80" y="580" class="small muted">Native Berechtigungen bewusst wählen.</text>
-  <text x="80" y="611" class="small muted" style="font-size:17px">Optionale Hooks zur Geheimnissuche nutzen.</text>
-  <rect x="495" y="357" width="410" height="287" rx="22" class="card"/>
-  <text x="525" y="402" class="heading gold">2  Prüfen und Belege sichern</text>
-  <text x="525" y="451" class="body" style="font-size:19px">Fehler vor der Korrektur reproduzieren.</text>
-  <text x="525" y="491" class="body" style="font-size:19px">Alle konfigurierten Prüfungen ausführen.</text>
-  <text x="525" y="531" class="body" style="font-size:19px">Den tatsächlichen Nutzerablauf testen.</text>
-  <text x="525" y="580" class="small muted">Ergebnisse im Prüfprotokoll festhalten.</text>
-  <text x="525" y="611" class="small muted">Prüfen, was die Belege abdecken.</text>
-  <rect x="940" y="357" width="410" height="287" rx="22" class="card"/>
-  <text x="970" y="402" class="heading gold" style="font-size:23px">3  Fortsetzen und verbessern</text>
-  <text x="970" y="451" class="body" style="font-size:18px">Entscheidungen und klare Übergabe sichern.</text>
-  <text x="970" y="491" class="body">Aus Projektaufzeichnungen fortsetzen.</text>
-  <text x="970" y="531" class="body">Beobachtete Fehler festhalten.</text>
-  <text x="970" y="580" class="small muted">Regel, Hook oder Test vorschlagen.</text>
-  <text x="970" y="611" class="small muted">Änderung vor der Übernahme validieren.</text>
-  <text x="700" y="693" text-anchor="middle" class="small muted">Anweisungen lenken das Verhalten. Konfigurierte Prüfungen setzen bestimmte Grenzen durch.</text>
-  <path d="M50 723 H1350" stroke="#455575" stroke-width="2"/>
-  <text x="700" y="770" text-anchor="middle" class="heading">Erlebe den Unterschied an einer Aufgabe</text>
-  <text x="700" y="809" text-anchor="middle" class="body muted" style="font-size:17px">Wegwerf-Demo: fehlgeschlagene Prüfung → begrenzte Korrektur → Prüfungen + echter Ablauf → Protokoll → Übergabe / Fortsetzung</text>
-  <text x="700" y="914" text-anchor="middle" class="small muted">Danach: endliche Maker/Checker-Durchläufe mit freigegebenem Umfang und ausdrücklichen Grenzen.</text>
-  <text x="700" y="948" text-anchor="middle" font-size="17" class="muted">Deutsches Diagramm · 2026-10-02 · freigegebene Einleitung</text>
+  <text x="700" y="62" text-anchor="middle" class="h1">AgentSmith</text>
+  <text x="700" y="98" text-anchor="middle" class="body muted">Das Open-Source-Harness für KI-Agenten</text>
+  <text x="700" y="146" text-anchor="middle" class="slogan gold">Die KI macht die Arbeit. Mit AgentSmith arbeitet sie wie ein guter Mitarbeiter.</text>
+  <rect x="50" y="180" width="300" height="104" rx="18" class="card"/>
+  <text x="200.0" y="224" text-anchor="middle" class="heading">Deine Aufgabe</text>
+  <text x="200.0" y="258" text-anchor="middle" class="small muted">In normalen Worten</text>
+  <rect x="420" y="180" width="560" height="104" rx="18" fill="#ffa600"/>
+  <text x="700.0" y="224" text-anchor="middle" class="big dark">Dein KI-Agent + AgentSmith</text>
+  <text x="700.0" y="258" text-anchor="middle" class="body dark">Deine Regeln · was „fertig“ heißt · Prüfungen</text>
+  <rect x="1050" y="180" width="300" height="104" rx="18" class="card"/>
+  <text x="1200.0" y="224" text-anchor="middle" class="heading">Ergebnis + Beleg</text>
+  <text x="1200.0" y="258" text-anchor="middle" class="small muted">Du siehst, ob es stimmt</text>
+  <path d="M356 232 H410" class="edge"/><path d="M986 232 H1040" class="edge"/>
+  <rect x="50" y="330" width="310" height="178" rx="20" class="card"/>
+  <circle cx="86" cy="368" r="18" fill="#ffa600"/>
+  <text x="86" y="375" text-anchor="middle" class="heading dark">1</text>
+  <text x="70" y="421" text-anchor="start" class="heading">Du nennst die Aufgabe</text>
+  <text x="70" y="455" text-anchor="start" class="small muted">Liste, Angebot, Bericht,</text>
+  <text x="70" y="482" text-anchor="start" class="small muted">Kampagne oder Software.</text>
+  <path d="M361 419 H377" stroke="#ffa600" stroke-width="2.5"/>
+  <rect x="380" y="330" width="310" height="178" rx="20" class="card"/>
+  <circle cx="416" cy="368" r="18" fill="#ffa600"/>
+  <text x="416" y="375" text-anchor="middle" class="heading dark">2</text>
+  <text x="400" y="421" text-anchor="start" class="heading">Sie kennt deine Regeln</text>
+  <text x="400" y="455" text-anchor="start" class="small muted">Wie du arbeitest, wann sie</text>
+  <text x="400" y="482" text-anchor="start" class="small muted">fragt, was „fertig“ heißt.</text>
+  <path d="M691 419 H707" stroke="#ffa600" stroke-width="2.5"/>
+  <rect x="710" y="330" width="310" height="178" rx="20" class="card"/>
+  <circle cx="746" cy="368" r="18" fill="#ffa600"/>
+  <text x="746" y="375" text-anchor="middle" class="heading dark">3</text>
+  <text x="730" y="421" text-anchor="start" class="heading">Sie arbeitet und prüft</text>
+  <text x="730" y="455" text-anchor="start" class="small muted">Fehlen Zeilen? Stimmt die</text>
+  <text x="730" y="482" text-anchor="start" class="small muted">Quelle? Läuft die Software?</text>
+  <path d="M1021 419 H1037" stroke="#ffa600" stroke-width="2.5"/>
+  <rect x="1040" y="330" width="310" height="178" rx="20" class="card"/>
+  <circle cx="1076" cy="368" r="18" fill="#ffa600"/>
+  <text x="1076" y="375" text-anchor="middle" class="heading dark">4</text>
+  <text x="1060" y="421" text-anchor="start" class="heading">Du bekommst den Beleg</text>
+  <text x="1060" y="455" text-anchor="start" class="small muted">Das Ergebnis und was</text>
+  <text x="1060" y="482" text-anchor="start" class="small muted">geprüft wurde, was nicht.</text>
+  <path d="M1195 512 V604 Q1195 626 1173 626 H557 Q535 626 535 604 V518" class="edge"/>
+  <rect x="150" y="596" width="1100" height="60" rx="30" fill="#172238" stroke="#ffa600" stroke-width="2"/>
+  <text x="700" y="633" text-anchor="middle" class="body">Geht etwas schief, wird aus dem Fehler eine neue Regel oder Prüfung. Ein Mensch gibt sie frei.</text>
+  <text x="700" y="714" text-anchor="middle" class="heading">Arbeit, die du übergeben kannst</text>
+  <rect x="50" y="738" width="310" height="52" rx="26" class="card"/>
+  <text x="205" y="771" text-anchor="middle" class="body">Daten und Tabellen</text>
+  <rect x="380" y="738" width="310" height="52" rx="26" class="card"/>
+  <text x="535" y="771" text-anchor="middle" class="body">Dokumente und Angebote</text>
+  <rect x="710" y="738" width="310" height="52" rx="26" class="card"/>
+  <text x="865" y="771" text-anchor="middle" class="body">Recherche</text>
+  <rect x="1040" y="738" width="310" height="52" rx="26" class="card"/>
+  <text x="1195" y="771" text-anchor="middle" class="body">Marketing</text>
+  <rect x="50" y="806" width="310" height="52" rx="26" class="card"/>
+  <text x="205" y="839" text-anchor="middle" class="body">Büroarbeit</text>
+  <rect x="380" y="806" width="310" height="52" rx="26" class="card"/>
+  <text x="535" y="839" text-anchor="middle" class="body">Design</text>
+  <rect x="710" y="806" width="310" height="52" rx="26" class="card"/>
+  <text x="865" y="839" text-anchor="middle" class="body">Software und IT</text>
+  <rect x="1040" y="806" width="310" height="52" rx="26" class="card"/>
+  <text x="1195" y="839" text-anchor="middle" class="body">Sicherheitsprüfungen</text>
+  <text x="700" y="912" text-anchor="middle" class="heading gold">Erst der Beleg, dann „fertig“.</text>
+  <text x="700" y="948" text-anchor="middle" class="small muted">Getestet mit Claude Code und Codex · Regeln für 16 weitere Agenten · OpenClaw und Hermes: experimentell</text>
 </svg>

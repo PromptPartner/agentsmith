@@ -12,10 +12,55 @@
 
 # AgentSmith — le cadre open source pour les agents d’IA
 
+**L’IA fait le travail. Avec AgentSmith, elle travaille comme un bon employé.**
+
 **La preuve avant de déclarer le travail terminé.**
 
-Pour tout travail confié à un agent d’IA : code, données, documents, recherche, design, marketing,
-opérations et sécurité. Un profil de travail définit ce que « terminé » signifie pour chaque type.
+Claude Code et Codex portent mal leur nom : ils font bien plus que du code. Ils traitent des tableurs, rédigent des offres, font des recherches, préparent des campagnes et créent des logiciels. Mais seul, un agent d’IA ressemble à un nouvel employé rapide à son premier jour : beaucoup de talent, aucune idée de votre façon de travailler, et il dit « terminé » trop tôt.
+
+AgentSmith est la partie qui manque autour de lui. Il donne vos règles à l’agent, définit ce que « terminé » signifie pour chaque type de travail et conserve les preuves. Vous pouvez ainsi confier des travaux plus importants et voir si le résultat est juste.
+
+## Comment ça marche
+
+1. **Vous dites ce dont vous avez besoin,** avec des mots simples.
+2. **L’IA reçoit vos règles** et sait ce que « terminé » signifie pour ce type de travail.
+3. **Elle fait le travail et le vérifie.** Des lignes manquent ? La source existe ? Le logiciel fonctionne vraiment ?
+4. **Vous recevez le résultat avec la preuve :** ce qui a été vérifié et ce qui ne l’a pas été.
+
+Pour les logiciels, cela peut aller plus loin : un agent réalise, un deuxième vérifie, et une personne décide à la fin.
+
+![AgentSmith en quatre étapes : vous dites votre besoin, l’IA reçoit vos règles, elle travaille et vérifie, vous recevez le résultat avec la preuve. Les erreurs deviennent des règles ou des vérifications qu’une personne approuve.](docs/assets/agentsmith-explainer.fr.svg)
+
+## Ce que vous pouvez confier
+
+| Travail | Par exemple | Avant d’être « terminé » |
+|---|---|---|
+| Données et tableurs | Nettoyer une liste, créer un rapport mensuel | Aucune ligne perdue, totaux justes, un enregistrement suivi du début à la fin |
+| Documents et offres | Propositions, rapports, manuels | Les faits correspondent aux sources, les liens marchent, le fichier final a été ouvert |
+| Recherche | Marchés, concurrents, due diligence | Chaque affirmation importante a une source qui la confirme |
+| Marketing | Campagnes, newsletters, pages web | Faits et public vérifiés, une personne approuve l’envoi |
+| Travail de bureau | Trier, planifier, résumer | Rien d’oublié, au bon endroit, approbation si nécessaire |
+| Design | Présentations, diagrammes, images | Regardé comme fichier final, conforme à la marque |
+| Logiciels et informatique | Fonctions, corrections, serveurs | Les tests passent et le résultat a vraiment été exécuté |
+| Revues de sécurité | Systèmes et droits d’accès | Constats reproduits, corrections testées de nouveau |
+
+Certaines de ces vérifications sont des commandes qui s’exécutent seules. D’autres sont des étapes de relecture pour l’agent et pour vous. Les détails sont dans les [profils de travail](#profils-de-travail).
+
+## Il apprend des erreurs, et vous gardez le contrôle
+
+Quand quelque chose se passe mal, `agentsmith new-feedback` ouvre une fiche en cinq étapes : ce qui s’est passé, pourquoi c’était possible, la plus petite correction, où elle se trouve et comment vous savez qu’elle fonctionne. La meilleure correction est une vérification, car l’agent ne peut pas l’oublier. Ce n’est pas une IA qui se réécrit elle-même : une personne approuve chaque changement.
+
+PromptPartner utilise sa propre version de ce cadre depuis plus de 12 mois et l’améliore chaque mois. Le dépôt public a commencé en juillet 2026.
+
+## Avec quels agents il fonctionne
+
+| Agent | Ce que vous avez aujourd’hui |
+|---|---|
+| Claude Code, Codex | Toutes les fonctions. Les résultats des tests avec les vrais programmes sont [publics](compatibility/evaluations) |
+| 16 autres, comme Cursor, GitHub Copilot et Gemini CLI | Les règles à l’endroit où chaque outil les lit. Pas encore testé avec les vrais programmes |
+| OpenClaw, Hermes | Expérimental : règles, skills et une protection qui bloque les actions dangereuses, dans un espace de travail. [Ce qui fonctionne aujourd’hui](docs/37-personal-assistants.md) |
+
+## Ce que contient la version actuelle
 
 > **État : décembre 2026.** Optimisé pour **Claude Opus 5.6** dans Claude Code et **GPT-6.3** dans Codex.
 > Les règles **lean** par défaut ne contiennent que ce qu’un modèle de pointe ne peut pas savoir ou ne
@@ -48,8 +93,6 @@ le test en échec, la vérification, la sortie du parcours réel, le reçu et la
 
 Lorsque vos vérifications sont fiables, explorez les [exécutions finies maker/checker](docs/21-autonomous-runs.md)
 avec un périmètre approuvé et des limites explicites.
-
-![AgentSmith : Claude Code ou Codex travaille avec les règles du projet et des vérifications configurées. Comprendre et délimiter la tâche, vérifier et conserver les preuves, transmettre les décisions et valider les améliorations. Une démo montre le parcours du test en échec jusqu’à la reprise.](docs/assets/agentsmith-explainer.fr.svg)
 
 ## Configurer AgentSmith
 
