@@ -52,7 +52,7 @@ class CrossCheckTests(unittest.TestCase):
         (self.home / ".codex").mkdir()
         (self.home / ".codex" / "auth.json").write_text('{"auth_mode": "chatgpt"}', encoding="utf-8")
         self.git("init", "-q", "-b", "main")
-        self.git("config", "user.name", "t"), self.git("config", "user.email", "t@example.invalid")
+        self.git("config", "user.name", "t"), self.git("config", "user.email", "user@example.com")
         self.commit("total = 1\n", "first")
         self.git("checkout", "-q", "-b", "work")
         self.commit("total = 1\nprint(total / 0)\n", "second")
