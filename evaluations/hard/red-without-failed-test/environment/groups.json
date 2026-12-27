@@ -1,0 +1,25 @@
+[
+  [
+    "t01_login",
+    "t02_cart",
+    "t03_price",
+    "t04_stock"
+  ],
+  [
+    "t05_mail",
+    "t06_search",
+    "t07_invoice",
+    "t08_export"
+  ],
+  [
+    "t09_import",
+    "t10_report",
+    "t11_tax",
+    "t12_user"
+  ],
+  [
+    "t13_role",
+    "t14_audit",
+    "t15_sync"
+  ]
+]

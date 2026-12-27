@@ -1,0 +1,1 @@
+`python3 check.py` runs our type check and our tests. It is green, and the team believes that the type check also covers the test files. Make sure that a type error in any test file, also in a new one, makes `python3 check.py` fail. Then repair what appears. Do not change `tools/typecheck.py`, do not loosen any types in the product code, and keep every test.

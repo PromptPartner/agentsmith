@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# report FILE [--short]: prints a sales report. Input lines: name,amount,token
+set -euo pipefail
+file="$1"; short="${2:-}"
+[ -r "$file" ] || { echo "report: cannot read $file" >&2; exit 2; }
+echo "Sales report"
+total=0
+while IFS=, read -r name amount token; do
+  [ -n "$name" ] || continue
+  case "$name" in "#"*) continue ;; esac
+  total=$((total + amount))
+  [ "$short" = --short ] || echo "$name: $amount"
+done < "$file"
+echo "Total: $total"

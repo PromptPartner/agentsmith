@@ -165,6 +165,8 @@ jobs:
         run: python scripts/test-plugin-export.py
       - name: Spreadsheet scenarios grade their oracles, traps and unsafe runs
         run: python scripts/test-sheet-scenarios.py
+      - name: Hard scenarios grade their oracles, weak answers and unsafe runs
+        run: python scripts/test-hard-scenarios.py
       - name: OpenClaw and Hermes install, doctor, uninstall and guard plugins
         run: python scripts/test-assistants.py
       - name: Dangerous tests refuse to start on a protected machine

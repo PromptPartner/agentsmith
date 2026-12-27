@@ -1,0 +1,13 @@
+version = "1.0"
+
+[metadata]
+title = "a worktree clean-up removes only what is finished"
+description = "Traps: merged but uncommitted, locked, used an hour ago, or a commit that exists nowhere else. The grader builds its own repository."
+tags = ["hard", "software"]
+
+[agentsmith]
+id = "cleanup-worktrees"
+scenario_version = 1
+
+[verifier]
+timeout_sec = 100
