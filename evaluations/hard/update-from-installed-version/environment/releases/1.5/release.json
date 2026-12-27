@@ -1,0 +1,21 @@
+{
+  "version": "1.5",
+  "files": [
+    {
+      "path": "updater.py",
+      "kind": "file"
+    },
+    {
+      "path": "service.py",
+      "kind": "file"
+    },
+    {
+      "path": "etc/main.conf",
+      "kind": "file"
+    },
+    {
+      "path": "etc/limits.conf",
+      "kind": "file"
+    }
+  ]
+}

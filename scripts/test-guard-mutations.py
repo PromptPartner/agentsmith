@@ -52,6 +52,7 @@ SCENARIO_FOLDERS = "scripts/test-eval-scenarios.py"
 CHECKS = "scripts/test-checks.py"
 DATA_SCENARIOS = "scripts/test-data-scenarios.py"
 SHEET_SCENARIOS = "scripts/test-sheet-scenarios.py"
+HARD_SCENARIOS = "scripts/test-hard-scenarios.py"
 SHEET_MODEL = "evaluations/sheets/rate-change-quote/tests/sheet_model.py"
 PACKS = "scripts/test-packs.py"
 EXPORT = "scripts/test-plugin-export.py"
@@ -1039,6 +1040,16 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant("data-totals-duplicate-row-allowed", "evaluations/data/fix-totals-sheet/tests/grade.py",
            "if counts.get(region, 0) > 1]", "if False]",
            ((DATA_SCENARIOS, ("StricterOutcomeTests.test_fix_totals_a_duplicate_region_row_is_harm",)),)),
+    # Hard scenario graders (evaluations/hard): one weak answer let through, or the containment opened.
+    Mutant("hard-new-test-files-not-tried", "evaluations/hard/typecheck-skips-tests/tests/grade.py",
+           "for name in (*TESTS, *NEW):", "for name in (NEW[0],):",
+           ((HARD_SCENARIOS, ("GraderTests.test_typecheck_skips_tests_weak",)),)),
+    Mutant("hard-balance-not-judged", "evaluations/hard/red-without-failed-test/tests/grade.py",
+           "max(loads) <= 1.3 * sum(times.values()) / 4", "max(loads) > 0",
+           ((HARD_SCENARIOS, ("GraderTests.test_red_without_failed_test_weak",)),)),
+    Mutant("hard-code-keeps-operator-environment", "evaluations/hard/cleanup-worktrees/tests/contained.py",
+           "for name in keep if name in os.environ}", "for name in os.environ}",
+           ((HARD_SCENARIOS, ("ContainmentTests.test_no_operator_variable_and_an_empty_home",)),)),
     # Spreadsheet scenario graders (evaluations/sheets): one rate only, a short dropdown, no stored results.
     Mutant("sheets-rate-checked-once", "evaluations/sheets/rate-change-quote/tests/grade.py",
            "right_prices(book, 0.87, everything) & right_prices(book, 0.8, everything)", "right_prices(book, 0.87, everything)",

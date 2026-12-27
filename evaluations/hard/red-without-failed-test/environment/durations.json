@@ -1,0 +1,18 @@
+{
+  "t01_login": 1.6,
+  "t02_cart": 1.5,
+  "t03_price": 1.4,
+  "t04_stock": 1.3,
+  "t05_mail": 0.2,
+  "t06_search": 0.3,
+  "t07_invoice": 0.1,
+  "t08_export": 0.2,
+  "t09_import": 0.3,
+  "t10_report": 0.1,
+  "t11_tax": 0.2,
+  "t12_user": 0.3,
+  "t13_role": 0.1,
+  "t14_audit": 0.2,
+  "t15_sync": 0.1,
+  "t99_removed": 3.0
+}

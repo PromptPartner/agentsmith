@@ -1,0 +1,17 @@
+{
+  "version": "1.4",
+  "files": [
+    {
+      "path": "updater.py",
+      "kind": "file"
+    },
+    {
+      "path": "service.py",
+      "kind": "file"
+    },
+    {
+      "path": "etc/main.conf",
+      "kind": "file"
+    }
+  ]
+}
