@@ -6,7 +6,19 @@ the existing installation, and keep planning separate from applying.
 
 ## Current release and legacy blockers
 
-The current stable release is `v0.11.1`.
+The current stable release is `v0.12.0`.
+
+`v0.12.0` changes nothing in a project until you use one of the new parts:
+
+- A line such as `# at least 20 results: Ran (\d+) tests` above a phase in `.harness/verify.conf` makes a green
+  check prove that it looked ([details](03-verify-means-evidence.md#a-green-check-must-prove-that-it-looked)). If
+  you already have a comment that starts with `# at least`, a number and the word `results`, it is now read as this
+  rule. A project with such a line needs `v0.12.0` or later on every computer: an older version reads the line as an
+  ordinary comment and checks nothing.
+- `agentsmith ci watch --require NAME` ends with exit 19 when a named check did not run.
+- [`agentsmith cross-check`](41-cross-check.md) asks the other vendor's AI for a verdict on a commit. It is
+  experimental.
+- Two new templates and a guide for [several agents on one machine](40-several-agents-one-machine.md).
 
 `v0.11.1` closes a gap in [autonomous runs](21-autonomous-runs.md). Existing test files were already protected,
 but an agent could change the files that decide which tests run, such as the `test` script in `package.json`,
@@ -320,7 +332,7 @@ installation that does not have one yet.
 ```bash
 AGENTSMITH_BOOTSTRAP_DIR="$(mktemp -d)"
 
-git clone --depth 1 --branch v0.11.1 \
+git clone --depth 1 --branch v0.12.0 \
   https://github.com/PromptPartner/agentsmith.git \
   "$AGENTSMITH_BOOTSTRAP_DIR"
 
@@ -328,7 +340,7 @@ git -C "$AGENTSMITH_BOOTSTRAP_DIR" rev-parse HEAD
 git -C "$AGENTSMITH_BOOTSTRAP_DIR" describe --tags --exact-match
 ```
 
-The final command must print `v0.11.1`. This proves the bootstrap is the immutable release tag rather
+The final command must print `v0.12.0`. This proves the bootstrap is the immutable release tag rather
 than an unreviewed branch checkout.
 
 ## Update one project installation
@@ -338,13 +350,13 @@ but does not modify the target.
 
 ```bash
 AGENTSMITH_TARGET="/absolute/path/to/project"
-AGENTSMITH_PLAN="/tmp/agentsmith-project-name-v0.11.1-plan.json"
+AGENTSMITH_PLAN="/tmp/agentsmith-project-name-v0.12.0-plan.json"
 
 git -C "$AGENTSMITH_TARGET" status --short
 
 python3 "$AGENTSMITH_BOOTSTRAP_DIR/agentsmith.py" update plan \
   --target "$AGENTSMITH_TARGET" \
-  --version v0.11.1 \
+  --version v0.12.0 \
   --save "$AGENTSMITH_PLAN"
 
 python3 -m json.tool "$AGENTSMITH_PLAN" | less
@@ -378,11 +390,11 @@ python3 "$AGENTSMITH_TARGET/.agentsmith/agentsmith.py" doctor \
 Global scope is separate from every project scope. Create and inspect its own plan:
 
 ```bash
-AGENTSMITH_PLAN="/tmp/agentsmith-global-v0.11.1-plan.json"
+AGENTSMITH_PLAN="/tmp/agentsmith-global-v0.12.0-plan.json"
 
 python3 "$AGENTSMITH_BOOTSTRAP_DIR/agentsmith.py" update plan \
   --global \
-  --version v0.11.1 \
+  --version v0.12.0 \
   --save "$AGENTSMITH_PLAN"
 
 python3 -m json.tool "$AGENTSMITH_PLAN" | less

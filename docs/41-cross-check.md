@@ -3,7 +3,7 @@
 `agentsmith cross-check` gives your last commits to the AI of another vendor and asks for a verdict. If you
 work in Claude Code, Codex reads the change. If you work in Codex, Claude reads it.
 
-It is optional and never starts by itself. Use it for changes to money, access, data, updates or deletion. For
+It is experimental: its options and its report may still change. It is optional and never starts by itself. Use it for changes to money, access, data, updates or deletion. For
 small changes your own checks are enough.
 
 ```sh
