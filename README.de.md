@@ -122,9 +122,9 @@ Das kannst du, und es ist ein guter Anfang. AgentSmith schreibt diese Dateien f�
 
 Ja. Es gibt Arbeitsprofile für Daten, Dokumente, Recherche, Marketing, Betrieb und Design. Zur Einrichtung öffnest du einmal ein Terminal, oder du bittest deinen KI-Agenten darum. Bei Software laufen heute die meisten Prüfungen automatisch. Bei anderer Arbeit sind mehr davon Prüfschritte für den Agenten und für dich.
 
-### Werden die Ergebnisse besser, und kostet es mehr?
+### Macht es die KI klüger?
 
-Bessere Ergebnisse haben wir nicht bewiesen, und das sagen wir offen. In unserem Programmiertest löste Claude 29 von 30 Aufgaben mit den vollen Regeln und 27 von 30 ohne. Der Abstand ist zu klein für ein Urteil. Codex löste beide Male alle. Die vollen Regeln verbrauchten auch mehr: 54 % mehr Kosten bei Claude und 75 % mehr Tokens bei Codex. Die schlanken Regeln, heute der Standard, brauchten [19 % und 7 % weniger als die vollen](compatibility/evaluations/head-to-head/2026-12-03-tiers-results.md).
+Nein. Es macht die Arbeit überprüfbar. Deine Prüfungen laufen als echte Befehle, du siehst, was getestet wurde, und du entscheidest, was „fertig“ heißt.
 
 ### Wo ist der Haken?
 

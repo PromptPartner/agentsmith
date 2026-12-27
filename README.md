@@ -122,9 +122,9 @@ You can, and it is a good start. AgentSmith writes these files for you and adds 
 
 Yes. There are work profiles for data, documents, research, marketing, operations and design. For setup you open a terminal once, or you ask your AI agent to do it. Software has the most automatic checks today. In other work, more of the checks are review steps for the agent and for you.
 
-### Does it give better results, and does it cost more?
+### Does it make the AI smarter?
 
-We have not proven better results, and we say so. In our coding test Claude passed 29 of 30 tasks with the full rules and 27 of 30 without, which is too close to call. Codex passed all of them both ways. The full rules also used more: 54% more cost with Claude and 75% more tokens with Codex. The lean rules, now the default, used [19% and 7% less than the full rules](compatibility/evaluations/head-to-head/2026-12-03-tiers-results.md).
+No. It makes the work checkable. Your checks run as real commands, you see what was tested, and you decide what “done” means.
 
 ### What is the catch?
 

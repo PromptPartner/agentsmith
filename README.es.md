@@ -122,9 +122,9 @@ Sí, y es un buen comienzo. AgentSmith escribe esos archivos por ti y añade lo 
 
 Sí. Hay perfiles de trabajo para datos, documentos, investigación, marketing, operaciones y diseño. Para instalarlo abres una terminal una vez, o se lo pides a tu agente de IA. El software tiene hoy más comprobaciones automáticas. En otros trabajos, más comprobaciones son pasos de revisión para el agente y para ti.
 
-### ¿Da mejores resultados? ¿Cuesta más?
+### ¿Hace más inteligente a la IA?
 
-No hemos demostrado que dé mejores resultados, y lo decimos. En nuestra prueba de programación, Claude superó 29 de 30 tareas con las reglas completas y 27 de 30 sin ellas, una diferencia demasiado pequeña para decidir. Codex las superó todas en ambos casos. Las reglas completas también gastaron más: un 54 % más de coste con Claude y un 75 % más de tokens con Codex. Las reglas ligeras, hoy las de por defecto, usaron [un 19 % y un 7 % menos que las completas](compatibility/evaluations/head-to-head/2026-12-03-tiers-results.md).
+No. Hace que el trabajo se pueda comprobar. Tus comprobaciones se ejecutan como comandos reales, ves qué se probó y decides qué significa «terminado».
 
 ### ¿Dónde está la trampa?
 

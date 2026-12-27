@@ -122,9 +122,9 @@ Si, et c’est un bon début. AgentSmith écrit ces fichiers pour vous et ajoute
 
 Oui. Il y a des profils de travail pour les données, les documents, la recherche, le marketing, l’exploitation et le design. Pour l’installer, vous ouvrez un terminal une fois, ou vous le demandez à votre agent d’IA. C’est pour les logiciels qu’il y a aujourd’hui le plus de vérifications automatiques. Pour le reste, davantage de vérifications sont des étapes de relecture pour l’agent et pour vous.
 
-### Les résultats sont-ils meilleurs, et est-ce plus cher ?
+### Est-ce que cela rend l’IA plus intelligente ?
 
-Nous n’avons pas prouvé de meilleurs résultats, et nous le disons. Dans notre test de programmation, Claude a réussi 29 tâches sur 30 avec les règles complètes et 27 sur 30 sans elles, un écart trop faible pour conclure. Codex a tout réussi dans les deux cas. Les règles complètes consommaient aussi plus : 54 % de coût en plus avec Claude et 75 % de tokens en plus avec Codex. Les règles légères, aujourd’hui par défaut, ont utilisé [19 % et 7 % de moins que les règles complètes](compatibility/evaluations/head-to-head/2026-12-03-tiers-results.md).
+Non. Cela rend le travail vérifiable. Vos vérifications s’exécutent comme de vraies commandes, vous voyez ce qui a été testé, et vous décidez ce que « terminé » veut dire.
 
 ### Où est le piège ?
 
