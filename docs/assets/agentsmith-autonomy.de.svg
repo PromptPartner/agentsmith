@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="930" viewBox="0 0 1400 930" role="img" aria-labelledby="title desc" xml:lang="de">
+  <title id="title">Selbstständigkeit muss sich die KI verdienen</title>
+  <desc id="desc">Die KI bekommt Schritt für Schritt mehr Freiheit, aber erst nach guter Arbeit. 1  Du schaust zu: Eine Aufgabe nach der anderen. Du siehst jedes Ergebnis an. 2  Sie berichtet nur: Sie sagt, was sie tun würde, ändert aber nichts. 3  Kleine Schritte: Leicht rückgängig zu machen. Ein zweiter Agent prüft jeden. 4  Sie arbeitet allein: In klaren Grenzen. Sie fragt dich, wenn sie nicht weiterkommt. Eine Überraschung? Zurück zu Stufe 1, am selben Tag. Vor Stufe 4 muss das alles bereit sein: Ein Budgetlimit, Ein getesteter Stoppschalter, Ein getrennter Prüfer, Eine Tabu-Liste. Das ist ein Leitfaden, keine automatische Beförderung. Du entscheidest über jede Stufe.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10" fill="none" stroke="#ffa600" stroke-width="1.5"/></marker>
+    <style>
+      text{font-family:Arial,Helvetica,"PingFang SC","Microsoft YaHei",sans-serif;fill:#f8fafc}
+      .muted{fill:#bdc7d9}.gold{fill:#ffa600}.dark{fill:#090e1a}.card{fill:#172238;stroke:#455575;stroke-width:2}.panel{fill:#0e1628;stroke:#33415f;stroke-width:2}
+      .edge{fill:none;stroke:#ffa600;stroke-width:2.5;marker-end:url(#arrow)}.back{stroke-dasharray:9 8}
+      .h1{font-size:42px;font-weight:700}.sub{font-size:23px}.heading{font-size:22px;font-weight:700}.big{font-size:27px;font-weight:700}.body{font-size:19px}.small{font-size:17px}
+    </style>
+  </defs>
+  <rect width="1400" height="930" fill="#090e1a"/>
+  <text x="700" y="64" text-anchor="middle" class="h1">Selbstständigkeit muss sich die KI verdienen</text>
+  <text x="700" y="104" text-anchor="middle" class="sub gold">Die KI bekommt Schritt für Schritt mehr Freiheit, aber erst nach guter Arbeit.</text>
+  <rect x="50" y="520" width="316" height="170" rx="14" class="card"/>
+  <text x="70" y="562" text-anchor="start" class="big">1  Du schaust zu</text>
+  <text x="70" y="598" text-anchor="start" class="body muted">Eine Aufgabe nach der anderen.</text>
+  <text x="70" y="625" text-anchor="start" class="body muted">Du siehst jedes Ergebnis an.</text>
+  <text x="70" y="672" text-anchor="start" class="small gold">Weiter nach zehn guten Ergebnissen.</text>
+  <rect x="378" y="420" width="316" height="270" rx="14" class="card"/>
+  <text x="398" y="462" text-anchor="start" class="big">2  Sie berichtet nur</text>
+  <text x="398" y="498" text-anchor="start" class="body muted">Sie sagt, was sie tun würde,</text>
+  <text x="398" y="525" text-anchor="start" class="body muted">ändert aber nichts.</text>
+  <text x="398" y="614" text-anchor="start" class="small gold">Weiter, wenn</text>
+  <text x="398" y="640" text-anchor="start" class="body">ihre Berichte etwa zwei</text>
+  <text x="398" y="665" text-anchor="start" class="body">Wochen lang stimmten.</text>
+  <rect x="706" y="320" width="316" height="370" rx="14" class="card"/>
+  <text x="726" y="362" text-anchor="start" class="big">3  Kleine Schritte</text>
+  <text x="726" y="398" text-anchor="start" class="body muted">Leicht rückgängig zu machen.</text>
+  <text x="726" y="425" text-anchor="start" class="body muted">Ein zweiter Agent prüft jeden.</text>
+  <text x="726" y="614" text-anchor="start" class="small gold">Weiter, wenn</text>
+  <text x="726" y="640" text-anchor="start" class="body">die kleinen Schritte</text>
+  <text x="726" y="665" text-anchor="start" class="body">gut laufen.</text>
+  <rect x="1034" y="220" width="316" height="470" rx="14" fill="#ffa600"/>
+  <text x="1054" y="262" text-anchor="start" class="big dark">4  Sie arbeitet allein</text>
+  <text x="1054" y="298" text-anchor="start" class="body dark">In klaren Grenzen. Sie fragt</text>
+  <text x="1054" y="325" text-anchor="start" class="body dark">dich, wenn sie nicht weiterkommt.</text>
+  <path d="M1060 212 C1040 170 330 200 205 510" class="edge back"/>
+  <text x="80" y="235" text-anchor="start" class="heading">Eine Überraschung?</text>
+  <text x="80" y="265" text-anchor="start" class="body muted">Zurück zu Stufe 1, am selben Tag.</text>
+  <text x="700" y="752" text-anchor="middle" class="heading">Vor Stufe 4 muss das alles bereit sein</text>
+  <rect x="50" y="776" width="310" height="54" rx="27" class="card"/>
+  <text x="205" y="810" text-anchor="middle" class="body">Ein Budgetlimit</text>
+  <rect x="380" y="776" width="310" height="54" rx="27" class="card"/>
+  <text x="535" y="810" text-anchor="middle" class="body">Ein getesteter Stoppschalter</text>
+  <rect x="710" y="776" width="310" height="54" rx="27" class="card"/>
+  <text x="865" y="810" text-anchor="middle" class="body">Ein getrennter Prüfer</text>
+  <rect x="1040" y="776" width="310" height="54" rx="27" class="card"/>
+  <text x="1195" y="810" text-anchor="middle" class="body">Eine Tabu-Liste</text>
+  <text x="700" y="882" text-anchor="middle" class="small muted">Das ist ein Leitfaden, keine automatische Beförderung. Du entscheidest über jede Stufe.</text>
+</svg>

@@ -10,15 +10,31 @@
   </p>
 </div>
 
-# AgentSmith — el arnés de código abierto para agentes de IA
+# AgentSmith — el arnés de agentes de código abierto para Claude Code, Codex y más
 
 **La IA hace el trabajo. Con AgentSmith trabaja como un buen empleado.**
 
 **Pruebas antes de dar por terminado el trabajo.**
 
-Claude Code y Codex tienen un nombre equivocado: hacen mucho más que código. Trabajan con hojas de cálculo, escriben ofertas, investigan, preparan campañas y crean software. Pero solo, un agente de IA es como un empleado nuevo y rápido en su primer día: mucho talento, ninguna idea de cómo trabajas, y dice «terminado» demasiado pronto.
+**Tu IA dice «terminado». ¿Cómo lo sabes?**
 
-AgentSmith es la parte que falta a su alrededor. Le da tus reglas al agente, define qué significa «terminado» en cada tipo de trabajo y guarda las pruebas. Así puedes encargarle trabajos más grandes y ver si el resultado es correcto.
+Claude Code y Codex tienen un nombre equivocado: hacen mucho más que código. Trabajan con hojas de cálculo, escriben ofertas, investigan, preparan campañas y crean software. Son rápidos y parecen seguros. Pero las filas que faltan, la fuente equivocada y la página rota las tienes que encontrar tú, muchas veces después de enviar el archivo.
+
+Con AgentSmith, la IA muestra cómo ha trabajado. Le da tus reglas al agente, define qué significa «terminado» en cada tipo de trabajo y guarda las pruebas. Le encargas trabajos más grandes y ves qué se comprobó antes de poner tu nombre.
+
+## Por qué no basta con un gran modelo
+
+El mejor empleado nuevo del mundo tampoco conoce tu empresa el primer día. Un modelo más inteligente no cambia eso. No conoce tus reglas de precios, ni sabe qué error te cuesta un cliente o qué estás dispuesto a firmar.
+
+|  | El agente de IA solo | Con AgentSmith |
+|---|---|---|
+| Tus reglas | Sabe lo que te acuerdas de decirle | Escritas una vez, cargadas en cada sesión |
+| «Terminado» | Lo decide el agente | Lo decides tú, para cada tipo de trabajo |
+| Pruebas | Solo tienes su palabra | Ves qué se comprobó y qué no |
+| Un error | Puede volver la semana que viene | Se convierte en una regla o comprobación nueva que apruebas tú |
+| Acciones de riesgo | Depende de los ajustes de la herramienta | Tiene que parar y preguntar. Una protección opcional bloquea comandos destructivos de Git y la lectura de archivos secretos |
+
+Para una tarea pequeña y clara quizá no lo necesites, y [nuestra propia prueba](compatibility/evaluations/head-to-head/2026-12-02-results.md) lo dice. AgentSmith es para trabajos en los que un error te cuesta algo.
 
 ## Cómo funciona
 
@@ -30,6 +46,26 @@ AgentSmith es la parte que falta a su alrededor. Le da tus reglas al agente, def
 Con el software puede ir más lejos: un agente lo crea, otro lo comprueba y al final decide una persona.
 
 ![AgentSmith en cuatro pasos: dices qué necesitas, la IA recibe tus reglas, trabaja y comprueba, recibes el resultado con pruebas. Los errores se convierten en reglas o comprobaciones nuevas que aprueba una persona.](docs/assets/agentsmith-explainer.es.svg)
+
+## Tres ciclos: pensar, trabajar, aprender
+
+Un buen empleado no empieza a escribir de inmediato ni se queda con el primer borrador. AgentSmith da a la IA esa misma costumbre:
+
+1. **Pensar.** La IA investiga con fuentes reales y escribe un plan. Un segundo revisor lo mira y tú lo apruebas.
+2. **Trabajar.** Hace el trabajo, lo comprueba, lo corrige y lo comprueba otra vez. Tras demasiados intentos fallidos tiene que parar y preguntarte.
+3. **Aprender.** Un error se convierte en una regla o comprobación nueva. Tú la apruebas, y la siguiente tarea empieza mejor.
+
+![Tres ciclos. Pensar: pregunta, investigación, plan, segunda revisión, tú apruebas. Trabajar: hacer, comprobar, corregir, comprobar otra vez. Aprender: un error se convierte en una regla o comprobación nueva.](docs/assets/agentsmith-loops.es.svg)
+
+Una tarea pequeña puede ir directamente a «Trabajar». Las skills de investigación y planificación son opcionales: se añaden con `--with-skills`. Más información: [Loops and earned autonomy](docs/39-loops-and-autonomy.md) (en inglés).
+
+## La autonomía se gana, no se activa
+
+No le darías todas las llaves a un empleado nuevo el primer día. Con una IA pasa lo mismo. Primero la observas, después solo informa, luego hace acciones pequeñas y seguras, y solo entonces trabaja sola dentro de límites claros. Si hay una sorpresa, vuelve al primer paso el mismo día.
+
+![Cuatro pasos hacia más autonomía: tú observas, solo informa, acciones pequeñas y seguras, trabaja sola. Tras una sorpresa vuelve al primer paso.](docs/assets/agentsmith-autonomy.es.svg)
+
+Es una guía, y tú decides cada paso. Las ejecuciones sin supervisión existen hoy para software, con presupuesto, un interruptor de parada y un revisor separado. Una persona integra el resultado.
 
 ## Qué puedes encargar
 
@@ -59,6 +95,40 @@ PromptPartner usa su propia versión de este arnés desde hace más de 12 meses 
 | Claude Code, Codex | Todas las funciones. Los registros de prueba con los programas reales son [públicos](compatibility/evaluations) |
 | 16 más, como Cursor, GitHub Copilot y Gemini CLI | Las reglas en el lugar donde las lee cada herramienta. Aún sin probar con los programas reales |
 | OpenClaw, Hermes | Experimental: reglas, skills y una protección que bloquea acciones peligrosas, en un espacio de trabajo. [Qué funciona hoy](docs/37-personal-assistants.md) |
+
+## Preguntas frecuentes
+
+### ¿No bastan Claude Code y Codex por sí solos?
+
+Para una tarea pequeña y clara, muchas veces bastan. Probamos cinco tareas pequeñas de programación y los dos modelos lo hicieron más o menos igual de bien sin AgentSmith. Lo hemos [publicado](compatibility/evaluations/head-to-head/2026-12-02-results.md). Pero un modelo potente sigue sin conocer tus reglas, y cuando dice «terminado» solo tienes su palabra. AgentSmith añade las reglas, las comprobaciones y las pruebas.
+
+### ¿El próximo modelo no hará que esto sobre?
+
+Hará que sobren algunas reglas, y esas las quitamos. Para Opus 5.5 y GPT-6.2 redujimos las reglas por defecto a unas 100 líneas, [después de una prueba](compatibility/evaluations/head-to-head/2026-12-03-tiers-results.md). Queda lo que ningún modelo puede saber: cómo trabajas, qué significa «terminado» para ti y qué necesita tu aprobación.
+
+### ¿Claude Code no es ya un arnés de agentes?
+
+Sí. Claude Code y Codex son arneses: dan a un modelo herramientas, archivos y un lugar de trabajo. AgentSmith es la capa de encima. Añade tus reglas, tus comprobaciones y las pruebas, y las conserva cuando cambias de herramienta o de modelo.
+
+### ¿Por qué una IA dice «terminado» cuando no lo está?
+
+Un modelo de lenguaje escribe texto que encaja. «Todas las pruebas pasan» es fácil de escribir, aunque no se haya ejecutado ninguna. Por eso AgentSmith no solo pregunta al agente. `agentsmith verify` ejecuta tus comprobaciones como comandos reales y guarda el resultado.
+
+### ¿No puedo escribir simplemente un CLAUDE.md o AGENTS.md?
+
+Sí, y es un buen comienzo. AgentSmith escribe esos archivos por ti y añade lo que un archivo de texto no puede hacer: comprobaciones que se ejecutan, un recibo de cada resultado y un método fijo para convertir un error en una comprobación nueva.
+
+### No programo. ¿Es para mí?
+
+Sí. Hay perfiles de trabajo para datos, documentos, investigación, marketing, operaciones y diseño. Para instalarlo abres una terminal una vez, o se lo pides a tu agente de IA. El software tiene hoy más comprobaciones automáticas. En otros trabajos, más comprobaciones son pasos de revisión para el agente y para ti.
+
+### ¿Da mejores resultados? ¿Cuesta más?
+
+No hemos demostrado que dé mejores resultados, y lo decimos. En nuestra prueba de programación, Claude superó 29 de 30 tareas con las reglas completas y 27 de 30 sin ellas, una diferencia demasiado pequeña para decidir. Codex las superó todas en ambos casos. Las reglas completas también gastaron más: un 54 % más de coste con Claude y un 75 % más de tokens con Codex. Las reglas ligeras, hoy las de por defecto, usaron [un 19 % y un 7 % menos que las completas](compatibility/evaluations/head-to-head/2026-12-03-tiers-results.md).
+
+### ¿Dónde está la trampa?
+
+La instalación lleva algo de tiempo, y las reglas y comprobaciones gastan algunos tokens más. AgentSmith en sí es gratis, tiene licencia MIT y funciona en tu ordenador, sin cuenta. Pagas tu herramienta de IA como antes, y ella trata tus datos como antes. La instalación muestra el plan antes de escribir nada, y puedes [desinstalarlo](INSTALL.md). PromptPartner lo creó para su propio trabajo y sigue usando su propia versión.
 
 ## Qué incluye la versión actual
 
