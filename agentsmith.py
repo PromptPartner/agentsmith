@@ -122,6 +122,7 @@ RUNTIME_FILES = (
     ".agentsmith/risk_map.py",
     ".agentsmith/lenses.py",
     ".agentsmith/ci_watch.py",
+    ".agentsmith/cross_check.py",
     ".agentsmith/factory.py",
     ".agentsmith/agentsmith",
     ".agentsmith/agentsmith.cmd",
@@ -2147,7 +2148,7 @@ def copy_runtime(target: Path, *, dry_run: bool) -> Path:
             contained_copy(source, config_destination / source.name)
         for helper_name in ("native_launcher.py", "evaluate.py", "work_graph.py",
                             "windows_verifier_sandbox.py", "project_memory.py", "config_audit.py",
-                            "ci_watch.py", "factory.py", "risk_map.py", "lenses.py", "inbox.py",
+                            "ci_watch.py", "cross_check.py", "factory.py", "risk_map.py", "lenses.py", "inbox.py",
                             "guard.py", "guard_core.py", "guard_install.py",
                             "artifact_audit.py", "office_checks.py", "eval_stats.py",
                             "eval_scenarios.py", "checks.py", "packs.py", "eval_skills.py",
@@ -10653,6 +10654,32 @@ def cmd_risk(args: argparse.Namespace) -> int:
     return 0
 
 
+def positive_number(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        value = 0.0
+    if not 0 < value < 1e6:
+        raise argparse.ArgumentTypeError("must be a number above 0")
+    return value
+
+
+def cmd_cross_check(args: argparse.Namespace) -> int:
+    import cross_check
+    target = Path(args.target or os.getcwd()).expanduser()
+    try:
+        report = cross_check.review(
+            target, by=args.by, base=args.base, model=args.model or "", max_usd=args.max_usd, minutes=args.timeout_minutes,
+            find_secrets=lambda records: scan_secret_records(records, secret_allow_rules(secret_scan_root(str(target)))),
+            say=lambda text: print(text, file=sys.stderr, flush=True))
+    except cross_check.CrossCheckError as exc:
+        print(f"[error] cross-check: {redact_secret_text(str(exc))[0]}", file=sys.stderr)
+        return 2
+    text = json.dumps(report, indent=2) + "\n" if args.json else cross_check.render(report)
+    print(redact_secret_text(text)[0], end="")
+    return 0 if report["verdict"] == "approved" else 1
+
+
 def cmd_inbox(args: argparse.Namespace) -> int:
     sys.dont_write_bytecode = True  # listing writes nothing, not even compiled files
     import inbox
@@ -11338,6 +11365,18 @@ def parser() -> argparse.ArgumentParser:
     classify.add_argument("--head", required=True, help="commit to classify")
     classify.add_argument("--target", help="Git repository (default: current directory)")
     classify.add_argument("--json", action="store_true", help="schema-versioned, byte-stable report")
+    cross_parser = sub.add_parser(
+        "cross-check", help="let the other AI (Codex or Claude) read your last commits and give a verdict",
+        description="Send a copy of the current commit to the other vendor's AI, which may only read it. It uses your own "
+                    "account there. Exit 0: approved. Exit 1: changes needed. Exit 2: no clear answer, never an approval.")
+    cross_parser.add_argument("--by", choices=("codex", "claude"),
+                              help="the reviewer (default: the one that is not running this command)")
+    cross_parser.add_argument("--base", help="branch or commit where the change starts (default: origin/HEAD)")
+    cross_parser.add_argument("--target", help="Git repository (default: current directory)")
+    cross_parser.add_argument("--model", help="the reviewer's model (default: the client's own default)")
+    cross_parser.add_argument("--max-usd", type=positive_number, default=0.0, help="spending limit, only with --by claude")
+    cross_parser.add_argument("--timeout-minutes", type=positive_number, default=20.0, help="wall-clock limit (default 20)")
+    cross_parser.add_argument("--json", action="store_true", help="schema-versioned report")
     inbox_parser = sub.add_parser(
         "inbox", help="list everything that waits on you, derived from runs, graphs, specs and Git",
         description="List escalated, interrupted, dead and awaiting-human runs, accepted work not yet landed, integration "
@@ -11554,7 +11593,7 @@ def parser() -> argparse.ArgumentParser:
 def normalize_legacy_argv(argv: list[str]) -> list[str]:
     if not argv:
         return ["install", "--wizard"]
-    commands = {"install", "update", "agents", "doctor", "status", "profiles", "wizard", "compatibility", "verify", "validate-integration", "graph", "demo", "resume", "handoff", "new-feedback", "new-research", "secret-scan", "hook", "memory", "audit-config", "ci", "factory", "risk", "lens", "inbox", "evaluate", "audit", "check", "pack", "export"}
+    commands = {"install", "update", "agents", "doctor", "status", "profiles", "wizard", "compatibility", "verify", "validate-integration", "graph", "demo", "resume", "handoff", "new-feedback", "new-research", "secret-scan", "hook", "memory", "audit-config", "cross-check", "ci", "factory", "risk", "lens", "inbox", "evaluate", "audit", "check", "pack", "export"}
     if argv[0] in commands or argv[0] in {"-h", "--help", "--version"}:
         return argv
     if "--doctor" in argv:
@@ -12082,6 +12121,8 @@ def run(argv: list[str] | None = None) -> int:
         return cmd_audit(args)
     if args.command == "risk":
         return cmd_risk(args)
+    if args.command == "cross-check":
+        return cmd_cross_check(args)
     if args.command == "inbox":
         return cmd_inbox(args)
     if args.command == "lens":

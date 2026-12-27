@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""agentsmith cross-check: the other AI reads one exact commit, read-only, and no answer is never an approval.
+Fake `codex` and `claude` programs stand in for the real ones, so nothing here costs money."""
+
+from __future__ import annotations
+
+import _fixture_git  # first: keeps every Git fixture out of an inherited repository
+_fixture_git.isolate()
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parent.parent
+CORE = ROOT / "agentsmith.py"
+APPROVED = {"verdict": "approved", "findings": [], "not_checked": ["the tests were not run"]}
+CHANGES = {"verdict": "changes-needed", "not_checked": [],
+           "findings": [{"severity": "high", "file": "app.py", "line": 2, "problem": "divides by zero", "evidence": "total / 0"}]}
+FAKE = r'''#!{python}
+import json, os, pathlib, sys
+if "--version" in sys.argv:
+    print("fake 1.0"); raise SystemExit(0)
+here = pathlib.Path(sys.argv[0]).resolve().parent.parent / "home"
+seen = dict(argv=sys.argv, cwd=os.getcwd(), env=sorted(os.environ),
+            files=sorted(p.relative_to(".").as_posix() for p in pathlib.Path(".").rglob("*") if p.is_file() and ".git/" not in p.as_posix()),
+            diff=pathlib.Path("change.diff").read_text(encoding="utf-8"), app=pathlib.Path("repository/app.py").read_text(encoding="utf-8"))
+(here / ("called-" + pathlib.Path(sys.argv[0]).name + ".json")).write_text(json.dumps(seen))
+plan = json.loads((here / "plan.json").read_text())
+if "-o" in sys.argv:
+    if plan["answer"] is not None:
+        pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).write_text(plan["answer"])
+else:
+    print(json.dumps({"structured_output": json.loads(plan["answer"])}) if plan["answer"] is not None else "{}")
+raise SystemExit(plan["code"])
+'''
+
+
+@unittest.skipIf(os.name == "nt", "the fake programs are POSIX scripts")
+class CrossCheckTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(prefix="agentsmith cross ")
+        base = Path(self.temporary.name).resolve()
+        self.repo, self.home, self.bin = base / "repo", base / "home", base / "bin"
+        for folder in (self.repo, self.home, self.bin):
+            folder.mkdir()
+        for name in ("codex", "claude"):
+            (self.bin / name).write_text(FAKE.replace("{python}", sys.executable), encoding="utf-8")
+            (self.bin / name).chmod(0o755)
+        (self.home / ".codex").mkdir()
+        (self.home / ".codex" / "auth.json").write_text('{"auth_mode": "chatgpt"}', encoding="utf-8")
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.name", "t"), self.git("config", "user.email", "t@example.invalid")
+        self.commit("total = 1\n", "first")
+        self.git("checkout", "-q", "-b", "work")
+        self.commit("total = 1\nprint(total / 0)\n", "second")
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def git(self, *arguments: str) -> str:
+        return subprocess.run(["git", "-C", str(self.repo), *arguments], check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, text: str, message: str) -> None:
+        (self.repo / "app.py").write_text(text, encoding="utf-8")
+        self.git("add", "-A"), self.git("commit", "-q", "-m", message)
+
+    def check(self, *arguments: str, answer: object = APPROVED, code: int = 0, **extra: str) -> subprocess.CompletedProcess[str]:
+        text = answer if isinstance(answer, str) or answer is None else json.dumps(answer)
+        (self.home / "plan.json").write_text(json.dumps({"answer": text, "code": code}), encoding="utf-8")
+        env = {key: value for key, value in os.environ.items() if not key.startswith(("CLAUDE", "CODEX", "GIT_"))}
+        env.update(HOME=str(self.home), PATH=f"{self.bin}{os.pathsep}{env['PATH']}", **extra)
+        return subprocess.run([sys.executable, str(CORE), "cross-check", "--target", str(self.repo), *arguments],
+                              env=env, text=True, capture_output=True, timeout=60)
+
+    def called(self, name: str) -> dict | None:
+        path = self.home / f"called-{name}.json"
+        return json.loads(path.read_text()) if path.is_file() else None
+
+    def test_the_other_ai_reads_the_exact_commit_in_a_copy(self) -> None:
+        for by in ("codex", "claude"):
+            with self.subTest(by=by):
+                result = self.check("--by", by, "--base", "main")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(self.git("rev-parse", "HEAD"), result.stdout)
+                self.assertIn("approved", result.stdout)
+                self.assertIn("the tests were not run", result.stdout)
+                seen = self.called(by)
+                self.assertIn("+print(total / 0)", seen["diff"])
+                self.assertNotIn(str(self.repo), seen["cwd"])
+                self.assertFalse(Path(seen["cwd"]).exists(), "the copy is removed")
+                self.assertEqual(seen["files"], ["change.diff", "repository/app.py"])
+
+    def test_it_is_read_only_without_personal_settings(self) -> None:
+        self.check("--by", "codex", "--base", "main")
+        argv = self.called("codex")["argv"]
+        self.assertEqual(argv[argv.index("--sandbox") + 1], "read-only")
+        self.assertIn("mcp_servers={}", argv)
+        self.check("--by", "claude", "--base", "main", "--max-usd", "1.5")
+        argv = self.called("claude")["argv"]
+        self.assertEqual(argv[argv.index("--permission-mode") + 1], "dontAsk")
+        self.assertEqual(argv[argv.index("--max-budget-usd") + 1], "1.5")
+        self.assertEqual(argv[argv.index("--setting-sources") + 1], "")
+
+    def test_the_other_one_is_chosen_from_the_running_tool(self) -> None:
+        self.assertEqual(self.check("--base", "main", CLAUDECODE="1").returncode, 0)
+        self.assertIsNotNone(self.called("codex"))
+        self.assertIsNone(self.called("claude"))
+        self.assertEqual(self.check("--base", "main", CODEX_THREAD_ID="x").returncode, 0)
+        self.assertIsNotNone(self.called("claude"))
+        unclear = self.check("--base", "main")
+        self.assertEqual(unclear.returncode, 2)
+        self.assertIn("--by", unclear.stderr)
+
+    def test_findings_end_with_exit_1(self) -> None:
+        result = self.check("--by", "codex", "--base", "main", answer=CHANGES)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("app.py:2", result.stdout)
+        self.assertIn("divides by zero", result.stdout)
+
+    def test_no_clear_answer_is_never_an_approval(self) -> None:
+        contradiction = {**CHANGES, "verdict": "approved"}
+        for by in ("codex", "claude"):
+            for name, answer, code in (("none", None, 0), ("failed", APPROVED, 1), ("other shape", {"verdict": "approved"}, 0),
+                                       ("unknown verdict", {**APPROVED, "verdict": "fine"}, 0), ("contradiction", contradiction, 0)):
+                with self.subTest(by=by, name=name):
+                    result = self.check("--by", by, "--base", "main", answer=answer, code=code)
+                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    self.assertNotIn("verdict: approved", result.stdout)
+
+    def test_uncommitted_work_is_refused(self) -> None:
+        (self.repo / "app.py").write_text("changed\n", encoding="utf-8")
+        result = self.check("--by", "codex", "--base", "main")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("commit", result.stderr)
+        self.assertIsNone(self.called("codex"))
+
+    def test_a_secret_never_leaves_the_machine(self) -> None:
+        secret = "AKIA" + "Q7MD2XW5RT8KLP3N"
+        self.commit(f"key = '{secret}'\n", "add"), self.commit("key = ''\n", "remove")
+        self.assertEqual(self.check("--by", "codex", "--base", "main").returncode, 0, "it is in neither the diff nor the copy")
+        (self.home / "called-codex.json").unlink()
+        (self.repo / "old.txt").write_text(secret + "\n", encoding="utf-8")
+        self.git("add", "-A"), self.git("commit", "-q", "-m", "secret")
+        result = self.check("--by", "codex", "--base", "HEAD~1")
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIsNone(self.called("codex"))
+        self.assertNotIn(secret, result.stdout + result.stderr)
+        # Also when the secret is older than the change: the reviewer can read the whole copy.
+        self.commit("total = 3\n", "later")
+        self.assertEqual(self.check("--by", "codex", "--base", "HEAD~1").returncode, 2)
+        self.assertIsNone(self.called("codex"))
+
+    def test_nothing_to_review_is_an_error(self) -> None:
+        self.assertEqual(self.check("--by", "codex", "--base", "HEAD").returncode, 2)
+
+    def test_a_link_is_named_and_not_followed(self) -> None:
+        (self.repo / "keys").symlink_to(self.home)
+        self.git("add", "-A"), self.git("commit", "-q", "-m", "link")
+        result = self.check("--by", "codex", "--base", "main")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.called("codex")["files"], ["change.diff", "repository/app.py"])
+        self.assertIn("keys is a link", result.stdout)
+
+    def test_the_work_tree_is_unchanged(self) -> None:
+        before = self.git("status", "--porcelain"), self.git("rev-parse", "HEAD"), self.git("worktree", "list")
+        self.check("--by", "codex", "--base", "main")
+        self.assertEqual(before, (self.git("status", "--porcelain"), self.git("rev-parse", "HEAD"), self.git("worktree", "list")))
+
+
+if __name__ == "__main__":
+    unittest.main()
