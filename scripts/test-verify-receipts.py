@@ -617,6 +617,93 @@ class EmptyVerificationTests(unittest.TestCase):
 
 
 
+class LeastResultsTests(unittest.TestCase):
+    """A phase that exits 0 without showing the declared number of results is not proven, never passed."""
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(prefix="agentsmith least results ")
+        self.root = Path(self.temporary.name)
+        (self.root / ".harness").mkdir()
+        (self.root / "emit.py").write_text(
+            "import sys\nprint(sys.argv[1].replace('|', '\\n'))\nprint(sys.argv[2].replace('|', '\\n'), file=sys.stderr)\n"
+            "raise SystemExit(int(sys.argv[3]))\n", encoding="utf-8")
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def emit(self, out: str = "", err: str = "", code: int = 0) -> str:
+        return shell_command(sys.executable, str(self.root / "emit.py"), out, err, str(code))
+
+    def verify(self, text: str, *arguments: str) -> subprocess.CompletedProcess[str]:
+        (self.root / ".harness" / "verify.conf").write_text(text, encoding="utf-8")
+        return subprocess.run([sys.executable, str(CORE), "verify", "--target", str(self.root), *arguments],
+                              cwd=ROOT, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=60)
+
+    def test_a_green_run_of_zero_tests_is_not_proven(self) -> None:
+        result = self.verify("# at least 1 results: Ran (\\d+) tests?\n"
+                             f"unit :: {self.emit(err='Ran 0 tests in 0.000s')}\n")
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn("[not proven] unit", result.stdout)
+        self.assertIn("0 results seen, at least 1 expected", result.stdout)
+        self.assertNotIn("phases passed", result.stdout + result.stderr)
+
+    def test_a_number_in_the_pattern_is_added_up_and_matching_lines_are_counted(self) -> None:
+        for pattern, out, least, code in (("Ran (\\d+) tests", "Ran 4 tests|Ran 3 tests", 7, 0),
+                                          ("Ran (\\d+) tests", "Ran 4 tests|Ran 3 tests", 8, 3),
+                                          ("^ok ", "ok one|ok two|not ok three", 2, 0),
+                                          ("^ok ", "ok one|ok two|not ok three", 3, 3)):
+            with self.subTest(pattern=pattern, least=least):
+                result = self.verify(f"# at least {least} results: {pattern}\nunit :: {self.emit(out)}\n")
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+
+    def test_colours_do_not_hide_results(self) -> None:
+        coloured = self.root / "colour.py"
+        coloured.write_text("print(chr(27) + '[32m5 passed' + chr(27) + '[0m')\n", encoding="utf-8")
+        result = self.verify(f"# at least 5 results: ^(\\d+) passed$\nunit :: {shell_command(sys.executable, str(coloured))}\n")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_failing_command_still_fails_with_its_own_code(self) -> None:
+        result = self.verify(f"# at least 1 results: ok\nunit :: {self.emit('ok', code=7)}\n")
+        self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
+
+    def test_later_phases_run_and_the_receipt_says_what_was_seen(self) -> None:
+        result = self.verify(f"# at least 2 results: ok\nunit :: {self.emit('ok')}\nlast :: {self.emit('end')}\n",
+                             "--record", "receipt", "--tree-class", "disposable-fixture")
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        receipt = json.loads((self.root / "receipt" / "receipt.json").read_text(encoding="utf-8"))
+        self.assertEqual(receipt["status"], "not-proven")
+        self.assertEqual([phase["status"] for phase in receipt["phases"]], ["not-proven", "passed"])
+        self.assertEqual(receipt["phases"][0]["results"], {"pattern": "ok", "at_least": 2, "seen": 1})
+        self.assertNotIn("results", receipt["phases"][1])
+
+    def test_an_ordinary_comment_changes_nothing(self) -> None:
+        result = self.verify(f"# at least 2 of these are slow\n# At least 3 people know why.\nunit :: {self.emit('ok')}\n")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_line_that_cannot_work_stops_the_run(self) -> None:
+        good = f"unit :: {self.emit('ok')}\n"
+        for name, text in (("no pattern", "# at least 3 results:\n" + good), ("zero", "# at least 0 results: ok\n" + good),
+                           ("bad pattern", "# at least 3 results: (\n" + good), ("no colon", "# at least 3 results ok\n" + good),
+                           ("no phase below", good + "# at least 3 results: ok\n"),
+                           ("a gap", "# at least 3 results: ok\n\n" + good),
+                           ("twice", "# at least 3 results: ok\n# at least 4 results: ok\n" + good)):
+            with self.subTest(name=name):
+                result = self.verify(text)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("at least", result.stderr)
+                self.assertNotIn("phases passed", result.stdout + result.stderr)
+
+    @unittest.skipIf(os.name == "nt", "the repository runner is a POSIX shell script")
+    def test_the_repository_runner_does_not_pass_it_either(self) -> None:
+        (self.root / "scripts").mkdir()
+        shutil.copy(ROOT / "scripts" / "verify.sh", self.root / "scripts" / "verify.sh")
+        (self.root / ".harness" / "verify.conf").write_text(
+            f"# at least 1 results: Ran ([1-9]) tests\nunit :: {self.emit('Ran 0 tests')}\n", encoding="utf-8")
+        result = subprocess.run(["bash", str(self.root / "scripts" / "verify.sh")], cwd=self.root, text=True,
+                                capture_output=True, timeout=60)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
 class SetupGapTests(unittest.TestCase):
     """A fresh install's verify.conf holds only the generated `unwired` placeholder. Verify must not
     pass it, and must not report it as a failing project check either: in the 2026-12-03 rule-tier

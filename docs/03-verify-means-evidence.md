@@ -91,6 +91,33 @@ the placeholder is the only phase, `verify` does not run it: it stops with "not 
 like a missing configuration), so neither a person nor an agent reads it as a failing project
 check.
 
+### A green check must prove that it looked
+
+Exit code 0 means "no error seen". It does not mean "I looked". A test run that finds no tests, a
+filter that matches nothing and a skipped suite can all end with 0. Say how many results a phase
+must show, in a comment line directly above it:
+
+```text
+# at least 20 results: Ran (\d+) tests?
+unit :: python3 -m unittest
+# at least 5 results: ^ok
+shell-tests :: bash tests/run.sh
+```
+
+The text after the colon is a Python regular expression. With a group, as in `(\d+)`, the number in
+each match is added up. Without a group, the matching lines are counted. Colours are ignored, and
+normal output and error output both count.
+
+When the command ends with 0 but shows fewer results, the phase is `[not proven]`: the next phases
+still run, the run ends with exit 3, and nothing says "passed". A receipt records the pattern, the
+expected number and the number seen. A line that starts like this one but cannot work stops the run,
+so a typing mistake cannot switch the rule off. Choose a number a little below today's, so that a
+removed test does not break the run but an empty suite does. `scripts/verify.sh` does not count
+results; it refuses to run such a phase and points to `agentsmith verify`.
+
+This does not prove that the tests are good. For that, break the code on purpose once and see the
+test fail.
+
 `agentsmith verify discover --target <path> --save <plan>` inspects common software manifests,
 tests, the existing verification config, untrusted continuous-integration hints, and the names of
 data files without running project commands. For data files it proposes a structure check and
@@ -119,7 +146,8 @@ reports `NOT READY` for the supplied partial-check fixture.
 Use `agentsmith verify --record <directory>` when the command evidence must survive the terminal
 session. The optional receipt starts in `running`, is replaced atomically after each phase, and
 finishes as `passed`, `failed`, `not-proven` or `error`. `not-proven` means that nothing failed, but a
-[pack's phase](38-pack-format.md#how-a-check-runs) could not prove its result; it is not a pass, and
+phase showed fewer results than it must, or a [pack's phase](38-pack-format.md#how-a-check-runs)
+could not prove its result; it is not a pass, and
 `verify` ends with exit 3. When a phase fails, `verify` ends with that phase's exit code, or with 1
 if the phase itself ended with 3. It records the config hash, Git/platform context,
 selected filter, phase timing and exit codes, plus SHA-256 hashes of deterministic UTF-8 stdout and

@@ -3,6 +3,21 @@
 This file records open defects and fixes found during verification. No external tracker write has
 been authorized, so the entries are kept here.
 
+- [x] 2026-12-27 — `agentsmith verify` and `scripts/verify.sh` counted a phase as passed when its command ended
+  with 0 but had checked nothing. Reproduced with a command that printed "Ran 0 tests": "all verification phases
+  passed". A phase can now say how many results it must show (`# at least 20 results: PATTERN`, see
+  `docs/03-verify-means-evidence.md`); with fewer it is `not-proven`, exit 3. The new tests failed before and pass
+  after.
+
+- [ ] 2026-12-27 — Limits of that fix. It works only where the line is written: nothing warns about a phase that
+  prints "Ran 0 tests" and has no such line, `verify discover` does not propose one, and this repository's own
+  `.harness/verify.conf` has none yet, because `scripts/verify.sh` cannot count and refuses such a phase. Fix
+  direction: let the release steps and the workflow use `agentsmith verify`, then add the lines here.
+
+- [x] 2026-12-27 — `agentsmith ci watch` said `green` when every registered run had passed, also when a workflow
+  that should have run never started. `--require NAME` now ends as `required-missing` (exit 19) in that case. The
+  new tests failed before and pass after.
+
 - [x] 2026-12-26 — Fixed in `v0.11.1`. In an autonomous run, the maker could change files that decide which tests
   run: the `test` script in `package.json`, a `Makefile`, pytest settings, or a new `pytest.ini` or `conftest.py`.
   The verify command could then pass without the existing tests. The checker and the merge by a person still stood

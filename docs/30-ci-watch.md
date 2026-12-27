@@ -11,6 +11,14 @@ agentsmith ci watch --sha 884ab3cfbaf1b05e7557712c2108a99b0284c9fe --repo owner/
 agentsmith ci watch --pr 67 --cap-minutes 45 --stall-minutes 20
 ```
 
+**Name the checks that must run.** Without `--require`, green means that every run GitHub registered
+has passed. A check that never started is not in that list. Name it, and the watch does not call the
+commit green without it. The name is the workflow's or the job's, exactly as GitHub shows it:
+
+```sh
+agentsmith ci watch --pr 67 --require "tests" --require "security scan"
+```
+
 `--repo` defaults to the repository `gh` finds in the current folder. With `--sha`, the base
 branch is the repository's default branch unless `--base` names another one.
 
@@ -45,6 +53,7 @@ branch is the repository's default branch unless `--base` names another one.
 | `no-run-registered` | 15 | No run exists for the commit 5 minutes after the watch started, or when the cap is reached. |
 | `conflict` | 16 | The pull request conflicts with its base. |
 | `cap-reached` | 17 | Runs were still going when the cap was reached. |
+| `required-missing` | 19 | With `--require`: every run passed, but a required workflow or job did not run, or was skipped. The watch waits 5 minutes after the last run finished before it says so. |
 | `head-moved` | 18 | With `--pr`: the pull request's head commit changed during the watch. Results about the old head are stale, so none is reported; watch the new head. |
 
 Exit status 2 means the watch could not run: `gh` is missing or not logged in, the arguments are

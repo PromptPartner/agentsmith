@@ -7924,6 +7924,57 @@ def parse_verify_conf(path: Path) -> list[tuple[str, str]]:
     return phases
 
 
+LEAST_RESULTS_LINE = re.compile(r"# at least ([1-9][0-9]{0,8}) results: (\S.*?)\s*")
+TERMINAL_COLOUR = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def least_results(conf: Path) -> dict[tuple[str, str], tuple[int, str]]:
+    """How many results each phase must show, by (label, command), from the line directly above it:
+    "# at least 20 results: PATTERN". A line that looks like one and cannot work is an error: read as
+    an ordinary comment, it would leave a check that proves less than its author thinks."""
+    declared: dict[tuple[str, str], tuple[int, str]] = {}
+    waiting: tuple[int, str] | None = None
+    where = 0
+    for number, raw in enumerate([*conf.read_text(encoding="utf-8").splitlines(), ""], 1):
+        line = raw.strip()
+        if waiting is not None:
+            if line.startswith("#") or "::" not in line or not line.split("::", 1)[1].strip():
+                raise CliError(f"{conf} line {where}: '# at least N results: PATTERN' must stand directly above its phase")
+            label, command = line.split("::", 1)
+            phase = (label.strip(), command.strip())
+            if declared.get(phase, waiting) != waiting:
+                raise CliError(f"{conf} line {where}: the same phase has two different '# at least' lines")
+            declared[phase], waiting = waiting, None
+        elif re.match(r"#\s*at least\s+\d+\s+results?\b", line):
+            where = number
+            match = LEAST_RESULTS_LINE.fullmatch(line)
+            if match is None:
+                raise CliError(f"{conf} line {number}: write '# at least N results: PATTERN', with N of 1 or more")
+            try:
+                re.compile(match.group(2))
+            except re.error as exc:
+                raise CliError(f"{conf} line {number}: the '# at least' pattern is not a valid regular expression: {exc}") from exc
+            waiting = (int(match.group(1)), match.group(2))
+    return declared
+
+
+def results_seen(pattern: str, *outputs: Path) -> int:
+    """The results in a phase's output. A pattern with a group reads a number from each match and adds them
+    up; one without a group counts the lines it matches."""
+    compiled, seen = re.compile(pattern), 0
+    for output in outputs:
+        with output.open(encoding="utf-8", errors="replace") as lines:
+            for line in lines:
+                line = TERMINAL_COLOUR.sub("", line).rstrip("\r\n")
+                if not compiled.groups:
+                    seen += compiled.search(line) is not None
+                    continue
+                for match in compiled.finditer(line):
+                    number = (match.group(1) or "").replace(",", "")
+                    seen += int(number) if re.fullmatch(r"[0-9]{1,12}", number) else 0
+    return seen
+
+
 VERIFICATION_CATEGORIES = (
     "build",
     "type_check",
@@ -9495,8 +9546,13 @@ def verify_phase_status(return_code: int, detail: Any) -> str:
     return "not-proven" if detail is not None and return_code == detail.not_proven else "failed"
 
 
-def report_not_proven(label: str, return_code: int) -> None:
+def report_not_proven(label: str, return_code: int, results: dict[str, Any] | None = None) -> None:
     sys.stdout.flush()
+    if results is not None and return_code == 0:
+        print(f"[not proven] {label}: the command ended without an error, but {results['seen']} results seen, "
+              f"at least {results['at_least']} expected (pattern: {redact_secret_text(results['pattern'])[0]}). "
+              "It may have checked nothing.", flush=True)
+        return
     print(f"[not proven] {label}: exit {return_code}. It found nothing wrong, but it could not prove its result; "
           "its output above says why.", flush=True)
 
@@ -9532,6 +9588,7 @@ def report_finished_verification(total: int, not_proven: list[str], pack: str | 
 def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phases: list[tuple[str, str]],
                          tree_class: str | None, details: dict[tuple[str, str], Any]) -> int:
     not_proven: list[str] = []
+    least = least_results(conf)
     if args.record:
         record_dir = Path(args.record).expanduser()
         if not record_dir.is_absolute():
@@ -9615,6 +9672,12 @@ def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phase
                 phase["duration_seconds"] = round(time.monotonic() - phase_started, 6)
                 phase["exit_code"] = return_code
                 phase["status"] = verify_phase_status(return_code, details.get((label, command)))
+                if (label, command) in least:
+                    expected, pattern = least[label, command]
+                    phase["results"] = {"pattern": pattern, "at_least": expected,
+                                        "seen": results_seen(pattern, stdout_path, stderr_path)}
+                    if phase["status"] == "passed" and phase["results"]["seen"] < expected:
+                        phase["status"] = "not-proven"
                 phase["redactions"] = sorted(set(phase["redactions"]) | output_categories)
                 phase["output_hashes"] = {
                     "stdout": file_sha256(stdout_path),
@@ -9627,7 +9690,7 @@ def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phase
                     return report_failed_phase(safe_label, command, return_code, not_proven, packs=bool(details))
                 if phase["status"] == "not-proven":
                     not_proven.append(safe_label)
-                    report_not_proven(safe_label, return_code)
+                    report_not_proven(safe_label, return_code, phase.get("results"))
                 write_verification_receipt(receipt_path, receipt)
                 active_phase = None
         except KeyboardInterrupt:
@@ -9652,14 +9715,25 @@ def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phase
         return report_finished_verification(len(phases), not_proven, args.pack)
     for index, (label, command) in enumerate(phases, 1):
         print(f"[{index}/{len(phases)}] {label}\n  {command}", flush=True)
-        result = subprocess.run(verify_shell_command(command, details.get((label, command))), cwd=root, shell=True,
-                                env=verify_phase_env(args))
-        status = verify_phase_status(result.returncode, details.get((label, command)))
+        shell_line = verify_shell_command(command, details.get((label, command)))
+        results: dict[str, Any] | None = None
+        if (label, command) in least:
+            # Only a phase that declares results is captured; every other one keeps the terminal itself.
+            expected, pattern = least[label, command]
+            with tempfile.TemporaryDirectory(prefix="agentsmith-verify-") as temporary:
+                captured = Path(temporary) / "stdout.txt", Path(temporary) / "stderr.txt"
+                return_code, _ = recorded_verify_phase(shell_line, root, *captured, verify_phase_env(args))
+                results = {"pattern": pattern, "at_least": expected, "seen": results_seen(pattern, *captured)}
+        else:
+            return_code = subprocess.run(shell_line, cwd=root, shell=True, env=verify_phase_env(args)).returncode
+        status = verify_phase_status(return_code, details.get((label, command)))
+        if status == "passed" and results is not None and results["seen"] < results["at_least"]:
+            status = "not-proven"
         if status == "failed":
-            return report_failed_phase(label, command, result.returncode, not_proven, packs=bool(details))
+            return report_failed_phase(label, command, return_code, not_proven, packs=bool(details))
         if status == "not-proven":
             not_proven.append(label)
-            report_not_proven(label, result.returncode)
+            report_not_proven(label, return_code, results)
     return report_finished_verification(len(phases), not_proven, args.pack)
 
 
@@ -10740,7 +10814,7 @@ def cmd_ci_watch(args: argparse.Namespace) -> int:
         return 2
     try:
         report = ci_watch.watch(ci_watch.Gh(), args.repo, pr=args.pr, sha=args.sha, base=args.base,
-                                cap_seconds=args.cap_minutes * 60, stall_seconds=args.stall_minutes * 60)
+                                required=tuple(args.require), cap_seconds=args.cap_minutes * 60, stall_seconds=args.stall_minutes * 60)
     except ci_watch.GhError as exc:
         print(f"[error] ci watch: {exc}", file=sys.stderr)
         return 2
@@ -11378,7 +11452,7 @@ def parser() -> argparse.ArgumentParser:
     # Kept as text so building the parser imports nothing; scripts/test-ci-watch.py checks it
     # against ci_watch.STATES.
     exit_codes = ("green=0, red-at-diff=10, red-on-base=11, flaky=12, environment=13, runner-stalled=14, "
-                  "no-run-registered=15, conflict=16, cap-reached=17, head-moved=18")
+                  "no-run-registered=15, conflict=16, cap-reached=17, head-moved=18, required-missing=19")
     ci_watch_parser = ci_sub.add_parser(
         "watch",
         description="Follow the workflow runs registered for one commit until one end state. Checks merge "
@@ -11391,6 +11465,9 @@ def parser() -> argparse.ArgumentParser:
     ci_target.add_argument("--sha", help="full commit SHA to watch")
     ci_watch_parser.add_argument("--repo", help="OWNER/NAME (default: the repository gh finds here)")
     ci_watch_parser.add_argument("--base", help="base branch for red-on-base (default: the PR's base, else the default branch)")
+    ci_watch_parser.add_argument("--require", action="append", default=[], metavar="NAME",
+                                 help="a workflow or job that must have run and passed; repeatable. Without it, "
+                                      "green covers only the runs that GitHub registered")
     ci_watch_parser.add_argument("--cap-minutes", type=float, default=60, help="wall-clock cap for the whole watch (default 60)")
     ci_watch_parser.add_argument("--stall-minutes", type=float, default=30,
                                  help="no progress for this long is runner-stalled (default 30)")

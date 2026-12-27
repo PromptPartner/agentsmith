@@ -152,7 +152,8 @@ class StateTests(unittest.TestCase):
                     else:
                         self.assertIn(tuple(argv[1:3]), READ_ONLY, argv)
                 covered.add(report["state"])
-        self.assertEqual(covered, set(ci_watch.STATES))
+        # required-missing needs --require, which the recorded fixtures do not use; it has its own tests.
+        self.assertEqual(covered, set(ci_watch.STATES) - {"required-missing"})
 
     def test_conflict_is_decided_before_any_run_is_read(self) -> None:
         _, fake, report = run_fixture("conflict")
@@ -261,6 +262,42 @@ class StateTests(unittest.TestCase):
             for run in poll["runs"]:
                 run["head_repository"] = {"full_name": "promptpartner/AgentSmith"}  # names ignore case
         self.assertEqual(self.watch_fixture(fixture)["state"], "green")
+
+    def required(self, names: tuple[str, ...], mutate=None, cap: float = 1200) -> dict:
+        fixture = json.loads((FIXTURES / "green.json").read_text(encoding="utf-8"))
+        if mutate:
+            mutate(fixture)
+        clock = Clock(fixture["start"])
+        return ci_watch.watch(ci_watch.Gh(runner=FakeGh(fixture), which=lambda _: "gh"), fixture["repo"], pr=67,
+                              required=names, cap_seconds=cap, stall_seconds=1800, poll_seconds=30, now=clock.now,
+                              sleep=clock.sleep)
+
+    def names(self) -> tuple[str, str]:
+        poll = json.loads((FIXTURES / "green.json").read_text(encoding="utf-8"))["polls"][-1]
+        run = poll["runs"][0]
+        return run["name"], poll["views"][str(run["id"])]["jobs"][0]["name"]
+
+    def test_a_required_check_that_never_started_is_not_green(self) -> None:
+        workflow, job = self.names()
+        report = self.required((workflow, job, "security scan"))
+        self.assertEqual((report["state"], report["exit_code"]), ("required-missing", 19), report)
+        self.assertIn("'security scan'", report["next_step"])
+        self.assertNotIn(job, report["next_step"])
+
+    def test_required_workflows_and_jobs_that_passed_are_green(self) -> None:
+        self.assertEqual(self.required(self.names())["state"], "green")
+
+    def test_a_required_check_that_was_skipped_did_not_run(self) -> None:
+        _, job = self.names()
+
+        def skip(fixture: dict) -> None:
+            for poll in fixture["polls"]:
+                for view in poll["views"].values():
+                    for item in view["jobs"]:
+                        if item["name"] == job:
+                            item["conclusion"] = "skipped"
+        self.assertEqual(self.required((job,), skip)["state"], "required-missing")
+        self.assertEqual(self.required((), skip)["state"], "green")
 
     def test_exit_codes_are_distinct_and_documented(self) -> None:
         codes = [ci_watch.STATES[state][0] for state in ci_watch.STATES]
