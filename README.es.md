@@ -86,7 +86,7 @@ Algunas de estas comprobaciones son comandos que se ejecutan solos. Otras son pa
 
 Cuando algo sale mal, `agentsmith new-feedback` abre un registro con cinco pasos: qué pasó, por qué fue posible, la corrección más pequeña, dónde queda y cómo sabes que funciona. La mejor corrección es una comprobación, porque el agente no puede olvidarla. No es una IA que se reescribe a sí misma: una persona aprueba cada cambio.
 
-PromptPartner usa su propia versión de este arnés desde hace más de 12 meses y la mejora cada mes. El repositorio público empezó en julio de 2026.
+PromptPartner usa su propia versión de este arnés desde principios de 2026 y la mejora cada mes. El repositorio público empezó en julio de 2026.
 
 ## Con qué agentes funciona
 

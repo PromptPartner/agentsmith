@@ -86,7 +86,7 @@ Certaines de ces vérifications sont des commandes qui s’exécutent seules. D�
 
 Quand quelque chose se passe mal, `agentsmith new-feedback` ouvre une fiche en cinq étapes : ce qui s’est passé, pourquoi c’était possible, la plus petite correction, où elle se trouve et comment vous savez qu’elle fonctionne. La meilleure correction est une vérification, car l’agent ne peut pas l’oublier. Ce n’est pas une IA qui se réécrit elle-même : une personne approuve chaque changement.
 
-PromptPartner utilise sa propre version de ce cadre depuis plus de 12 mois et l’améliore chaque mois. Le dépôt public a commencé en juillet 2026.
+PromptPartner utilise sa propre version de ce cadre depuis début 2026 et l’améliore chaque mois. Le dépôt public a commencé en juillet 2026.
 
 ## Avec quels agents il fonctionne
 

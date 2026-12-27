@@ -86,7 +86,7 @@ Some of these checks are commands that run by themselves. Others are review step
 
 When something goes wrong, `agentsmith new-feedback` starts a record with five steps: what happened, why it was possible, the smallest fix, where the fix lives, and how you know that it works. The best fix is a check, because an agent cannot forget a check. This is not an AI that rewrites itself: a person approves each change.
 
-PromptPartner has used its own version of this harness for more than 12 months and improves it every month. The public repository started in July 2026.
+PromptPartner has used its own version of this harness since early 2026 and improves it every month. The public repository started in July 2026.
 
 ## Which agents it works with
 

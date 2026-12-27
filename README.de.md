@@ -86,7 +86,7 @@ Einige dieser Prüfungen sind Befehle, die von selbst laufen. Andere sind Prüfs
 
 Wenn etwas schiefgeht, legt `agentsmith new-feedback` ein Protokoll mit fünf Schritten an: was passiert ist, warum es möglich war, die kleinste Korrektur, wo sie liegt und woran du erkennst, dass sie wirkt. Die beste Korrektur ist eine Prüfung, denn eine Prüfung kann der Agent nicht vergessen. Das ist keine KI, die sich selbst umschreibt: Ein Mensch gibt jede Änderung frei.
 
-PromptPartner nutzt seit mehr als 12 Monaten eine eigene Version dieses Harness und verbessert sie jeden Monat. Das öffentliche Repository gibt es seit Juli 2026.
+PromptPartner nutzt seit Anfang 2026 eine eigene Version dieses Harness und verbessert sie jeden Monat. Das öffentliche Repository gibt es seit Juli 2026.
 
 ## Mit welchen Agenten es funktioniert
 
