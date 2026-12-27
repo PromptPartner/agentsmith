@@ -13,7 +13,8 @@ agentsmith ci watch --pr 67 --cap-minutes 45 --stall-minutes 20
 
 **Name the checks that must run.** Without `--require`, green means that every run GitHub registered
 has passed. A check that never started is not in that list. Name it, and the watch does not call the
-commit green without it. The name is the workflow's or the job's, exactly as GitHub shows it:
+commit green without it. The name is the workflow's or the job's, exactly as GitHub shows it.
+Give a workflow and a job different names, or a job can stand in for a workflow that never started:
 
 ```sh
 agentsmith ci watch --pr 67 --require "tests" --require "security scan"

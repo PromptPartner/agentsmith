@@ -59,7 +59,9 @@ def other_ai(environment: dict[str, str]) -> str:
 
 
 def _git(repo: Path, *arguments: str, data: bytes | None = None) -> bytes:
-    result = subprocess.run(["git", "-C", str(repo), *arguments], input=data, capture_output=True, check=False)
+    # Inside a Git hook, GIT_DIR and its relatives point to another repository and win over -C.
+    environment = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
+    result = subprocess.run(["git", "-C", str(repo), *arguments], input=data, capture_output=True, check=False, env=environment)
     if result.returncode:
         reason = result.stderr.decode("utf-8", "replace").strip().splitlines()
         raise CrossCheckError(f"git {arguments[0]} failed: {reason[-1] if reason else result.returncode}")
@@ -67,14 +69,14 @@ def _git(repo: Path, *arguments: str, data: bytes | None = None) -> bytes:
 
 
 def write_copy(repo: Path, commit: str, destination: Path) -> list[str]:
-    """Write the commit's files. A link is not followed or written: it could lead out of the copy."""
-    entries, links = [], []
+    """Write the commit's files and return a line for each one left out. A link could lead out of the copy."""
+    entries, left_out = [], []
     for raw in _git(repo, "ls-tree", "-r", "-z", commit).split(b"\0"):
         if raw:
             meta, name = raw.split(b"\t", 1)
             mode, kind, identity = meta.decode().split()
             if mode == "120000" or kind != "blob":
-                links.append(os.fsdecode(name))
+                left_out.append(f"{os.fsdecode(name)} is a link or submodule and was not sent")
             else:
                 entries.append((identity, os.fsdecode(name)))
     content = _git(repo, "cat-file", "--batch", data="".join(f"{identity}\n" for identity, _ in entries).encode())
@@ -84,9 +86,12 @@ def write_copy(repo: Path, commit: str, destination: Path) -> list[str]:
         size = int(content[position:end].split()[2])
         target = destination / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(content[end + 1:end + 1 + size])
+        if os.path.lexists(target):
+            left_out.append(f"{name} has the same name as another file on this disk and was not sent; only its change was")
+        else:
+            target.write_bytes(content[end + 1:end + 1 + size])
         position = end + size + 2
-    return links
+    return left_out
 
 
 def without_readable_change(repo: Path, start: str, commit: str) -> list[str]:
@@ -149,7 +154,7 @@ def review(repo: Path, *, by: str | None, base: str | None, model: str = "", max
         (room / "repository").mkdir(parents=True)
         private.mkdir()
         (room / "change.diff").write_bytes(change)
-        links = write_copy(repo, commit, room / "repository")
+        left_out = write_copy(repo, commit, room / "repository")
         files = [path for path in sorted(room.rglob("*")) if path.is_file()]
         # The exceptions come from before the change: a change must not switch off the scan for itself.
         rules = room / "repository"
@@ -158,10 +163,11 @@ def review(repo: Path, *, by: str | None, base: str | None, model: str = "", max
             (rules / ".harness").mkdir(parents=True)
             if _git(repo, "ls-tree", "--name-only", start, "--", EXCEPTIONS):
                 (rules / EXCEPTIONS).write_bytes(_git(repo, "cat-file", "blob", f"{start}:{EXCEPTIONS}"))
-        found = find_secrets(((path.relative_to(room).as_posix(), number, line) for path in files for number, line in
-                             enumerate(path.read_bytes().decode("utf-8", "replace").splitlines(), 1)), rules)
+        found = find_secrets((record for path in files for name in [path.relative_to(room).as_posix()] for record in [
+            (name, 0, name), *((name, number, line) for number, line in
+                               enumerate(path.read_bytes().decode("utf-8", "replace").splitlines(), 1))]), rules)
         if found:
-            places = ", ".join(f"{name}:{number} ({kind})" for name, number, kind in found[:5])
+            places = ", ".join(f"{name}:{number} ({kind})" if number else f"a file name ({kind})" for name, number, kind in found[:5])
             more = f" and {len(found) - 5} more" if len(found) > 5 else ""
             raise CrossCheckError(f"nothing was sent: possible secret in {places}{more}. Remove a real one and replace it. For a "
                                   f"harmless test value, add that exact value to {EXCEPTIONS}; if this change adds it, "
@@ -192,7 +198,7 @@ def review(repo: Path, *, by: str | None, base: str | None, model: str = "", max
         answer = answer_of(by, answer_path, result.stdout)
     return {"schema_version": 1, "commit": commit, "base": start, "reviewer": by, "verdict": verdict_of(answer),
             "findings": sorted(answer["findings"], key=lambda item: SEVERITIES.index(item["severity"])),
-            "not_checked": answer["not_checked"] + [f"{name} is a link or submodule and was not sent" for name in links]
+            "not_checked": answer["not_checked"] + left_out
             + [f"{name}: its change is not in change.diff, because Git treats the file as binary" for name in unreadable]}
 
 

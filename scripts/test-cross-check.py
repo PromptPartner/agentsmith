@@ -20,7 +20,7 @@ APPROVED = {"verdict": "approved", "findings": [], "not_checked": ["the tests we
 CHANGES = {"verdict": "changes-needed", "not_checked": [],
            "findings": [{"severity": "high", "file": "app.py", "line": 2, "problem": "divides by zero", "evidence": "total / 0"}]}
 FAKE = r'''#!{python}
-import json, os, pathlib, sys
+import json, os, pathlib, sys, time
 if "--version" in sys.argv:
     print("fake 1.0"); raise SystemExit(0)
 here = pathlib.Path(sys.argv[0]).resolve().parent.parent / "home"
@@ -30,6 +30,7 @@ seen = dict(argv=sys.argv, settings=settings, cwd=os.getcwd(), env=sorted(os.env
             diff=pathlib.Path("change.diff").read_text(encoding="utf-8"), app=pathlib.Path("repository/app.py").read_text(encoding="utf-8"))
 (here / ("called-" + pathlib.Path(sys.argv[0]).name + ".json")).write_text(json.dumps(seen))
 plan = json.loads((here / "plan.json").read_text())
+time.sleep(plan["wait"])
 print(plan["events"])
 if "-o" in sys.argv:
     if plan["answer"] is not None:
@@ -69,9 +70,9 @@ class CrossCheckTests(unittest.TestCase):
         (self.repo / "app.py").write_text(text, encoding="utf-8")
         self.git("add", "-A"), self.git("commit", "-q", "-m", message)
 
-    def check(self, *arguments: str, answer: object = APPROVED, code: int = 0, events: str = "", **extra: str) -> subprocess.CompletedProcess[str]:
+    def check(self, *arguments: str, answer: object = APPROVED, code: int = 0, events: str = "", wait: int = 0, **extra: str) -> subprocess.CompletedProcess[str]:
         text = answer if isinstance(answer, str) or answer is None else json.dumps(answer)
-        (self.home / "plan.json").write_text(json.dumps({"answer": text, "code": code, "events": events}), encoding="utf-8")
+        (self.home / "plan.json").write_text(json.dumps({"answer": text, "code": code, "events": events, "wait": wait}), encoding="utf-8")
         env = {key: value for key, value in os.environ.items() if not key.startswith(("CLAUDE", "CODEX", "GIT_"))}
         env.update(HOME=str(self.home), PATH=f"{self.bin}{os.pathsep}{env['PATH']}", **extra)
         return subprocess.run([sys.executable, str(CORE), "cross-check", "--target", str(self.repo), *arguments],
@@ -149,6 +150,44 @@ class CrossCheckTests(unittest.TestCase):
         small = {**CHANGES, "findings": [{**CHANGES["findings"][0], "severity": "low"}]}
         self.assertEqual(self.check("--by", "codex", "--base", "main", answer=small).returncode, 1)
 
+    def test_the_time_limit_ends_the_review(self) -> None:
+        result = self.check("--by", "codex", "--base", "main", "--timeout-minutes", "0.03", wait=30)
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("ran out of time", result.stderr)
+
+    def test_an_inherited_git_folder_does_not_change_what_is_sent(self) -> None:
+        other = self.home / "other"
+        subprocess.run(["git", "init", "-q", "-b", "main", str(other)], check=True)
+        result = self.check("--by", "codex", "--base", "main", GIT_DIR=str(other / ".git"), GIT_WORK_TREE=str(other))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(self.git("rev-parse", "HEAD"), result.stdout)
+
+    def test_the_report_is_safe_to_print_and_to_parse(self) -> None:
+        opening = "-----BEGIN " + "PRIVATE KEY-----"
+        secret = "api_key = " + '"' + "longvalue123" + '"'
+        answer = {**CHANGES, "findings": [{**CHANGES["findings"][0], "problem": "arrow \u2192 here", "evidence": f"{secret} {opening} x"}]}
+        for extra in ({}, {"PYTHONIOENCODING": "ascii", "PYTHONUTF8": "0"}):
+            with self.subTest(extra=extra):
+                text = self.check("--by", "codex", "--base", "main", answer=answer, **extra)
+                self.assertEqual(text.returncode, 1, text.stderr)
+                data = self.check("--by", "codex", "--base", "main", "--json", answer=answer, **extra)
+                self.assertEqual(data.returncode, 1, data.stderr)
+                self.assertEqual(json.loads(data.stdout)["verdict"], "changes-needed")
+                self.assertNotIn("longvalue123", text.stdout + data.stdout)
+        approved = self.check("--by", "codex", "--base", "main", answer={**APPROVED, "not_checked": ["\u2192"]}, PYTHONIOENCODING="ascii", PYTHONUTF8="0")
+        self.assertEqual(approved.returncode, 0, approved.stderr)
+
+    def test_names_that_differ_only_in_case_are_reported(self) -> None:
+        blob = self.git("rev-parse", "HEAD:app.py")
+        self.git("update-index", "--add", "--cacheinfo", f"100644,{blob},Notes.txt")
+        self.git("update-index", "--add", "--cacheinfo", f"100644,{blob},notes.txt")
+        self.git("commit", "-q", "-m", "case"), self.git("checkout", "-q", "--", ".")
+        if (self.repo / "app.py").exists() and not (self.repo / "APP.PY").exists():
+            self.skipTest("this disk keeps both names apart")
+        result = self.check("--by", "codex", "--base", "main")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("notes.txt has the same name as another file on this disk", result.stdout)
+
     def test_a_crash_is_never_exit_1(self) -> None:
         blob = self.git("rev-parse", "HEAD:app.py")
         (self.repo / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
@@ -198,6 +237,18 @@ class CrossCheckTests(unittest.TestCase):
         self.commit(line, "fixture")
         result = self.check("--by", "codex", "--base", "HEAD~1")
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_an_allowed_value_does_not_hide_a_secret_beside_it(self) -> None:
+        self.allow("made-up-value")
+        self.commit("pair = 'made-up-value', 'AKIA" + "Q7MD2XW5RT8KLP3N'\n", "both")
+        self.assertEqual(self.check("--by", "codex", "--base", "HEAD~1").returncode, 2)
+        self.assertIsNone(self.called("codex"))
+
+    def test_a_secret_in_a_file_name_is_found(self) -> None:
+        (self.repo / ("AKIA" + "Q7MD2XW5RT8KLP3N.txt")).write_text("x\n", encoding="utf-8")
+        self.git("add", "-A"), self.git("commit", "-q", "-m", "name")
+        self.commit("total = 9\n", "later")
+        self.assertEqual(self.check("--by", "codex", "--base", "HEAD~1").returncode, 2)
 
     def test_a_change_cannot_switch_off_the_scan_for_itself(self) -> None:
         self.commit("key = 'AKIA" + "Q7MD2XW5RT8KLP3N'\n", "secret")

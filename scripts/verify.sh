@@ -71,7 +71,7 @@ while IFS= read -r line || [ -n "$line" ]; do
     "# END AGENTSMITH PACK "*) IN_PACK=false ;;
     "# exit "*" from "*" means not proven") name="${line#*" from "}"; DECLARED="$DECLARED${name%" means not proven"}|" ;;
   esac
-  [[ "$line" =~ ^[[:space:]]*#[[:space:]]*[Aa][Tt][[:space:]]+[Ll][Ee][Aa][Ss][Tt][[:space:]].*(:|[Rr][Ee][Ss][Uu][Ll][Tt]) ]] && COUNTS=true
+  [[ "$line" =~ ^[[:space:]]*#[[:space:]]*[Aa][Tt][[:space:]]+[Ll][Ee][Aa][Ss][Tt][^[:alnum:]_].*(:|[Rr][Ee][Ss][Uu][Ll][Tt]) ]] && COUNTS=true
   [[ "$line" =~ ^[[:space:]]*# ]] && continue
   counts=$COUNTS; COUNTS=false
   label="${line%%::*}"; cmd="${line#*::}"
@@ -83,6 +83,7 @@ while IFS= read -r line || [ -n "$line" ]; do
   if $counts; then NEEDS_CLI="$NEEDS_CLI $label"; fi
   LABELS+=("$label"); CMDS+=("$cmd")
 done < "$CONF"
+if $COUNTS; then NEEDS_CLI="$NEEDS_CLI (a results line with no phase below)"; fi
 
 TOTAL=${#LABELS[@]}
 if [ "$TOTAL" -eq 0 ]; then

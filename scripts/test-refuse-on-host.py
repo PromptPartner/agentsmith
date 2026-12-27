@@ -49,7 +49,7 @@ class RefuseOnHostTests(unittest.TestCase):
     def test_a_protected_machine_is_refused_in_every_spelling(self) -> None:
         for host, protected in (("dev-box", "dev-box\n"), ("dev-box", "other\ndev-box"), ("DEV-Box", "dev-box\n"),
                                 ("dev-box.example.org", "dev-box\n"), ("dev-box", "dev-box.example.org\n"),
-                                ("dev-box", "dev-box\r\n"), ("dev-box", "  dev-box  # the machine we work on\n")):
+                                ("dev-box", "dev-box\r\n"), ("dev-box", "\ufeffdev-box\n"), ("dev-box", "\ufeff# ours\ndev-box\n"), ("dev-box", "  dev-box  # the machine we work on\n")):
             with self.subTest(host=host, protected=protected):
                 ran, result = self.run_on(host, protected, "installer test")
                 self.assertFalse(ran)

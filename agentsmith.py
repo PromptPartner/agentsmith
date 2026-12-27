@@ -7925,7 +7925,7 @@ def parse_verify_conf(path: Path) -> list[tuple[str, str]]:
     return phases
 
 
-LEAST_RESULTS_LINE = re.compile(r"# at least ([1-9][0-9]{0,8}) results: (\S.*?)\s*")
+LEAST_RESULTS_LINE = re.compile(r"# at least ([1-9][0-9]{0,8}) results: (\S.*)")
 TERMINAL_COLOUR = re.compile(r"\x1b\[[0-9;]*m")
 
 
@@ -7949,7 +7949,7 @@ def least_results(conf: Path) -> dict[tuple[str, str], tuple[int, str]]:
             declared[phase], waiting = waiting, None
         elif re.match(r"#\s*at\s+least\b.*(:|result)", line, re.IGNORECASE):
             where = number
-            match = LEAST_RESULTS_LINE.fullmatch(line)
+            match = LEAST_RESULTS_LINE.fullmatch(raw.lstrip())  # a space at the end belongs to the pattern
             if match is None:
                 raise CliError(f"{conf} line {number}: write '# at least N results: PATTERN', with N of 1 or more")
             try:
@@ -9591,6 +9591,8 @@ def execute_verification(args: argparse.Namespace, root: Path, conf: Path, phase
                          tree_class: str | None, details: dict[tuple[str, str], Any]) -> int:
     not_proven: list[str] = []
     least = least_results(conf)
+    if least:
+        print_any_text()
     if args.record:
         record_dir = Path(args.record).expanduser()
         if not record_dir.is_absolute():
@@ -10665,20 +10667,46 @@ def positive_number(text: str) -> float:
     return value
 
 
+def print_any_text() -> None:
+    """Show a character that this console cannot encode as "?" instead of ending with a traceback."""
+    for stream in (sys.stdout, sys.stderr):
+        with contextlib.suppress(AttributeError, ValueError, OSError):
+            stream.reconfigure(errors="replace")
+
+
+def redacted_strings(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: redacted_strings(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [redacted_strings(item) for item in value]
+    return redact_secret_text(value)[0] if isinstance(value, str) else value
+
+
+def secrets_beside(records: Iterable[tuple[str, int, str]], rules: list[re.Pattern[str]]) -> list[tuple[str, int, str]]:
+    """Scan what is left of each line without its allowed values, so that one cannot hide a secret beside it."""
+    def left(line: str) -> str:
+        for rule in rules:
+            line = rule.sub("", line)
+        return line
+    return scan_secret_records(((name, number, left(line)) for name, number, line in records), [])
+
+
 def cmd_cross_check(args: argparse.Namespace) -> int:
+    sys.dont_write_bytecode = True  # new compiled files would make a clean project look changed
+    print_any_text()
     import cross_check
     target = Path(args.target or os.getcwd()).expanduser()
     try:
         report = cross_check.review(
             target, by=args.by, base=args.base, model=args.model or "", max_usd=args.max_usd, minutes=args.timeout_minutes,
-            find_secrets=lambda records, rules: scan_secret_records(records, secret_allow_rules(rules)),
+            find_secrets=lambda records, rules: secrets_beside(records, secret_allow_rules(rules)),
             accept_new_exceptions=args.accept_new_exceptions,
             say=lambda text: print(text, file=sys.stderr, flush=True))
     except (cross_check.CrossCheckError, OSError, ValueError, LookupError) as exc:  # exit 1 is only for a verdict
         print(f"[error] cross-check: {redact_secret_text(str(exc))[0]}", file=sys.stderr)
         return 2
-    text = json.dumps(report, indent=2) + "\n" if args.json else cross_check.render(report)
-    print(redact_secret_text(text)[0], end="")
+    report = redacted_strings(report)  # before it becomes JSON, whose own quoting would hide a secret or be cut off
+    print(json.dumps(report, indent=2) if args.json else cross_check.render(report), end="\n" if args.json else "")
     return 0 if report["verdict"] == "approved" else 1
 
 

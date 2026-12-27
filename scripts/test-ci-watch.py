@@ -312,6 +312,17 @@ class StateTests(unittest.TestCase):
     def test_a_short_cap_still_names_the_missing_check(self) -> None:
         self.assertEqual(self.required(("security scan",), cap=120)["state"], "required-missing")
 
+    def test_a_job_does_not_stand_in_for_a_skipped_workflow_of_the_same_name(self) -> None:
+        _, job = self.names()
+
+        def add_skipped(fixture: dict) -> None:
+            self.later(0, job)(fixture)
+            for poll in fixture["polls"]:
+                poll["runs"][-1]["conclusion"] = "skipped"
+                poll["views"]["999"]["conclusion"] = "skipped"
+                poll["views"]["999"]["jobs"] = [{**poll["views"]["999"]["jobs"][0], "name": "scan", "conclusion": "skipped"}]
+        self.assertEqual(self.required((job,), add_skipped)["state"], "required-missing")
+
     def test_a_required_check_that_was_skipped_did_not_run(self) -> None:
         _, job = self.names()
 

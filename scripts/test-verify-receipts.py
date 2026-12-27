@@ -651,6 +651,7 @@ class LeastResultsTests(unittest.TestCase):
         for pattern, out, least, code in (("Ran (\\d+) tests", "Ran 4 tests|Ran 3 tests", 7, 0),
                                           ("Ran (\\d+) tests", "Ran 4 tests|Ran 3 tests", 8, 3),
                                           ("^ok ", "ok one|ok two|not ok three", 2, 0),
+                                          ("^ok ", "okay|ok one", 2, 3),
                                           ("^ok ", "ok one|ok two|not ok three", 3, 3)):
             with self.subTest(pattern=pattern, least=least):
                 result = self.verify(f"# at least {least} results: {pattern}\nunit :: {self.emit(out)}\n")
@@ -660,6 +661,15 @@ class LeastResultsTests(unittest.TestCase):
         coloured = self.root / "colour.py"
         coloured.write_text("print(chr(27) + '[32m5 passed' + chr(27) + '[0m')\n", encoding="utf-8")
         result = self.verify(f"# at least 5 results: ^(\\d+) passed$\nunit :: {shell_command(sys.executable, str(coloured))}\n")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_character_the_console_cannot_show_does_not_stop_the_run(self) -> None:
+        mark = self.root / "mark.py"
+        mark.write_text("import sys\nsys.stdout.buffer.write('\\u2713 5 passed\\n'.encode())\n", encoding="utf-8")
+        (self.root / ".harness" / "verify.conf").write_text(
+            f"# at least 5 results: (\\d+) passed\nunit :: {shell_command(sys.executable, str(mark))}\n", encoding="utf-8")
+        result = subprocess.run([sys.executable, str(CORE), "verify", "--target", str(self.root)], cwd=ROOT, text=True,
+                                capture_output=True, timeout=60, env={**os.environ, "PYTHONIOENCODING": "ascii", "PYTHONUTF8": "0"})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_a_failing_command_still_fails_with_its_own_code(self) -> None:
@@ -702,10 +712,16 @@ class LeastResultsTests(unittest.TestCase):
     def test_the_repository_runner_does_not_pass_it_either(self) -> None:
         (self.root / "scripts").mkdir()
         shutil.copy(ROOT / "scripts" / "verify.sh", self.root / "scripts" / "verify.sh")
+        below = f"unit :: {self.emit('ok')}\n# at least 3 results: ok\n"
+        (self.root / ".harness" / "verify.conf").write_text(below, encoding="utf-8")
+        result = subprocess.run(["bash", str(self.root / "scripts" / "verify.sh")], cwd=self.root, text=True,
+                                capture_output=True, timeout=60)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         for name, line, only in (("plain", "# at least 1 results: Ran ([1-9]) tests", []),
                                  ("indented", "  # at least 1 results: Ran (\\d+) :: tests", ["--only", "unit"]),
                                  ("capital letter", "# At least 1 results: x", []),
-                                 ("typing mistake", "# at least 1 resluts: x", [])):
+                                 ("typing mistake", "# at least 1 resluts: x", []),
+                                 ("no space", "# at least: 1 results", [])):
             with self.subTest(name=name):
                 (self.root / ".harness" / "verify.conf").write_text(
                     f"{line}\nunit :: {self.emit('Ran 0 tests')}\n", encoding="utf-8")

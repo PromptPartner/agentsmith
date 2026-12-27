@@ -45,5 +45,7 @@ wrong in both directions. To let a second agent also break the change on purpose
 
 On 27 December 2026 Codex and Claude both read the commit that added this command. Our own tests for it passed.
 Together the two reviewers reported 12 different points. Eleven led to a fix or a new test, and one we left as it
-was. The most serious: text from a reviewed file could have counted as the reviewer's approval. All of this was
-changed before the release. It is one run on one change, so it does not measure how much a second vendor helps.
+was. The most serious: text from a reviewed file could have counted as the reviewer's approval. We fixed
+that and had both read the new version. They reported 14 more points, most of them small, and we fixed those too.
+Without an agreed end, two reviewers always find a next point, so we stopped there and let the normal checks decide.
+It is one change, so it does not measure how much a second vendor helps.

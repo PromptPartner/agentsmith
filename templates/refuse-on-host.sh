@@ -7,6 +7,7 @@ short() { tr 'A-Z' 'a-z' | tr -d '\r' | sed 's/#.*//; s/^[[:space:]]*//; s/[[:sp
 here="$(uname -n | short)"
 [ -r "$list" ] || { echo "REFUSED: cannot read $list" >&2; exit 2; }
 names="$(short < "$list" | sed '/^$/d')"
+names="${names#$'\xef\xbb\xbf'}"  # an invisible mark that some editors write first
 [ -n "$here" ] && [ -n "$names" ] || { echo "REFUSED: no machine name to compare in $list or from uname -n" >&2; exit 2; }
 # Compared by the shell itself: a helper program that fails here would look like "not on the list".
 case $'\n'"$names"$'\n' in

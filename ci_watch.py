@@ -311,10 +311,12 @@ def _all_passed(views: dict[int, dict[str, Any]]) -> bool:
 
 
 def _not_run(required: tuple[str, ...], views: dict[int, dict[str, Any]]) -> list[str]:
-    """The required workflow and job names without a success. Skipped is not a success: it did not run."""
-    succeeded = {str(item.get(key)) for view in views.values()
-                 for item, key in [(view, "workflowName"), *((job, "name") for job in view.get("jobs") or [])]
-                 if item.get("conclusion") == "success"}
+    """The required workflow and job names without a success. Skipped is not a success: it did not run.
+    A name that a workflow has means the workflow; a job of the same name does not stand in for it."""
+    workflows = {str(view.get("workflowName")) for view in views.values()}
+    succeeded = {str(view.get("workflowName")) for view in views.values() if view.get("conclusion") == "success"}
+    succeeded |= {str(job.get("name")) for view in views.values() for job in view.get("jobs") or []
+                  if job.get("conclusion") == "success"} - workflows
     return [name for name in dict.fromkeys(required) if name not in succeeded]
 
 
