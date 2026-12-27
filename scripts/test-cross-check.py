@@ -148,10 +148,21 @@ class CrossCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stdout)
         self.assertIsNone(self.called("codex"))
         self.assertNotIn(secret, result.stdout + result.stderr)
+        self.assertIn(".harness/secret-scan.allow", result.stderr, "the way on for a harmless test value")
         # Also when the secret is older than the change: the reviewer can read the whole copy.
         self.commit("total = 3\n", "later")
         self.assertEqual(self.check("--by", "codex", "--base", "HEAD~1").returncode, 2)
         self.assertIsNone(self.called("codex"))
+
+    def test_a_harmless_value_can_be_allowed(self) -> None:
+        line = "token = '" + "made-up-value" + "'\n"  # split, so that this file holds no such line
+        self.commit(line, "fixture")
+        self.assertEqual(self.check("--by", "codex", "--base", "main").returncode, 2)
+        (self.repo / ".harness").mkdir()
+        (self.repo / ".harness" / "secret-scan.allow").write_text("made-up-value\n", encoding="utf-8")
+        self.git("add", "-A"), self.git("commit", "-q", "-m", "allow")
+        result = self.check("--by", "codex", "--base", "main")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_nothing_to_review_is_an_error(self) -> None:
         self.assertEqual(self.check("--by", "codex", "--base", "HEAD").returncode, 2)

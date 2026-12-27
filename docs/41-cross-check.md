@@ -25,7 +25,9 @@ agentsmith cross-check --by claude --base main --max-usd 2
   can set one with `--max-usd`.
 - **Commit first.** The verdict names the exact commit. With open changes the command stops.
 - **Secrets stop it.** The command scans the whole copy before anything is sent. The scan knows common secret
-  formats and can miss others.
+  formats and can miss others. If it stops at a made-up value in a test, add that value to
+  `.harness/secret-scan.allow`, one Python regular expression per line. Write only the value, without `token =`
+  in front, because the scan reads this file too.
 
 ## What the reviewer can do
 

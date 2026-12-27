@@ -132,7 +132,9 @@ def review(repo: Path, *, by: str | None, base: str | None, model: str = "", max
                              enumerate(path.read_bytes().decode("utf-8", "replace").splitlines(), 1))
         if found:
             places = ", ".join(f"{name}:{number} ({kind})" for name, number, kind in found[:5])
-            raise CrossCheckError(f"nothing was sent: possible secret in {places}")
+            more = f" and {len(found) - 5} more" if len(found) > 5 else ""
+            raise CrossCheckError(f"nothing was sent: possible secret in {places}{more}. Remove a real one and replace it. For a "
+                                  "harmless test value, add that exact value to .harness/secret-scan.allow")
         schema, answer_path, settings = private / "schema.json", private / "answer.json", private / "settings.json"
         schema.write_text(json.dumps(SCHEMA), encoding="utf-8")
         settings.write_text(json.dumps({"permissions": {"deny": ["Bash", "Edit", "Write", "NotebookEdit", "WebFetch",
