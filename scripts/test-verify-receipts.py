@@ -683,6 +683,11 @@ class LeastResultsTests(unittest.TestCase):
     def test_a_line_that_cannot_work_stops_the_run(self) -> None:
         good = f"unit :: {self.emit('ok')}\n"
         for name, text in (("no pattern", "# at least 3 results:\n" + good), ("zero", "# at least 0 results: ok\n" + good),
+                           ("capital letter", "# At least 3 results: ok\n" + good),
+                           ("negative", "# at least -1 results: ok\n" + good),
+                           ("thousands", "# at least 1,000 results: ok\n" + good),
+                           ("extra word", "# at least 3 test results: ok\n" + good),
+                           ("typing mistake", "# at least 3 resluts: ok\n" + good),
                            ("bad pattern", "# at least 3 results: (\n" + good), ("no colon", "# at least 3 results ok\n" + good),
                            ("no phase below", good + "# at least 3 results: ok\n"),
                            ("a gap", "# at least 3 results: ok\n\n" + good),
@@ -697,11 +702,16 @@ class LeastResultsTests(unittest.TestCase):
     def test_the_repository_runner_does_not_pass_it_either(self) -> None:
         (self.root / "scripts").mkdir()
         shutil.copy(ROOT / "scripts" / "verify.sh", self.root / "scripts" / "verify.sh")
-        (self.root / ".harness" / "verify.conf").write_text(
-            f"# at least 1 results: Ran ([1-9]) tests\nunit :: {self.emit('Ran 0 tests')}\n", encoding="utf-8")
-        result = subprocess.run(["bash", str(self.root / "scripts" / "verify.sh")], cwd=self.root, text=True,
-                                capture_output=True, timeout=60)
-        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        for name, line, only in (("plain", "# at least 1 results: Ran ([1-9]) tests", []),
+                                 ("indented", "  # at least 1 results: Ran (\\d+) :: tests", ["--only", "unit"]),
+                                 ("capital letter", "# At least 1 results: x", []),
+                                 ("typing mistake", "# at least 1 resluts: x", [])):
+            with self.subTest(name=name):
+                (self.root / ".harness" / "verify.conf").write_text(
+                    f"{line}\nunit :: {self.emit('Ran 0 tests')}\n", encoding="utf-8")
+                result = subprocess.run(["bash", str(self.root / "scripts" / "verify.sh"), *only], cwd=self.root, text=True,
+                                        capture_output=True, timeout=60)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
 
 
 class SetupGapTests(unittest.TestCase):

@@ -71,8 +71,8 @@ while IFS= read -r line || [ -n "$line" ]; do
     "# END AGENTSMITH PACK "*) IN_PACK=false ;;
     "# exit "*" from "*" means not proven") name="${line#*" from "}"; DECLARED="$DECLARED${name%" means not proven"}|" ;;
   esac
-  [[ "$line" =~ ^[[:space:]]*#[[:space:]]*at\ least\ +[0-9]+\ +results? ]] && COUNTS=true
-  case "$line" in \#*) continue ;; esac
+  [[ "$line" =~ ^[[:space:]]*#[[:space:]]*[Aa][Tt][[:space:]]+[Ll][Ee][Aa][Ss][Tt][[:space:]].*(:|[Rr][Ee][Ss][Uu][Ll][Tt]) ]] && COUNTS=true
+  [[ "$line" =~ ^[[:space:]]*# ]] && continue
   counts=$COUNTS; COUNTS=false
   label="${line%%::*}"; cmd="${line#*::}"
   label="$(echo "$label" | sed 's/[[:space:]]*$//;s/^[[:space:]]*//')"

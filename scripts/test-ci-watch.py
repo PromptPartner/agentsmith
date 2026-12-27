@@ -287,6 +287,31 @@ class StateTests(unittest.TestCase):
     def test_required_workflows_and_jobs_that_passed_are_green(self) -> None:
         self.assertEqual(self.required(self.names())["state"], "green")
 
+    def later(self, polls: int, name: str):
+        """After this many polls, one more finished run with this workflow name appears."""
+        def mutate(fixture: dict) -> None:
+            last = fixture["polls"][-1]
+            grown = json.loads(json.dumps(last))
+            run = {**grown["runs"][0], "id": 999, "name": name, "workflow_id": 999}
+            grown["runs"].append(run)
+            grown["views"]["999"] = json.loads(json.dumps(grown["views"][str(grown["runs"][0]["id"])]))
+            fixture["polls"] = [last] * polls + [grown]
+        return mutate
+
+    def test_a_required_check_that_registers_late_is_waited_for(self) -> None:
+        report = self.required(("security scan",), self.later(6, "security scan"))
+        self.assertEqual(report["state"], "green", report)
+        self.assertGreaterEqual(report["elapsed_seconds"], 120)
+
+    def test_a_new_run_starts_the_wait_again(self) -> None:
+        # Another run that starts and finishes between two polls can be the one that triggers the required check.
+        report = self.required(("security scan",), self.later(8, "something else"))
+        self.assertEqual(report["state"], "required-missing")
+        self.assertGreaterEqual(report["elapsed_seconds"], 500)
+
+    def test_a_short_cap_still_names_the_missing_check(self) -> None:
+        self.assertEqual(self.required(("security scan",), cap=120)["state"], "required-missing")
+
     def test_a_required_check_that_was_skipped_did_not_run(self) -> None:
         _, job = self.names()
 

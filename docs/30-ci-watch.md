@@ -53,7 +53,7 @@ branch is the repository's default branch unless `--base` names another one.
 | `no-run-registered` | 15 | No run exists for the commit 5 minutes after the watch started, or when the cap is reached. |
 | `conflict` | 16 | The pull request conflicts with its base. |
 | `cap-reached` | 17 | Runs were still going when the cap was reached. |
-| `required-missing` | 19 | With `--require`: every run passed, but a required workflow or job did not run, or was skipped. The watch waits 5 minutes after the last run finished before it says so. |
+| `required-missing` | 19 | With `--require`: every run passed, but a required workflow or job did not run, or was skipped. The watch waits 5 minutes after the last run finished, or until its cap, before it says so. |
 | `head-moved` | 18 | With `--pr`: the pull request's head commit changed during the watch. Results about the old head are stale, so none is reported; watch the new head. |
 
 Exit status 2 means the watch could not run: `gh` is missing or not logged in, the arguments are

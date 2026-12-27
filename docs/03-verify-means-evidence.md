@@ -110,8 +110,8 @@ normal output and error output both count.
 
 When the command ends with 0 but shows fewer results, the phase is `[not proven]`: the next phases
 still run, the run ends with exit 3, and nothing says "passed". A receipt records the pattern, the
-expected number and the number seen. A line that starts like this one but cannot work stops the run,
-so a typing mistake cannot switch the rule off. Choose a number a little below today's, so that a
+expected number and the number seen. A comment that starts with "at least" and has a colon or the word
+"result" is read as this rule, and it stops the run when it cannot work. So most typing mistakes are caught. Choose a number a little below today's, so that a
 removed test does not break the run but an empty suite does. `scripts/verify.sh` does not count
 results; it refuses to run such a phase and points to `agentsmith verify`.
 

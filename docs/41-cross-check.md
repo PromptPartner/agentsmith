@@ -27,7 +27,9 @@ agentsmith cross-check --by claude --base main --max-usd 2
 - **Secrets stop it.** The command scans the whole copy before anything is sent. The scan knows common secret
   formats and can miss others. If it stops at a made-up value in a test, add that value to
   `.harness/secret-scan.allow`, one Python regular expression per line. Write only the value, without `token =`
-  in front, because the scan reads this file too.
+  in front, because the scan reads this file too. An
+  exception that the change itself adds does not count, or a change could hide its own secret. Read it, then use
+  `--accept-new-exceptions`.
 
 ## What the reviewer can do
 
@@ -39,4 +41,9 @@ The reviewer runs no tests. `agentsmith verify` does that. A verdict is an opini
 wrong in both directions. To let a second agent also break the change on purpose, use
 [the risky-change review](40-several-agents-one-machine.md#a-second-agent-that-breaks-the-change-on-purpose).
 
-We have not measured yet how many more mistakes a second vendor finds.
+## What our first real run found
+
+On 27 December 2026 Codex and Claude both read the commit that added this command. Our own tests for it passed.
+Together the two reviewers reported 12 different points. Eleven led to a fix or a new test, and one we left as it
+was. The most serious: text from a reviewed file could have counted as the reviewer's approval. All of this was
+changed before the release. It is one run on one change, so it does not measure how much a second vendor helps.

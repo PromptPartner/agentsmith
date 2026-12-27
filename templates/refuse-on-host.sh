@@ -8,7 +8,7 @@ here="$(uname -n | short)"
 [ -r "$list" ] || { echo "REFUSED: cannot read $list" >&2; exit 2; }
 names="$(short < "$list" | sed '/^$/d')"
 [ -n "$here" ] && [ -n "$names" ] || { echo "REFUSED: no machine name to compare in $list or from uname -n" >&2; exit 2; }
-if printf '%s\n' "$names" | grep -qxF -- "$here"; then
-  echo "REFUSED: ${1:-this} must not run on $here. Use a throwaway machine." >&2
-  exit 1
-fi
+# Compared by the shell itself: a helper program that fails here would look like "not on the list".
+case $'\n'"$names"$'\n' in
+  *$'\n'"$here"$'\n'*) echo "REFUSED: ${1:-this} must not run on $here. Use a throwaway machine." >&2; exit 1 ;;
+esac

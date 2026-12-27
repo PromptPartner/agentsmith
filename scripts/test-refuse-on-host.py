@@ -62,6 +62,16 @@ class RefuseOnHostTests(unittest.TestCase):
                 ran, result = self.run_on(host, "# machines we work on\n\ndev-box\ndev.box\n", "installer test")
                 self.assertTrue(ran, result.stderr)
 
+    def test_a_broken_tool_is_a_refusal(self) -> None:
+        for tool in ("grep", "sed", "tr"):
+            with self.subTest(tool=tool):
+                fake = self.root / "bin" / tool
+                fake.write_text("#!/bin/sh\nexit 2\n", encoding="utf-8")
+                fake.chmod(0o755)
+                ran, result = self.run_on("dev-box", "dev-box\n")
+                fake.unlink()
+                self.assertFalse(ran, result.stderr)
+
     def test_doubt_is_a_refusal(self) -> None:
         for name, host, protected in (("no list", "throwaway", None), ("empty list", "throwaway", ""),
                                       ("only comments", "throwaway", "# none yet\n"), ("no host name", "", "dev-box\n")):

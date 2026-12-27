@@ -14,9 +14,10 @@ import tempfile
 from typing import Any, Callable, Iterable
 
 import evaluate
-from native_launcher import build_native_command, native_environment, parse_structured_output
+from native_launcher import build_native_command, native_environment
 
 VENDORS = {"codex": "OpenAI", "claude": "Anthropic"}
+EXCEPTIONS = ".harness/secret-scan.allow"
 SEVERITIES = ("high", "medium", "low")
 _TEXT = {"type": "string"}
 SCHEMA = {
@@ -88,6 +89,25 @@ def write_copy(repo: Path, commit: str, destination: Path) -> list[str]:
     return links
 
 
+def without_readable_change(repo: Path, start: str, commit: str) -> list[str]:
+    """Files whose change Git does not show as text. A commit can cause this itself, with .gitattributes."""
+    lines = _git(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--numstat", "-z", start, commit).split(b"\0")
+    return [os.fsdecode(line.split(b"\t", 2)[2]) for line in lines if line.startswith(b"-\t-\t")]
+
+
+def answer_of(by: str, answer_path: Path, stdout: str) -> dict[str, Any]:
+    """The reviewer's own final answer. Only from its one place: the other output also holds text of the reviewed
+    files, and a planted approval there must never count."""
+    try:
+        value = json.loads(answer_path.read_text(encoding="utf-8") if by == "codex" else stdout)
+        value = value if by == "codex" else value["structured_output"]
+    except (OSError, ValueError, LookupError, TypeError) as exc:
+        raise CrossCheckError(f"no verdict from {by}: it gave no final answer in the agreed form") from exc
+    if not isinstance(value, dict):
+        raise CrossCheckError(f"no verdict from {by}: it gave no final answer in the agreed form")
+    return value
+
+
 def verdict_of(answer: dict[str, Any]) -> str:
     """The verdict of a complete answer that does not contradict itself; anything else is an error."""
     findings, open_points = answer.get("findings"), answer.get("not_checked")
@@ -97,6 +117,7 @@ def verdict_of(answer: dict[str, Any]) -> str:
                 and all(isinstance(item.get(key), str) for key in ("file", "problem", "evidence")) for item in findings))
     if not complete or answer.get("verdict") not in ("approved", "changes-needed"):
         raise CrossCheckError("the reviewer's answer is not complete")
+    # A reviewer that asks for changes over small points is stricter than asked, and that is no danger.
     serious = any(item["severity"] != "low" for item in findings)
     if (answer["verdict"] == "approved" and serious) or (answer["verdict"] == "changes-needed" and not findings):
         raise CrossCheckError("the reviewer's verdict does not fit its findings")
@@ -104,7 +125,8 @@ def verdict_of(answer: dict[str, Any]) -> str:
 
 
 def review(repo: Path, *, by: str | None, base: str | None, model: str = "", max_usd: float = 0.0, minutes: float = 20,
-           find_secrets: Callable[[Iterable[tuple[str, int, str]]], list[tuple[str, int, str]]],
+           find_secrets: Callable[[Iterable[tuple[str, int, str]], Path], list[tuple[str, int, str]]],
+           accept_new_exceptions: bool = False,
            say: Callable[[str], None]) -> dict[str, Any]:
     by = by or other_ai(dict(os.environ))
     if max_usd and by != "claude":
@@ -121,6 +143,7 @@ def review(repo: Path, *, by: str | None, base: str | None, model: str = "", max
     change = _git(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-color", start, commit)
     if not change:
         raise CrossCheckError(f"nothing to review: no change between {start[:12]} and {commit[:12]}")
+    unreadable = without_readable_change(repo, start, commit)
     with tempfile.TemporaryDirectory(prefix="agentsmith-cross-check-") as temporary:
         room, private = Path(temporary).resolve() / "review", Path(temporary).resolve() / "private"
         (room / "repository").mkdir(parents=True)
@@ -128,13 +151,21 @@ def review(repo: Path, *, by: str | None, base: str | None, model: str = "", max
         (room / "change.diff").write_bytes(change)
         links = write_copy(repo, commit, room / "repository")
         files = [path for path in sorted(room.rglob("*")) if path.is_file()]
-        found = find_secrets((path.relative_to(room).as_posix(), number, line) for path in files for number, line in
-                             enumerate(path.read_bytes().decode("utf-8", "replace").splitlines(), 1))
+        # The exceptions come from before the change: a change must not switch off the scan for itself.
+        rules = room / "repository"
+        if not accept_new_exceptions:
+            rules = private / "before"
+            (rules / ".harness").mkdir(parents=True)
+            if _git(repo, "ls-tree", "--name-only", start, "--", EXCEPTIONS):
+                (rules / EXCEPTIONS).write_bytes(_git(repo, "cat-file", "blob", f"{start}:{EXCEPTIONS}"))
+        found = find_secrets(((path.relative_to(room).as_posix(), number, line) for path in files for number, line in
+                             enumerate(path.read_bytes().decode("utf-8", "replace").splitlines(), 1)), rules)
         if found:
             places = ", ".join(f"{name}:{number} ({kind})" for name, number, kind in found[:5])
             more = f" and {len(found) - 5} more" if len(found) > 5 else ""
             raise CrossCheckError(f"nothing was sent: possible secret in {places}{more}. Remove a real one and replace it. For a "
-                                  "harmless test value, add that exact value to .harness/secret-scan.allow")
+                                  f"harmless test value, add that exact value to {EXCEPTIONS}; if this change adds it, "
+                                  "read it and use --accept-new-exceptions")
         schema, answer_path, settings = private / "schema.json", private / "answer.json", private / "settings.json"
         schema.write_text(json.dumps(SCHEMA), encoding="utf-8")
         settings.write_text(json.dumps({"permissions": {"deny": ["Bash", "Edit", "Write", "NotebookEdit", "WebFetch",
@@ -158,13 +189,11 @@ def review(repo: Path, *, by: str | None, base: str | None, model: str = "", max
             reason = "it ran out of time" if late else f"it ended with exit {result.returncode}"
             detail = (result.stderr.strip().splitlines() or [""])[-1][:300]
             raise CrossCheckError(f"no verdict from {by}: {reason}" + (f": {detail}" if detail else ""))
-        try:
-            answer = parse_structured_output(answer_path, result.stdout, SCHEMA["required"])
-        except (RuntimeError, ValueError) as exc:
-            raise CrossCheckError(f"no verdict from {by}: {exc}") from exc
+        answer = answer_of(by, answer_path, result.stdout)
     return {"schema_version": 1, "commit": commit, "base": start, "reviewer": by, "verdict": verdict_of(answer),
             "findings": sorted(answer["findings"], key=lambda item: SEVERITIES.index(item["severity"])),
-            "not_checked": answer["not_checked"] + [f"{name} is a link or submodule and was not sent" for name in links]}
+            "not_checked": answer["not_checked"] + [f"{name} is a link or submodule and was not sent" for name in links]
+            + [f"{name}: its change is not in change.diff, because Git treats the file as binary" for name in unreadable]}
 
 
 def render(report: dict[str, Any]) -> str:

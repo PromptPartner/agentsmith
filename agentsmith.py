@@ -7931,8 +7931,9 @@ TERMINAL_COLOUR = re.compile(r"\x1b\[[0-9;]*m")
 
 def least_results(conf: Path) -> dict[tuple[str, str], tuple[int, str]]:
     """How many results each phase must show, by (label, command), from the line directly above it:
-    "# at least 20 results: PATTERN". A line that looks like one and cannot work is an error: read as
-    an ordinary comment, it would leave a check that proves less than its author thinks."""
+    "# at least 20 results: PATTERN". A comment that starts with "at least" and has a colon or the word
+    "result" was meant as one. If it cannot work it is an error: read as an ordinary comment, it would
+    leave a check that proves less than its author thinks."""
     declared: dict[tuple[str, str], tuple[int, str]] = {}
     waiting: tuple[int, str] | None = None
     where = 0
@@ -7946,7 +7947,7 @@ def least_results(conf: Path) -> dict[tuple[str, str], tuple[int, str]]:
             if declared.get(phase, waiting) != waiting:
                 raise CliError(f"{conf} line {where}: the same phase has two different '# at least' lines")
             declared[phase], waiting = waiting, None
-        elif re.match(r"#\s*at least\s+\d+\s+results?\b", line):
+        elif re.match(r"#\s*at\s+least\b.*(:|result)", line, re.IGNORECASE):
             where = number
             match = LEAST_RESULTS_LINE.fullmatch(line)
             if match is None:
@@ -10670,9 +10671,10 @@ def cmd_cross_check(args: argparse.Namespace) -> int:
     try:
         report = cross_check.review(
             target, by=args.by, base=args.base, model=args.model or "", max_usd=args.max_usd, minutes=args.timeout_minutes,
-            find_secrets=lambda records: scan_secret_records(records, secret_allow_rules(secret_scan_root(str(target)))),
+            find_secrets=lambda records, rules: scan_secret_records(records, secret_allow_rules(rules)),
+            accept_new_exceptions=args.accept_new_exceptions,
             say=lambda text: print(text, file=sys.stderr, flush=True))
-    except cross_check.CrossCheckError as exc:
+    except (cross_check.CrossCheckError, OSError, ValueError, LookupError) as exc:  # exit 1 is only for a verdict
         print(f"[error] cross-check: {redact_secret_text(str(exc))[0]}", file=sys.stderr)
         return 2
     text = json.dumps(report, indent=2) + "\n" if args.json else cross_check.render(report)
@@ -11375,6 +11377,8 @@ def parser() -> argparse.ArgumentParser:
     cross_parser.add_argument("--target", help="Git repository (default: current directory)")
     cross_parser.add_argument("--model", help="the reviewer's model (default: the client's own default)")
     cross_parser.add_argument("--max-usd", type=positive_number, default=0.0, help="spending limit, only with --by claude")
+    cross_parser.add_argument("--accept-new-exceptions", action="store_true",
+                              help="also use secret-scan exceptions that this change itself adds; read them first")
     cross_parser.add_argument("--timeout-minutes", type=positive_number, default=20.0, help="wall-clock limit (default 20)")
     cross_parser.add_argument("--json", action="store_true", help="schema-versioned report")
     inbox_parser = sub.add_parser(

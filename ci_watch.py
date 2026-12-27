@@ -215,6 +215,7 @@ def watch(gh: Gh, repo: str | None, *, pr: int | None = None, sha: str | None = 
     runs_report: list[dict[str, Any]] = []
     seen_runs = listed = False
     finished_at: float | None = None
+    finished_runs: set[tuple[int, Any]] = set()
 
     def read(method: Callable[..., Any], *args: Any) -> Any:
         """Every gh read runs inside the cap: with a timeout of the time left, then a deadline check."""
@@ -288,10 +289,12 @@ def watch(gh: Gh, repo: str | None, *, pr: int | None = None, sha: str | None = 
                     return finish("no-run-registered")
             elif all(_finished(view) for view in views.values()):
                 missing = _not_run(required, views)
-                finished_at = moment if finished_at is None else finished_at
-                if not missing or not _all_passed(views) or moment - finished_at >= REGISTRATION_SECONDS:
+                known = {(run_id, view.get("attempt")) for run_id, view in views.items()}
+                if finished_at is None or known != finished_runs:
+                    finished_at, finished_runs = moment, known  # a new run can trigger the required one
+                last_poll = moment + poll_seconds >= deadline
+                if not missing or not _all_passed(views) or last_poll or moment - finished_at >= REGISTRATION_SECONDS:
                     return _completed(read, gh, repo, views, runs_report, base, finish, missing)
-                # A required check may still be about to register: another run can trigger it.
             else:
                 finished_at = None
                 for run_id, view in views.items():

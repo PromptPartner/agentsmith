@@ -12,8 +12,8 @@ The current stable release is `v0.12.0`.
 
 - A line such as `# at least 20 results: Ran (\d+) tests` above a phase in `.harness/verify.conf` makes a green
   check prove that it looked ([details](03-verify-means-evidence.md#a-green-check-must-prove-that-it-looked)). If
-  you already have a comment that starts with `# at least`, a number and the word `results`, it is now read as this
-  rule. A project with such a line needs `v0.12.0` or later on every computer: an older version reads the line as an
+  you already have a comment there that starts with `# at least` and has a colon or the word `result`, `verify` now
+  stops and names the line. Reword it. A project with such a line needs `v0.12.0` or later on every computer: an older version reads the line as an
   ordinary comment and checks nothing.
 - `agentsmith ci watch --require NAME` ends with exit 19 when a named check did not run.
 - [`agentsmith cross-check`](41-cross-check.md) asks the other vendor's AI for a verdict on a commit. It is
